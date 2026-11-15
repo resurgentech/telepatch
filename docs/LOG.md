@@ -2159,3 +2159,40 @@ are appended, never edited in; a hook refuses rewrites.
 - `tp check-understanding ... --playbook ... --skip-role x15` prints ok;
   just check-conversion ok.
 - Commits: tp_basic 1ef03a3 (with T148)
+
+## 2026-11-15 — T147 `h.kernel_args()`
+
+- New op `kernel_args`: `.set(key, value)`, `.flag(word)`; root only; Debian
+  family with GRUB only (else `kernel_args: no bootloader support for
+  <family> yet`). Owns /etc/default/grub.d/99-telepatch-kernel-args.cfg (POSIX
+  sh: drops each set key's `key=...` tokens and each flag, appends the wanted
+  tokens). update-grub on change; missing: named failure before any write;
+  failing: the previous file is put back (FOREMAN's fix in review).
+- Reboot mark only on change, and not when /proc/cmdline already holds the
+  tokens: result `changed; already in effect; no reboot`. Seam TP_GRUB_ROOT;
+  check-sandbox inventories the grub files. Note row, inverse row, Reboot
+  entry; held list loses the kernel command line, and reads "fetching a source
+  package (`apt-get source`)".
+- Tests: 27 in tests/kernel_args.rs, 10 in tests/note.rs. Red: compile
+  failure, two mutations, old note HTML, and the update-grub-failure test.
+- Commits: telepatch b788708
+
+## 2026-11-15 — T151 Port maasfix
+
+- tp_basic src/roles/maasfix.rs: Ubuntu/Pop!_OS 24.04 and later; one
+  file.content op for sources.list (pointer comment only, when ubuntu.sources
+  exists); the networkd-wait-online override as a unit drop-in.
+  Test playbook labtwo_maasfix (src/playbooks/labtwo.rs), 13 snapshots.
+- VM oracle ubuntu2404 labtwo_maasfix (MAAS pre-seed), veritech04, 1 GiB:
+  PASS, captures identical, run 2 CHANGED 0 on both sides. Doc removed after
+  green; mirrors stay (cited by conversion/labtwo.md).
+- Commits: tp_basic 302ff82 (with T152)
+
+## 2026-11-15 — T152 Port systemd_time
+
+- tp_basic src/roles/systemd_time.rs: h.pkg(["tzdata"]), then
+  h.timezone(iana_tz); SystemdTimeVars (default America/Los_Angeles). NTP
+  recorded, not built. Test playbook labtwo_systemd_time, 13 snapshots.
+- VM oracle ubuntu2404 labtwo_systemd_time: PASS, captures identical, run 2
+  CHANGED 0. Doc removed after green; mirrors stay.
+- Commits: tp_basic 302ff82 (with T151)
