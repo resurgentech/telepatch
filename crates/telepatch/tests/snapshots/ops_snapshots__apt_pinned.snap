@@ -22,7 +22,7 @@ rc=0; changed=0; installed=()
 tp_want=('curl')
 tp_missing=()
 tp_pin='8.5.0-2ubuntu10.6'
-export DEBIAN_FRONTEND=noninteractive
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 tp_up=()
 for tp_n in "${tp_want[@]}"; do
   [ "$(dpkg-query -W -f='${db:Status-Status}:${Version}' "$tp_n" 2>/dev/null)" = "installed:$tp_pin" ] || tp_missing+=("$tp_n")

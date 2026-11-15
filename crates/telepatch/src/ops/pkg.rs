@@ -4,7 +4,9 @@
 //! ansible/ansible `lib/ansible/modules/`): apt runs
 //! `DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef
 //! -o Dpkg::Options::=--force-confold install ...` and leaves recommends at
-//! apt's default; dnf/yum use `install -y` with weak deps at default; pacman
+//! apt's default, with `NEEDRESTART_MODE=l` so needrestart only lists the
+//! services an upgrade affects (restarts are the role's guarded `svc` op);
+//! dnf/yum use `install -y` with weak deps at default; pacman
 //! uses `-S --needed --noconfirm`; pip runs `python3 -m pip` (falling back
 //! to `pip3`) and `.latest()` is `install -U`.
 //!
@@ -477,7 +479,7 @@ impl PkgSpec {
     /// installed package Provides it. Pin, latest, absent and a `.deb`
     /// file install keep their own status checks.
     fn apt(&self, o: &mut String) {
-        o.push_str("export DEBIAN_FRONTEND=noninteractive\n");
+        o.push_str(APT_ENV);
         self.apt_update_block(o);
         o.push_str(APT_PRESENT);
         o.push_str("if [ \"$rc\" -eq 0 ] && [ \"${#tp_missing[@]}\" -gt 0 ]; then\n");
@@ -498,7 +500,8 @@ impl PkgSpec {
     /// the trailer is the names removed (the inverse).
     fn apt_absent(&self, o: &mut String) {
         let verb = if self.purge { "purge" } else { "remove" };
-        o.push_str("export DEBIAN_FRONTEND=noninteractive\ntp_have=()\n");
+        o.push_str(APT_ENV);
+        o.push_str("tp_have=()\n");
         if self.purge {
             o.push_str(
                 "for tp_n in \"${tp_want[@]}\"; do\n  tp_st=$(dpkg-query -W -f='${db:Status-Status}' \"$tp_n\" 2>/dev/null || true)\n  case \"$tp_st\" in installed|config-files) tp_have+=(\"$tp_n\");; esac\ndone\n",
@@ -529,7 +532,7 @@ impl PkgSpec {
     fn apt_file(&self, o: &mut String) {
         let Some(f) = &self.file else { return };
         let name = self.names.first().map(String::as_str).unwrap_or("");
-        o.push_str("export DEBIAN_FRONTEND=noninteractive\n");
+        o.push_str(APT_ENV);
         self.apt_update_block(o);
         o.push_str(&format!("tp_name={}\n", quote(name)));
         locate_file(o, f);
@@ -557,7 +560,8 @@ impl PkgSpec {
     /// (`dpkg --compare-versions`) than the installed version.
     fn apt_versioned(&self, o: &mut String, w: &Wanted) {
         const OPTS: &str = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold";
-        o.push_str("export DEBIAN_FRONTEND=noninteractive\ntp_up=()\n");
+        o.push_str(APT_ENV);
+        o.push_str("tp_up=()\n");
         self.apt_update_block(o);
         match w {
             Wanted::Pinned(_) => o.push_str(
@@ -593,7 +597,7 @@ impl PkgSpec {
     /// Whether build-dep installed anything cannot be checked up front, so
     /// it always runs and `changed` follows apt's "N newly installed" line.
     fn apt_build_dep(&self, o: &mut String) {
-        o.push_str("export DEBIAN_FRONTEND=noninteractive\n");
+        o.push_str(APT_ENV);
         self.apt_update_block(o);
         o.push_str("if [ \"$rc\" -eq 0 ]; then\n  :\n");
         if !self.update_cache {
@@ -604,6 +608,12 @@ impl PkgSpec {
         );
     }
 }
+
+/// The environment of every apt script. `NEEDRESTART_MODE=l` makes
+/// needrestart (Ubuntu's dpkg hook) list the services an upgrade left on old
+/// libraries instead of restarting them: a restart is the role's guarded
+/// `svc` op, never apt's (T141).
+const APT_ENV: &str = "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l\n";
 
 /// Runtime guard: update when apt has no package lists at all.
 const APT_LISTS_GUARD: &str = "  if ! find /var/lib/apt/lists -maxdepth 1 -type f ! -name lock 2>/dev/null | grep -q .; then apt-get -q update || rc=$?; fi\n";
@@ -1516,6 +1526,68 @@ mod tests {
         assert!(r.contains("pacman -Q"), "{r}");
         assert!(r.contains("pacman -R --noconfirm"), "{r}");
         assert!(!r.contains("pacman -S"), "{r}");
+    }
+
+    /// T141: needrestart must only list, never restart services behind the
+    /// run's back. Every apt script shape exports `NEEDRESTART_MODE=l`
+    /// before its first `apt-get`, next to `DEBIAN_FRONTEND`.
+    #[test]
+    fn every_apt_shape_sets_needrestart_list_only() {
+        const EXPORT: &str = "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l\n";
+        type Add = fn(&Host<()>);
+        let shapes: [(&str, Add); 7] = [
+            ("install", |h| {
+                h.pkg(["nano"]);
+            }),
+            ("latest", |h| {
+                h.pkg(["nano"]).latest();
+            }),
+            ("pin", |h| {
+                h.pkg(["nano"]).pin("1.0");
+            }),
+            ("absent", |h| {
+                h.pkg(["nano"]).absent();
+            }),
+            ("purge", |h| {
+                h.pkg(["nano"]).absent().purge();
+            }),
+            ("build-dep", |h| {
+                h.pkg(["linux"]).build_dep();
+            }),
+            ("from-file", |h| {
+                let deb = keyring(h);
+                h.pkg(["cuda-keyring"]).from(&deb).pin("1.1-1");
+            }),
+        ];
+        for (name, add) in shapes {
+            let h = host();
+            add(&h);
+            assert!(errors(&h).is_empty(), "{name}: {:?}", errors(&h));
+            let i = h
+                .snapshot()
+                .nodes
+                .iter()
+                .position(|n| {
+                    matches!(
+                        n,
+                        Node::Op(OpNode {
+                            spec: OpSpec::Pkg(_),
+                            ..
+                        })
+                    )
+                })
+                .unwrap();
+            let mut p = spec_of(&h, i);
+            for update in [false, true] {
+                p.update_cache = update;
+                let r = p.render();
+                let at = r
+                    .find(EXPORT)
+                    .unwrap_or_else(|| panic!("{name}: no needrestart export:\n{r}"));
+                let first = r.find("apt-get").expect("an apt-get call");
+                assert!(at < first, "{name}: apt-get before the export:\n{r}");
+            }
+        }
     }
 
     #[test]
