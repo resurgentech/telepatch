@@ -2196,3 +2196,59 @@ are appended, never edited in; a hook refuses rewrites.
 - VM oracle ubuntu2404 labtwo_systemd_time: PASS, captures identical, run 2
   CHANGED 0. Doc removed after green; mirrors stay.
 - Commits: tp_basic 302ff82 (with T151)
+
+## 2026-11-15 — T153 Port root_user
+
+- tp_basic src/roles/root_user.rs: /root/.ssh 0700 root:root; sudoers
+  includedir as line_re("^[#@]includedir", "@includedir /etc/sudoers.d")
+  (Ubuntu's line kept); secure_path with the YAML's regexp and admin_users'
+  per-distro line (shared helper, so a full play does not flip the line);
+  both visudo-validated. No sshd op (ruling "Leave as found"); password and
+  root-creation tasks dropped. Test playbook labtwo_root_user, 13 snapshots.
+- VM oracle ubuntu2404 labtwo_root_user (veritech04, 1 GiB): PASS, gating
+  diff = 5 declared lines (duplicate #includedir, secure_path, sshd
+  permitrootlogin yes vs without-password); telepatch run 2 CHANGED 0;
+  post-run captures are fresh ssh logins. Doc removed; mirror stays.
+- Commits: tp_basic 984e05c (with T154)
+
+## 2026-11-15 — T154 Port hashicorp_packer
+
+- tp_basic src/roles/hashicorp_packer.rs (Debian family): curl and
+  ca-certificates, legacy hashicorp.list and trusted.gpg.d key removed,
+  deb822 repo (host codename and arch), packer, admin users to kvm and
+  libvirt. HashicorpPackerVars; test playbook vm_server then the role.
+- Harness: compare.sh places an added "-- <path>" block by header in a
+  file-ordered section; labtwo_hashicorp_packer gets
+  vars/labtwo_hashicorp_packer.toml and a pre-seed of the vm_server port's
+  packages on both VMs (Ansible runs the role alone). Self-tests extended.
+- VM oracle: run 1 FAIL (Ansible vm_server's ~200 package lines; block
+  placement), run 2 PASS: 9 declared apt sources lines, packages and groups
+  equal, run 2 changed 0 on both sides. Doc removed; mirror stays.
+- Commits: tp_basic 984e05c (with T153)
+
+## 2026-11-15 — T155 Port H11SSL_reboot_fix
+
+- tp_basic src/roles/h11ssl_reboot_fix.rs: Ubuntu/Pop!_OS 24.04 and later,
+  h.kernel_args().set("reboot", "efi"); no reboot in the role. 13 snapshots.
+- VM oracle labtwo_h11ssl_reboot_fix: run 1 FAIL only on a predicted
+  intended line (the oracle image is an autoinstall build, no cloudimg
+  drop-in, so the Ansible edit is not masked); run 2 PASS, captures
+  identical, telepatch CHANGED 1 then 0, ending "reboot pending".
+- Commits: tp_basic 9ae1ca7
+
+## 2026-11-15 — T156 Port cuda
+
+- telepatch: a distro .pin(v) may name several packages (apt: one
+  `install a=v b=v`; pacman keeps one name). Note pkg row updated. Tests in
+  ops/pkg.rs, ops_run.rs (stub apt-get), trace_errors.rs.
+- tp_basic src/roles/cuda.rs: cuda-keyring via pkg.from(fetch.sha256)
+  .pin(1.1-1), legacy toolkit list/key removed, flat deb822 toolkit repo,
+  driver needs_reboot (1 h timeout), CUDA unmarked, toolkit in one pinned
+  op, docker restart_on it, profile.d from askama. CudaVars,
+  vars/labtwo_cuda.toml, 13 snapshots.
+- VM oracle labtwo_cuda (small lists): run 1 FAIL (one-name pinned ops,
+  apt rc 100), run 2 PASS: 9 declared apt sources lines, telepatch CHANGED
+  6 then 0. Doc removed; mirror stays.
+- Finding, not fixed: the optimizer merges pkg ops with different
+  needs_reboot (MergeKey lacks it).
+- Commits: telepatch 383dac0; tp_basic d5b4cd9
