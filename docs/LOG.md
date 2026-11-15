@@ -2059,3 +2059,14 @@ are appended, never edited in; a hook refuses rewrites.
 - Snapshots: 19 telepatch, 32 tp_basic; each audited to differ only by the
   export line.
 - Commits: telepatch d4652ed, tp_basic 3096d75
+
+## 2026-11-15 — T142 `repo`: flat apt repositories
+
+- `AptRepo` with exactly one suite ending in `/` and no components renders
+  without `Components:`; other empty-components shapes, and a flat suite
+  with components, are trace errors naming the repo. URIs verbatim
+  (`$(ARCH)` literal in script and file). Note repo row updated.
+- Tests (tests/repo.rs): flat render and rerun, probe and backup, trace
+  errors. Red with repo.rs stashed (3 failed), green (33 passed). No
+  snapshot moved.
+- Commits: telepatch 2c80b9c
