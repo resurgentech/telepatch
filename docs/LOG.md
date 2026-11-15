@@ -2097,3 +2097,13 @@ are appended, never edited in; a hook refuses rewrites.
   debian12/13, ubuntu2404/2604) moved only in src_repos and its sh!
   warning; Ubuntu cells renumber later ops by +1.
 - Commits: tp_basic 3894813
+
+## 2026-11-15 — T145 kernel_build stands alone
+
+- tp_basic kernel_build requests clang, llvm, lld itself on the Ubuntu,
+  Debian and RedHat branches (base 9f76efa moved them into dev_common).
+- Test `kernel_build_requests_the_llvm_set_itself`: red on the old role,
+  green after. 20 snapshots: only kernel_build's own pkg op gains the three
+  names (src_repos' `repo:` write fences the merge with dev_common; a no-op
+  at run time after dev_common). Amazon and Arch unchanged.
+- Commits: tp_basic ddd08fc
