@@ -1,0 +1,30 @@
+---
+source: crates/telepatch/tests/merged_reboot_plan.rs
+expression: plan
+---
+host h1 (os: Debian/Debian 12)
+blocking reads: 0
+
+window 1 (final)
+role (none)
+  #0 pkg as shell:root reads [] writes [pkg:tp-dkms, pkg:tp-driver, pkg:tp-toolkit] needs_reboot [tp-driver, tp-dkms] post [pkg:tp-dkms=Installed, pkg:tp-driver=Installed, pkg:tp-toolkit=Installed]
+      | rc=0; changed=0; installed=()
+      | tp_want=('tp-driver' 'tp-dkms' 'tp-toolkit')
+      | tp_missing=()
+      | export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+      | tp_apt_present() {
+      |   [ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" = installed ] && return 0
+      |   dpkg-query -W -f='${db:Status-Status} ${Provides}\n' 2>/dev/null | awk -v n="$1" '$1 != "installed" { next } { line=$0; sub(/^installed[[:space:]]+/, "", line); k=split(line, parts, /,/); for (i=1; i<=k; i++) { p=parts[i]; gsub(/^[[:space:]]+|[[:space:]]+$/, "", p); sub(/[[:space:]].*/, "", p); if (p == n) found=1 } } END { exit (found ? 0 : 1) }'
+      | }
+      | for tp_n in "${tp_want[@]}"; do
+      |   tp_apt_present "$tp_n" || tp_missing+=("$tp_n")
+      | done
+      | if [ "$rc" -eq 0 ] && [ "${#tp_missing[@]}" -gt 0 ]; then
+      |   if ! find /var/lib/apt/lists -maxdepth 1 -type f ! -name lock 2>/dev/null | grep -q .; then apt-get -q update || rc=$?; fi
+      |   if [ "$rc" -eq 0 ]; then
+      |     apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install "${tp_missing[@]}"
+      |     rc=$?
+      |     if [ "$rc" -eq 0 ]; then changed=1; installed=("${tp_missing[@]}"); fi
+      |   fi
+      | fi
+      merged from (none) #0, (none) #1

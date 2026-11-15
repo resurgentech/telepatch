@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use crate::engine::{Split, Window, WindowKind};
+use crate::engine::{Member, Split, Window, WindowKind};
 use crate::facts::os::Os;
 use crate::key::Key;
 use crate::trace::{Node, OpNode, Site, Trace, sh_sites};
@@ -13,7 +13,23 @@ fn keys(set: &std::collections::BTreeSet<Key>) -> String {
     format!("[{}]", v.join(", "))
 }
 
-fn op_line(out: &mut String, id: usize, op: &OpNode, os: &Os) {
+/// The names of the reboot-marked members of a merged op, when only some
+/// of its members are marked (`None` for an unmerged op, or one whose
+/// members are all marked or none: the plain `needs_reboot` text).
+fn marked_members(members: &[Member]) -> Option<Vec<String>> {
+    let marked = members.iter().filter(|m| m.needs_reboot).count();
+    if marked == 0 || marked == members.len() {
+        return None;
+    }
+    let names: Vec<String> = members
+        .iter()
+        .filter(|m| m.needs_reboot)
+        .flat_map(|m| m.pkg_names.iter().cloned())
+        .collect();
+    (!names.is_empty()).then_some(names)
+}
+
+fn op_line(out: &mut String, id: usize, op: &OpNode, members: &[Member], os: &Os) {
     let _ = write!(
         out,
         "  #{id} {} as {} reads {} writes {}",
@@ -33,6 +49,11 @@ fn op_line(out: &mut String, id: usize, op: &OpNode, os: &Os) {
     }
     if op.needs_reboot {
         out.push_str(" needs_reboot");
+        // A merged op ORs its members' marks, but only the marked members
+        // that changed mark the host (T163): name them when not all are.
+        if let Some(names) = marked_members(members) {
+            let _ = write!(out, " [{}]", names.join(", "));
+        }
     }
     if op.retry > 0 {
         let _ = write!(out, " retry {}", op.retry);
@@ -121,7 +142,7 @@ pub fn render_host(name: &str, os: &Os, trace: &Trace) -> String {
             headed = true;
         }
         match node {
-            Node::Op(op) => op_line(&mut out, i, op, os),
+            Node::Op(op) => op_line(&mut out, i, op, &[], os),
             Node::FactRead { key, value, source } => {
                 let _ = writeln!(out, "  #{i} fact {key} = {value} ({source:?})");
             }
@@ -235,7 +256,7 @@ pub fn render_windows_with(
                 let _ = writeln!(out, "role {}", role_name(r));
                 role = Some(r);
             }
-            op_line(&mut out, op.id.0, &op.node, os);
+            op_line(&mut out, op.id.0, &op.node, &op.members, os);
             if op.members.len() > 1 {
                 let from: Vec<String> = op
                     .members

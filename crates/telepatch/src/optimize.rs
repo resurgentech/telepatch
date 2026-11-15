@@ -331,6 +331,8 @@ impl Graph {
             if let (OpSpec::Pkg(a), OpSpec::Pkg(b)) = (&mut h.node.spec, &other.node.spec) {
                 a.merge(b);
             }
+            // "Some member is marked" (T163): the plan line names the marked members
+            // and the executor marks per member, so the OR is only a summary.
             h.node.needs_reboot |= other.node.needs_reboot;
             h.node.reads.extend(other.node.reads);
             h.node.writes.extend(other.node.writes);
@@ -435,6 +437,8 @@ impl Graph {
             (Some(a), Some(b)) => Some(a | b),
             (a, b) => a.or(b),
         };
+        // "Some member is marked" (T163): the plan line names the marked members
+        // and the executor marks per member, so the OR is only a summary.
         h.node.needs_reboot |= other.node.needs_reboot;
         h.node.reads.extend(other.node.reads);
         h.node.writes.extend(other.node.writes);
