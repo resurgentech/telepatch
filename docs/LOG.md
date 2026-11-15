@@ -2286,3 +2286,40 @@ are appended, never edited in; a hook refuses rewrites.
   onboarding. Cause: another VM on veritech04's default network answered on
   our VM's DHCP address (same client ID from the shared image). Attempt 4
   stopped by XO (the user changed how test VMs run). No VM of ours remains.
+
+## 2026-11-15 — T164 VMs through the workstation's vmtool, commissioned one at a time
+
+- tp_basic scripts/lib/vm.sh: every VM op is `./vmtool … veritech04/tp-<name>`
+  from ~/repos/jaredeh/vmtool; vm_up = create (1 GiB, no --playbook/--pool),
+  pre-commission check as packer (hostname not vt-*, uptime < time since
+  create, IP on no other row), commission.yml, post-commission check
+  (hostname = VM name, IP alone), setup_bot.yml; a failed check deletes our
+  VM. Guest reached as bot@<vm> via vmtool's tunnel (ProxyCommand) for sshv,
+  tp-basic, the oracle inventory and docker forward. setup_bot.yml gets the
+  ProxyCommand again as ansible_ssh_extra_args (its bot set_fact drops the
+  inventory's: a vmtool defect). vm-host.sh check = `vmtool hosts`;
+  ~/tp-vmtool, pool tp, TP_VM_HOST, ProxyJump and the run key gone.
+  test-edge-matrix's one-VM guard reads host/vm rows.
+- Smoke `just test-vm ubuntu2404 local_user` PASS on a commissioned VM.
+- Commits: tp_basic 371c712 (main fast-forwarded to 80ffb30 first)
+
+## 2026-11-15 — T158 VM proof: the labtwo playbook
+
+- `just test-vm ubuntu2404 labtwo` PASS (attempt 6): --check 33 will change,
+  0 blocked; run 1 25 changed, one reboot, /proc/cmdline `ro reboot=efi`,
+  time zone, sources, drop-ins in place, sshd -T unchanged; run 2 CHANGED 0,
+  no reboot. Peak 609 MiB + 486 MiB swap at 1 GiB.
+- Attempt 5 lost reboot=efi: vmtool's image has `ds=nocloud-net;s=…` in
+  GRUB_CMDLINE_LINUX_DEFAULT and GRUB ends the linux line at the `;`. The
+  case now removes the installer tokens and runs update-grub first
+  (LABTWO_GRUB_IMAGE_FIX). No telepatch or role defect.
+- Commits: tp_basic bf50707
+
+## 2026-11-15 — T159 VM proof: the gpu group, not finished
+
+- Attempt 1: every run-1 check ok except the docker restart count; the op ran
+  once as `svc docker restart`, the harness counted `svc docker.service
+  restart`. Fixed (docker_restarts matches both). Attempt 2 was killed by
+  workstation memory pressure during run 1; our leftover VM deleted by name.
+  Rerun pending.
+- Commits: tp_basic 9a55484
