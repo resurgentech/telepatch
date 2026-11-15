@@ -2,7 +2,9 @@
 //! data. Root only (the files live under `/etc`).
 //!
 //! * apt, `.apt(AptRepo)`: a deb822 `/etc/apt/sources.list.d/<n>.sources`
-//!   (`Types: deb`, `URIs`, `Suites`, `Components`, `Architectures` from
+//!   (`Types: deb`, `URIs`, `Suites`, `Components` (omitted for a flat
+//!   repository: one suite ending in `/`, no components; URIs are written
+//!   verbatim, apt's `$(ARCH)` included), `Architectures` from
 //!   `dpkg --print-architecture` on the host, `Signed-By:
 //!   /etc/apt/keyrings/<n>.asc`) and the key, ASCII-armored as the vendor
 //!   serves it (no `gpg --dearmor`), fetched with `curl -fsSL` into that
@@ -162,6 +164,12 @@ impl RepoSpec {
     /// takes the architecture as `$1`; the `.dnf` body ignores it.
     fn render_fn(&self) -> Option<String> {
         match &self.kind {
+            RepoKind::Apt(a) if a.components.is_empty() => Some(format!(
+                "tp_render() {{ printf 'Types: deb\\nURIs: %s\\nSuites: %s\\nArchitectures: %s\\nSigned-By: %s\\n' {} {} \"$1\" {}; }}\n",
+                quote(&a.uris.join(" ")),
+                quote(&a.suites.join(" ")),
+                quote(&self.key_path()),
+            )),
             RepoKind::Apt(a) => Some(format!(
                 "tp_render() {{ printf 'Types: deb\\nURIs: %s\\nSuites: %s\\nComponents: %s\\nArchitectures: %s\\nSigned-By: %s\\n' {} {} {} \"$1\" {}; }}\n",
                 quote(&a.uris.join(" ")),
@@ -336,14 +344,27 @@ impl RepoHandle {
                 self.1
             ));
         }
-        for (what, list) in [
-            ("uris", &r.uris),
-            ("suites", &r.suites),
-            ("components", &r.components),
-        ] {
+        for (what, list) in [("uris", &r.uris), ("suites", &r.suites)] {
             if list.is_empty() || !list.iter().all(|w| word_ok(w)) {
                 return self.fail(format!("{what} must be non-empty words without whitespace"));
             }
+        }
+        if !r.components.iter().all(|w| word_ok(w)) {
+            return self.fail("components must be words without whitespace".into());
+        }
+        // A flat repository (one suite ending in `/`) has no components;
+        // any other shape needs them, and a flat suite with them is
+        // malformed to apt.
+        let flat = r.suites.len() == 1 && r.suites[0].ends_with('/');
+        if r.components.is_empty() && !flat {
+            return self.fail(
+                "components may be empty only for a flat repository: exactly one suite, ending in `/`"
+                    .into(),
+            );
+        }
+        if !r.components.is_empty() && r.suites.iter().any(|s| s.ends_with('/')) {
+            return self
+                .fail("a suite ending in `/` is a flat repository and takes no components".into());
         }
         if !url_ok(&r.key_url) {
             return self.fail("key_url must be an http(s) URL without whitespace".into());

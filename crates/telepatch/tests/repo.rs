@@ -908,3 +908,100 @@ fn repo_has_an_inverse_unless_it_has_no_source() {
     assert!(inv(apt));
     assert!(!inv(none));
 }
+
+// --- flat apt repositories (T142) ---
+
+const NV_SRC: &str = "etc/apt/sources.list.d/nv.sources";
+const NV_URI: &str = "https://nvidia.github.io/libnvidia-container/stable/deb/$(ARCH)";
+
+fn flat_apt() -> AptRepo {
+    AptRepo {
+        uris: vec![NV_URI.into()],
+        suites: vec!["/".into()],
+        components: vec![],
+        key_url: KEY_URL.into(),
+    }
+}
+
+fn want_flat(d: &Path) -> String {
+    format!(
+        "Types: deb\nURIs: {NV_URI}\nSuites: /\nArchitectures: amd64\nSigned-By: {}/etc/apt/keyrings/nv.asc\n",
+        d.display()
+    )
+}
+
+#[test]
+fn repo_apt_flat_writes_no_components_line_and_keeps_arch_literal() {
+    let d = tempfile::tempdir().unwrap();
+    stubs(d.path());
+    let h = host(ubuntu());
+    let id = h.repo("nv").apt(flat_apt()).id();
+    assert!(errors(&h).is_empty(), "{:?}", errors(&h));
+    let script = wrapped(&h, id);
+    assert!(script.contains("$(ARCH)"), "literal in the script");
+    assert!(!script.contains("Components"), "{script}");
+
+    let (r, err) = run_script(&script, d.path());
+    assert_eq!(core(&r), res(0, true), "{err}");
+    let body = read(d.path(), NV_SRC);
+    assert_eq!(body, want_flat(d.path()));
+    assert!(!body.contains("Components"));
+    assert!(body.contains("$(ARCH)"), "never expanded");
+    assert_eq!(curllog(d.path()).lines().count(), 1);
+
+    // Rerun: no change, no fetch.
+    let (r, _) = run_script(&script, d.path());
+    assert_eq!(core(&r), res(0, false));
+    assert_eq!(curllog(d.path()).lines().count(), 1, "no network call");
+}
+
+#[test]
+fn repo_apt_flat_probe_and_backup_behave_as_for_a_normal_source() {
+    let d = tempfile::tempdir().unwrap();
+    stubs(d.path());
+    let h = host(ubuntu());
+    let id = h.repo("nv").apt(flat_apt()).id();
+    let spec = spec_of(&h, id);
+    assert_eq!(findings(&probed(&[&spec], d.path()).join("\n")), ["nv"]);
+    run_script(&wrapped(&h, id), d.path());
+    assert!(probed(&[&spec], d.path()).is_empty());
+
+    std::fs::write(d.path().join(NV_SRC), "hand edited\n").unwrap();
+    assert_eq!(findings(&probed(&[&spec], d.path()).join("\n")), ["nv"]);
+    let (r, err) = run_capture(&h, id, d.path(), None);
+    assert_eq!((r.rc, r.changed), (0, true), "{err}");
+    assert!(!r.file_created, "{r:?}");
+    assert_eq!(r.backup, stage_dir(d.path()).to_str().unwrap());
+    assert_eq!(
+        std::fs::read_to_string(stage_dir(d.path()).join("old")).unwrap(),
+        "hand edited\n"
+    );
+    assert_eq!(read(d.path(), NV_SRC), want_flat(d.path()));
+}
+
+#[test]
+fn repo_apt_empty_components_is_a_trace_error_unless_one_flat_suite() {
+    let h = host(ubuntu());
+    h.repo("two").apt(AptRepo {
+        suites: vec!["a/".into(), "b/".into()],
+        ..flat_apt()
+    });
+    h.repo("notflat").apt(AptRepo {
+        suites: vec!["noble".into()],
+        ..flat_apt()
+    });
+    // A flat suite with components is malformed to apt.
+    h.repo("both").apt(AptRepo {
+        components: vec!["main".into()],
+        ..flat_apt()
+    });
+    h.repo("fine").apt(AptRepo {
+        suites: vec!["stable/".into()],
+        ..flat_apt()
+    });
+    let e = errors(&h);
+    assert_eq!(e.len(), 3, "{e:?}");
+    for n in ["two", "notflat", "both"] {
+        assert!(e.iter().any(|m| m.contains(n)), "{n} named: {e:?}");
+    }
+}
