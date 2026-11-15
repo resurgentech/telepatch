@@ -2070,3 +2070,18 @@ are appended, never edited in; a hook refuses rewrites.
   errors. Red with repo.rs stashed (3 failed), green (33 passed). No
   snapshot moved.
 - Commits: telepatch 2c80b9c
+
+## 2026-11-15 — T143 Source packages on the distro's own apt sources
+
+- New op `h.distro_repos().source_packages()` (ops/distro_repos.rs): adds
+  `deb-src` to each stanza of ubuntu.sources / debian.sources lacking it,
+  byte for byte otherwise; no other file read. Root, Debian/Ubuntu only;
+  missing file fails with the one-line-layout message; backup first;
+  writes `file:<path>` (next apt op updates) and `repo:distro_repos`.
+  Prepare: `distro_repos: will enable source packages in <path>`
+  (`WillCreate::line` drops an empty name).
+- Fixtures recorded from debian:bookworm/trixie, ubuntu:24.04/26.04
+  (registry, no daemon). 18 tests in tests/distro_repos.rs; red was a
+  compile failure, green 18/18. Note: op row, inverse row; "source repos"
+  left the held list; note.rs pins it.
+- Commits: telepatch 78ee9d9
