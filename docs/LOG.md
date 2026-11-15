@@ -2085,3 +2085,15 @@ are appended, never edited in; a hook refuses rewrites.
   compile failure, green 18/18. Note: op row, inverse row; "source repos"
   left the held list; note.rs pins it.
 - Commits: telepatch 78ee9d9
+
+## 2026-11-15 — T144 src_repos on the new op; converge the old labtwo result
+
+- tp_basic src_repos: the `sh!` and its HACK are replaced by
+  `h.distro_repos().source_packages()`; on Ubuntu,
+  `/etc/apt/sources.list.d/ubuntu-src.sources` (the old labtwo role's
+  deb-src-only copy) is removed first. Pop!_OS gets the op's trace error.
+- Test `src_repos_is_the_distro_repos_op` (tests/plans.rs): red on the old
+  role, green after. 8 snapshots (kernel_build, latest_kernel_build x
+  debian12/13, ubuntu2404/2604) moved only in src_repos and its sh!
+  warning; Ubuntu cells renumber later ops by +1.
+- Commits: tp_basic 3894813
