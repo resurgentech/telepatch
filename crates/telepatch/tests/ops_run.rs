@@ -398,6 +398,31 @@ fn apt_update_flag_runs_update_first() {
     assert!(calls.contains("update"), "{calls}");
 }
 
+/// A pin over several names (a vendor's packages that depend on each other
+/// at `=` one version) is one `apt-get install a=v b=v`: one name at a time,
+/// apt resolves each one's `=` dependencies against the newer candidates and
+/// fails.
+#[test]
+fn apt_pin_of_several_names_is_one_install() {
+    let d = tempfile::tempdir().unwrap();
+    let bin = stub_dir(d.path(), "");
+    let h = host();
+    let p = h.pkg(["tk", "tk-base"]);
+    p.pin("1.19.0-1");
+    assert!(h.snapshot().errors.is_empty(), "{:?}", h.snapshot().errors);
+    let id = p.id();
+    let (_, r) = one::<PkgResult>(&bash(&wrapped(&h, id), d.path(), Some(&bin)));
+    assert_eq!((r.rc, r.changed), (0, true));
+    assert_eq!(r.installed, ["tk", "tk-base"]);
+    let calls = std::fs::read_to_string(d.path().join("calls")).unwrap();
+    let installs: Vec<_> = calls.lines().filter(|l| l.contains(" install ")).collect();
+    assert_eq!(installs.len(), 1, "{calls}");
+    assert!(
+        installs[0].ends_with("install tk=1.19.0-1 tk-base=1.19.0-1"),
+        "{calls}"
+    );
+}
+
 #[test]
 fn trailer_parse_and_types() {
     let t = Trailer::parse_line("__tp_n 7 {\"rc\":0,\"changed\":true}").unwrap();

@@ -1110,8 +1110,10 @@ impl PkgHandle {
         self.want(Wanted::Latest)
     }
 
-    /// Want exactly version `v` (pip: `name==v`; distro: one name, the
-    /// manager's own version string).
+    /// Want exactly version `v` (pip: `name==v`; distro: the manager's own
+    /// version string, for every name: apt installs them in one
+    /// `install a=v b=v`, so a vendor's packages that depend on each other
+    /// at `=` one version resolve together; a pacman pin takes one name).
     #[track_caller]
     pub fn pin(&self, v: impl Into<String>) -> Self {
         self.want(Wanted::Pinned(v.into()))
@@ -1262,8 +1264,15 @@ impl PkgHandle {
                     distro_err = Some("pkg: build-dep cannot be pinned or latest");
                 } else if s.names.iter().any(|n| n.starts_with('@')) {
                     distro_err = Some("pkg: a @group cannot be pinned or latest");
-                } else if matches!(w, Wanted::Pinned(_)) && s.names.len() != 1 {
-                    distro_err = Some("pkg: a pinned op takes exactly one package name");
+                } else if matches!(w, Wanted::Pinned(_))
+                    && s.source == Source::Distro(Manager::Pacman)
+                    && s.names.len() != 1
+                {
+                    // The pacman prepare probe checks one name against the
+                    // repo. apt pins every name in one `install a=v b=v`, so
+                    // packages that depend on each other at `=` one version
+                    // resolve together; dnf/yum install `name-v` in turn.
+                    distro_err = Some("pkg: a pacman pin takes exactly one package name");
                 } else {
                     s.wanted = w;
                 }
@@ -1475,8 +1484,9 @@ mod tests {
     }
 
     #[test]
-    fn distro_pin_takes_one_plain_name() {
+    fn distro_pin_takes_plain_names() {
         let h = host();
+        // apt (and dnf/yum): several names at one version, one install
         h.pkg(["a", "b"]).pin("1");
         h.pkg(["@Tools"]).pin("1");
         h.pkg(["@Tools"]).latest();
@@ -1484,11 +1494,24 @@ mod tests {
         assert_eq!(
             errors(&h),
             [
-                "pkg: a pinned op takes exactly one package name",
                 "pkg: a @group cannot be pinned or latest",
                 "pkg: a @group cannot be pinned or latest",
                 "pkg: build-dep cannot be pinned or latest",
             ]
+        );
+    }
+
+    /// The pacman prepare probe checks one name against the repo, so a
+    /// pacman pin stays one name.
+    #[test]
+    fn pacman_pin_takes_one_name() {
+        let os = Os::parse("ID=arch\n").unwrap();
+        let h = Host::new("h", os, Rc::new(()));
+        h.pkg(["a", "b"]).pin("1");
+        h.pkg(["a"]).pin("1");
+        assert_eq!(
+            errors(&h),
+            ["pkg: a pacman pin takes exactly one package name"]
         );
     }
 
