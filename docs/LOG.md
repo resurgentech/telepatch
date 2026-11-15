@@ -2252,3 +2252,37 @@ are appended, never edited in; a hook refuses rewrites.
 - Finding, not fixed: the optimizer merges pkg ops with different
   needs_reboot (MergeKey lacks it).
 - Commits: telepatch 383dac0; tp_basic d5b4cd9
+
+## 2026-11-15 — T163 A merged pkg op's plan line names its reboot-marked members
+
+- telepatch plan.rs: a partly marked merged op prints `needs_reboot
+  [<marked members' names>]`; all-marked and unmerged ops keep the plain
+  text. optimize.rs comments (the OR is "some member is marked"); note's
+  Reboot entry. New tests/merged_reboot_plan.rs (snapshot + plain-text
+  guard); run-time half is reboot.rs's existing unit test. No snapshot moved.
+- tp_basic cuda.rs: comments only; the 1 h driver timeout stays for DKMS.
+- Commits: telepatch 446831a; tp_basic 88b3de4
+
+## 2026-11-15 — T157 The labtwo playbook
+
+- tp_basic src/playbooks/labtwo.rs `labtwo`: maas_installs -> maasfix,
+  H11SSL_motherboards -> H11SSL_reboot_fix, servers/storage_servers -> the 11
+  play-3 roles in YAML order (zsh dropped), gpu_servers -> cuda, then one
+  h.reboot().if_pending() (only when some group matched).
+- vars/labtwo.toml (admin_users ubuntu, iana_tz, rustc_version, the
+  default_password bao reference only); vars/labtwo_vm.toml without it;
+  inventories/labtwo.example.toml placeholders; inventories/*.local.toml
+  gitignored. 19 plan snapshots (4 group sets on ubuntu2404/2604, servers on
+  the other 11); no_secret_literals covers both vars files.
+- Commits: tp_basic 1ba5f39
+
+## 2026-11-15 — T158, T159 VM proofs: not finished (parked)
+
+- tp_basic scripts/test-vm.sh cases `labtwo` and `labtwo_gpu` (+
+  vars/labtwo_gpu_vm.toml) written, self-tests green; parked on branch
+  foreman-t158-t159-harness (80ffb30), not on main.
+- VM attempt 1: --check passed (33 will change, 7 ok, 0 blocked); run 1 lost
+  the guest after 448 s in dev_common's apt install. Attempts 2-3 failed at
+  onboarding. Cause: another VM on veritech04's default network answered on
+  our VM's DHCP address (same client ID from the shared image). Attempt 4
+  stopped by XO (the user changed how test VMs run). No VM of ours remains.
