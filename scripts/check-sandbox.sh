@@ -8,6 +8,8 @@
 # The inventory:
 #   - `find` listings (names and mtimes) of the real stage, cache and run
 #     directory, where they exist;
+#   - `ls -l` of /etc/localtime (the link, and its target) and
+#     /etc/timezone, where they exist (T146);
 #   - whether `.telepatch` exists at `/`, `/tmp`, `/home`, `/var` and
 #     `/var/tmp`, and every other mount point `findmnt -rno TARGET` lists
 #     that holds one.
@@ -24,6 +26,17 @@ inventory() {
             echo "== $d"
             # No -L: a link is listed, never followed.
             find "$d" -printf '%p %T@\n' 2>&1 | LC_ALL=C sort
+        else
+            echo "== $d (absent)"
+        fi
+    done
+    # The time zone files the `timezone` op guards (T146): the link (`ls -l`),
+    # the file it points at (`ls -lL`), and /etc/timezone.
+    for d in /etc/localtime /etc/timezone; do
+        if [ -e "$d" ] || [ -L "$d" ]; then
+            echo "== $d"
+            ls -l -- "$d" 2>&1
+            [ ! -L "$d" ] || ls -lL -- "$d" 2>&1
         else
             echo "== $d (absent)"
         fi
@@ -57,7 +70,7 @@ fi
 inventory >"$tmp/after"
 
 if diff -u "$tmp/before" "$tmp/after"; then
-    echo "check-sandbox: the real stage, cache, run dir and filesystem roots are unchanged"
+    echo "check-sandbox: the real stage, cache, run dir, time zone files and filesystem roots are unchanged"
 else
     echo "check-sandbox: FAILED: a test touched the real machine (diff above)" >&2
     exit 1

@@ -208,7 +208,7 @@ fn the_unruled_and_held_list_is_in_one_place() {
         "mounts and filesystems",
         "firewall",
         "udev",
-        "time zone",
+        "hostname and locale",
         "system upgrade",
         "package groups",
         "source packages",
@@ -229,6 +229,19 @@ fn the_unruled_and_held_list_is_in_one_place() {
         t.contains("h.distro_repos().source_packages()"),
         "no distro_repos row"
     );
+    // T146: the time zone is built (`timezone`); hostname and locale stay.
+    assert!(!held.contains("time zone"), "the time zone is built");
+    assert!(t.contains("h.timezone("), "no timezone row");
+}
+
+#[test]
+fn the_inverse_capture_table_has_a_timezone_row() {
+    let html = note_html();
+    let at = html
+        .find("<tr><td><code>timezone</code></td><td>the zone")
+        .expect("an inverse-capture row for timezone");
+    let row = text(&html[at..at + html[at..].find("</tr>").unwrap()]);
+    assert!(row.contains("previous zone"), "{row}");
 }
 
 #[test]

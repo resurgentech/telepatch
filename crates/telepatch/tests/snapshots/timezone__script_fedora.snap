@@ -1,0 +1,32 @@
+---
+source: crates/telepatch/tests/timezone.rs
+expression: "format!(\"{}\\n--- probe\\n{}\", OpSpec::Timezone(spec.clone()).script(&h.os),\nprobe(&[&spec]))"
+---
+[ "${__tp_hv-}" = fe76955f7a14ddf7 ] && declare -F tp_save >/dev/null || { echo "telepatch: shell helpers missing or stale (want fe76955f7a14ddf7)" >&2; exit 125; }
+tp_r="${TP_TZ_ROOT-}"
+tp_cur() { local l; l=$(readlink -- "$tp_r/etc/localtime" 2>/dev/null) || return 0; case $l in */zoneinfo/*) printf '%s' "${l#*/zoneinfo/}";; esac; }
+tp_z='Europe/Paris'
+tp_deb=0
+tp_set() {
+  tp_sbx "$tp_r/etc/localtime" "$tp_r/etc/timezone" "$tp_r/usr/share/zoneinfo" || return 1
+  if [ ! -f "$tp_r/usr/share/zoneinfo/$tp_z" ]; then
+    echo "telepatch: timezone $tp_z: no zoneinfo (install tzdata)" >&2
+    return 1
+  fi
+  tp_wz=$(tp_cur)
+  [ "$tp_wz" != "$tp_z" ] || return 0
+  if [ -d "${TP_SVC_RUNDIR:-/run/systemd/system}" ] && command -v timedatectl >/dev/null 2>&1; then
+    timedatectl set-timezone "$tp_z" || return 1
+  else
+    ln -sf -- "/usr/share/zoneinfo/$tp_z" "$tp_r/etc/localtime" || return 1
+  fi
+  if [ "$tp_deb" = 1 ]; then printf '%s\n' "$tp_z" > "$tp_r/etc/timezone" || return 1; fi
+  changed=1
+}
+tp_set || rc=1
+
+--- probe
+tp_r="${TP_TZ_ROOT-}"
+tp_cur() { local l; l=$(readlink -- "$tp_r/etc/localtime" 2>/dev/null) || return 0; case $l in */zoneinfo/*) printf '%s' "${l#*/zoneinfo/}";; esac; }
+tp_z='Europe/Paris'
+if tp_sbx "$tp_r/etc/localtime"; then tp_w=$(tp_cur); [ "$tp_w" = "$tp_z" ] || printf 'set %s %s\n' "$tp_z" "$tp_w"; fi

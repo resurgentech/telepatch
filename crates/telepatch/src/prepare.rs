@@ -504,6 +504,7 @@ pub fn svc_after_installers(window: &Window) -> bool {
             | OpSpec::User(_)
             | OpSpec::Repo(_)
             | OpSpec::DistroRepos(_)
+            | OpSpec::Timezone(_)
             | OpSpec::Git(_)
             | OpSpec::Wait(_)
             | OpSpec::Relogin(_) => {}
@@ -973,6 +974,29 @@ pub async fn prepare_window<S: ShellSet>(
         root.send(id, &w).await.map_err(|e| e.to_string())?;
         distro_id = Some(id);
     }
+    // The time zone, one probe for the window, on the root shell (a
+    // timezone op is root only).
+    let mut tz_id = None;
+    let tz_specs: Vec<&crate::ops::timezone::TimezoneSpec> = window
+        .ops
+        .iter()
+        .filter_map(|op| match &op.node.spec {
+            OpSpec::Timezone(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    if !tz_specs.is_empty() {
+        let id = next();
+        let root = shell_of(shells, &RunAs::root_shell())?;
+        let w = wrap(
+            OpKind::Sh,
+            &crate::ops::shell::raw_body(&crate::ops::timezone::probe(&tz_specs)),
+            id,
+            root.nonce(),
+        );
+        root.send(id, &w).await.map_err(|e| e.to_string())?;
+        tz_id = Some(id);
+    }
     // Units, one probe for the window, on the root shell (a svc op is root
     // only), after the repo probe. Gathered, never asserted: the package
     // may arrive earlier in the same window.
@@ -1172,6 +1196,20 @@ pub async fn prepare_window<S: ShellSet>(
                     kind: "distro_repos".to_string(),
                     name: String::new(),
                     detail: Some(format!("will enable source packages in {path}")),
+                });
+            }
+        }
+    }
+    if let Some(id) = tz_id {
+        // Gather only: a failed probe reports nothing.
+        let root = shell_of(shells, &RunAs::root_shell())?;
+        if let Ok((_, out)) = collect(root, id).await {
+            for (tz, was) in crate::ops::timezone::findings(&out) {
+                will.will_create.push(WillCreate {
+                    window: window.number,
+                    kind: "timezone".to_string(),
+                    name: String::new(),
+                    detail: Some(crate::ops::timezone::will_detail(&tz, &was)),
                 });
             }
         }

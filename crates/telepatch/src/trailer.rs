@@ -77,6 +77,8 @@ pub enum OpKind {
     /// An author-defined resource: `rc` and `changed`. Irreversibility is
     /// known from the trace (no inverse script), not from this payload.
     Resource,
+    /// A time zone: `was` is the inverse.
+    Timezone,
 }
 
 /// A trailer's JSON payload, typed. Fields are all required.
@@ -222,6 +224,20 @@ impl OpResult for UserResult {
 }
 impl OpResult for RepoResult {
     const KIND: OpKind = OpKind::Repo;
+}
+/// A `timezone` op (T146). `was` is the zone `/etc/localtime` linked to
+/// before the op (`Europe/Paris`), the inverse data; empty when it was not
+/// a link into zoneinfo (a copied file, none).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+pub struct TimezoneResult {
+    pub rc: i32,
+    pub changed: bool,
+    #[serde(default)]
+    pub was: String,
+}
+
+impl OpResult for TimezoneResult {
+    const KIND: OpKind = OpKind::Timezone;
 }
 impl OpResult for ShellResult {
     const KIND: OpKind = OpKind::Sh;
@@ -420,6 +436,7 @@ pub fn guard_skip(kind: OpKind, id: usize, nonce: &str) -> String {
             r#"{"rc":0,"changed":false,"created":false,"was_shell":null,"groups_added":[],"when":false}"#
         }
         OpKind::Git => r#"{"rc":0,"changed":false,"created":false,"was_rev":"","when":false}"#,
+        OpKind::Timezone => r#"{"rc":0,"changed":false,"was":"","when":false}"#,
         OpKind::Sh | OpKind::Svc => r#"{"rc":0,"changed":false,"skipped":true,"when":false}"#,
     };
     format!("printf '\\n__tp_{nonce} {id} %s\\n' '{json}'\n")
@@ -484,6 +501,7 @@ fn wrap_framed(
         OpKind::Group => r#"{"rc":%s,"changed":%s,"created":%s}"#,
         OpKind::User => r#"{"rc":%s,"changed":%s,"created":%s,"was_shell":%s,"groups_added":[%s]}"#,
         OpKind::Git => r#"{"rc":%s,"changed":%s,"created":%s,"was_rev":"%s"}"#,
+        OpKind::Timezone => r#"{"rc":%s,"changed":%s,"was":"%s"}"#,
         OpKind::Sh => r#"{"rc":%s,"changed":%s,"skipped":%s}"#,
         OpKind::Svc => {
             r#"{"rc":%s,"changed":%s,"skipped":%s,"was_enabled":%s,"was_active":%s,"was_masked":%s,"started":%s,"reloads":"%s"}"#
@@ -499,6 +517,7 @@ fn wrap_framed(
         OpKind::Group => r#""$rc" "$__tp_c" "$__tp_k""#,
         OpKind::User => r#""$rc" "$__tp_c" "$__tp_k" "${tp_wsj:-null}" "$__tp_ga""#,
         OpKind::Git => r#""$rc" "$__tp_c" "$__tp_k" "$(__tp_esc "${tp_was-}")""#,
+        OpKind::Timezone => r#""$rc" "$__tp_c" "$(__tp_esc "${tp_wz-}")""#,
         OpKind::Sh => r#""$rc" "$__tp_c" "$__tp_s""#,
         OpKind::Svc => {
             r#""$rc" "$__tp_c" "$__tp_s" "${tp_was_e:-null}" "${tp_was_a:-null}" "${tp_was_m:-null}" "$__tp_st" "$(__tp_esc "${__tp_drn-}")""#

@@ -1830,6 +1830,7 @@ fn describe(op: &OpNode) -> String {
         OpSpec::User(u) => format!("user {}", u.name),
         OpSpec::Repo(r) => format!("repo {}", r.name),
         OpSpec::DistroRepos(_) => "distro_repos source_packages".to_string(),
+        OpSpec::Timezone(t) => format!("timezone {}", t.tz),
         OpSpec::Svc(s) => match s.action() {
             Some(a) => format!("svc {} {}", s.unit, a.name()),
             None => format!("svc {}", s.unit),
@@ -1897,7 +1898,8 @@ type Parsed = (i32, bool, bool, Option<Vec<String>>, bool, String);
 
 fn parse_result(kind: OpKind, t: &Trailer) -> Result<Parsed, String> {
     use crate::trailer::{
-        FileResult, GroupResult, PkgResult, RepoResult, ShellResult, SvcResult, UserResult,
+        FileResult, GroupResult, PkgResult, RepoResult, ShellResult, SvcResult, TimezoneResult,
+        UserResult,
     };
     let r = match kind {
         OpKind::Pkg => t.typed::<PkgResult>().map(|r| {
@@ -1928,6 +1930,9 @@ fn parse_result(kind: OpKind, t: &Trailer) -> Result<Parsed, String> {
         OpKind::Sh => t
             .typed::<ShellResult>()
             .map(|r| (r.rc, r.changed, r.skipped, None, false, String::new())),
+        OpKind::Timezone => t
+            .typed::<TimezoneResult>()
+            .map(|r| (r.rc, r.changed, false, None, false, String::new())),
         OpKind::Git => t
             .typed::<crate::trailer::GitResult>()
             .map(|r| (r.rc, r.changed, false, None, false, String::new())),
@@ -2357,6 +2362,7 @@ impl HostExec {
                     ),
                     OpSpec::Repo(r) => Some(counting("repo", &r.name)),
                     OpSpec::DistroRepos(_) => Some(counting("distro_repos", "")),
+                    OpSpec::Timezone(_) => Some(counting("timezone", "")),
                     OpSpec::Unit(u) => {
                         let n = u.rel();
                         if counting("unit", &n) {

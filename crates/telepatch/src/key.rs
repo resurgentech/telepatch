@@ -12,6 +12,8 @@ pub enum Key {
     Group(String),
     Svc(String),
     Repo(String),
+    /// The host's time zone (`timezone`): one per host, so no name.
+    Timezone,
     /// A git checkout at this path.
     Git(String),
     /// A command on `PATH`; see [`Key::overlaps`].
@@ -98,6 +100,7 @@ impl fmt::Display for Key {
             Key::Group(n) => write!(f, "group:{n}"),
             Key::Svc(n) => write!(f, "svc:{n}"),
             Key::Repo(n) => write!(f, "repo:{n}"),
+            Key::Timezone => f.write_str("timezone"),
             Key::Git(n) => write!(f, "git:{n}"),
             Key::Bin(n) => write!(f, "bin:{n}"),
             Key::Home(u) => write!(f, "home:{u}"),
