@@ -1829,6 +1829,7 @@ fn describe(op: &OpNode) -> String {
         OpSpec::User(u) if u.shows_secret() => format!("user {} <secret>", u.name),
         OpSpec::User(u) => format!("user {}", u.name),
         OpSpec::Repo(r) => format!("repo {}", r.name),
+        OpSpec::DistroRepos(_) => "distro_repos source_packages".to_string(),
         OpSpec::Svc(s) => match s.action() {
             Some(a) => format!("svc {} {}", s.unit, a.name()),
             None => format!("svc {}", s.unit),
@@ -2355,6 +2356,7 @@ impl HostExec {
                             || counting("user", &format!("{} <secret>", u.name)),
                     ),
                     OpSpec::Repo(r) => Some(counting("repo", &r.name)),
+                    OpSpec::DistroRepos(_) => Some(counting("distro_repos", "")),
                     OpSpec::Unit(u) => {
                         let n = u.rel();
                         if counting("unit", &n) {
@@ -3349,7 +3351,10 @@ impl Executor for HostExec {
                     || window.ops.iter().any(|o| {
                         matches!(
                             o.node.spec,
-                            OpSpec::File(_) | OpSpec::Unit(_) | OpSpec::Repo(_)
+                            OpSpec::File(_)
+                                | OpSpec::Unit(_)
+                                | OpSpec::Repo(_)
+                                | OpSpec::DistroRepos(_)
                         )
                     }))
                 && !self.undo_used

@@ -1,0 +1,27 @@
+---
+source: crates/telepatch/tests/distro_repos.rs
+expression: "format!(\"{}\\n--- probe\\n{}\",\ntelepatch::OpSpec::DistroRepos(spec.clone()).script(&h.os), probe(&[&spec]))"
+---
+[ "${__tp_hv-}" = fe76955f7a14ddf7 ] && declare -F tp_save >/dev/null || { echo "telepatch: shell helpers missing or stale (want fe76955f7a14ddf7)" >&2; exit 125; }
+tp_p='/etc/apt/sources.list.d/ubuntu.sources'
+tp_render() { sed -E '/^[Tt][Yy][Pp][Ee][Ss]:/{/[[:blank:]:]deb-src([[:blank:]]|\r?$)/!s/[[:blank:]]*(\r?)$/ deb-src\1/}' -- "$1"; }
+tp_enable() {
+  if [ ! -f "$tp_p" ]; then
+    echo "telepatch: distro_repos: no $tp_p (one-line sources.list layout is not supported)" >&2
+    return 1
+  fi
+  [ "$(tp_render "$tp_p" | sha256sum | cut -d' ' -f1)" != "$(sha256sum < "$tp_p" | cut -d' ' -f1)" ] || return 0
+  tp_was "$tp_p"; tp_save "$tp_p" || return 1
+  tp_t=$(mktemp "$tp_p.XXXXXX") || return 1
+  if tp_render "$tp_p" > "$tp_t" && chmod --reference="$tp_p" -- "$tp_t" && chown --reference="$tp_p" -- "$tp_t" && mv -f -- "$tp_t" "$tp_p"; then
+    changed=1
+    return 0
+  fi
+  rm -f -- "$tp_t"
+  return 1
+}
+tp_enable || rc=1
+
+--- probe
+tp_render() { sed -E '/^[Tt][Yy][Pp][Ee][Ss]:/{/[[:blank:]:]deb-src([[:blank:]]|\r?$)/!s/[[:blank:]]*(\r?)$/ deb-src\1/}' -- "$1"; }
+if [ -f '/etc/apt/sources.list.d/ubuntu.sources' ] && [ "$(tp_render '/etc/apt/sources.list.d/ubuntu.sources' | sha256sum | cut -d' ' -f1)" != "$(sha256sum < '/etc/apt/sources.list.d/ubuntu.sources' | cut -d' ' -f1)" ]; then echo "enable "'/etc/apt/sources.list.d/ubuntu.sources'; fi

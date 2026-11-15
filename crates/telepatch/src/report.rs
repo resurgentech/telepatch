@@ -400,12 +400,12 @@ impl WillCreate {
     /// `group docker: will create`, `user bot: groups +docker`.
     /// A user whose password is set is `user n <secret>: ...`.
     pub fn line(&self) -> String {
-        format!(
-            "{} {}: {}",
-            self.kind,
-            self.name,
-            self.detail.as_deref().unwrap_or("will create")
-        )
+        let detail = self.detail.as_deref().unwrap_or("will create");
+        // A line with no name (`distro_repos: will enable ...`).
+        if self.name.is_empty() {
+            return format!("{}: {detail}", self.kind);
+        }
+        format!("{} {}: {detail}", self.kind, self.name)
     }
 }
 

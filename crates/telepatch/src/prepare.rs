@@ -503,6 +503,7 @@ pub fn svc_after_installers(window: &Window) -> bool {
             OpSpec::Group(_)
             | OpSpec::User(_)
             | OpSpec::Repo(_)
+            | OpSpec::DistroRepos(_)
             | OpSpec::Git(_)
             | OpSpec::Wait(_)
             | OpSpec::Relogin(_) => {}
@@ -949,6 +950,29 @@ pub async fn prepare_window<S: ShellSet>(
         root.send(id, &w).await.map_err(|e| e.to_string())?;
         repo_id = Some(id);
     }
+    // The distro's own sources, one probe for the window, on the root shell
+    // (a distro_repos op is root only).
+    let mut distro_id = None;
+    let distro_specs: Vec<&crate::ops::distro_repos::DistroReposSpec> = window
+        .ops
+        .iter()
+        .filter_map(|op| match &op.node.spec {
+            OpSpec::DistroRepos(r) => Some(r),
+            _ => None,
+        })
+        .collect();
+    if !distro_specs.is_empty() {
+        let id = next();
+        let root = shell_of(shells, &RunAs::root_shell())?;
+        let w = wrap(
+            OpKind::Sh,
+            &crate::ops::shell::raw_body(&crate::ops::distro_repos::probe(&distro_specs)),
+            id,
+            root.nonce(),
+        );
+        root.send(id, &w).await.map_err(|e| e.to_string())?;
+        distro_id = Some(id);
+    }
     // Units, one probe for the window, on the root shell (a svc op is root
     // only), after the repo probe. Gathered, never asserted: the package
     // may arrive earlier in the same window.
@@ -1134,6 +1158,20 @@ pub async fn prepare_window<S: ShellSet>(
                     kind: "repo".to_string(),
                     name,
                     detail: Some("will add".to_string()),
+                });
+            }
+        }
+    }
+    if let Some(id) = distro_id {
+        // Gather only: a failed probe reports nothing.
+        let root = shell_of(shells, &RunAs::root_shell())?;
+        if let Ok((_, out)) = collect(root, id).await {
+            for path in crate::ops::distro_repos::findings(&out) {
+                will.will_create.push(WillCreate {
+                    window: window.number,
+                    kind: "distro_repos".to_string(),
+                    name: String::new(),
+                    detail: Some(format!("will enable source packages in {path}")),
                 });
             }
         }

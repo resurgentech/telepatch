@@ -211,6 +211,7 @@ fn the_unruled_and_held_list_is_in_one_place() {
         "time zone",
         "system upgrade",
         "package groups",
+        "source packages",
         "h.kernel_args()",
         "per-user systemd",
         ".force()",
@@ -221,6 +222,13 @@ fn the_unruled_and_held_list_is_in_one_place() {
             "the held list does not mention {needle:?}"
         );
     }
+    // T143: source repos are built (`distro_repos`), no longer unruled.
+    assert!(!held.contains("source repos"), "source repos are built");
+    let t = text(&note_html());
+    assert!(
+        t.contains("h.distro_repos().source_packages()"),
+        "no distro_repos row"
+    );
 }
 
 #[test]

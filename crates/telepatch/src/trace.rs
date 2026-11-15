@@ -87,6 +87,8 @@ pub enum OpSpec {
     User(crate::ops::user::UserSpec),
     /// A package repository (`h.repo`).
     Repo(crate::ops::repo::RepoSpec),
+    /// The distro's own apt sources (`h.distro_repos`).
+    DistroRepos(crate::ops::distro_repos::DistroReposSpec),
     /// A systemd unit enabled and/or started (`h.svc`).
     Svc(crate::ops::svc::SvcSpec),
     /// A unit file or drop-in under `/etc/systemd/system` (`h.unit`).
@@ -122,6 +124,9 @@ impl OpSpec {
     /// - `repo` (T107; not `RepoKind::Unset`, which fails when it runs):
     ///   whether the op created the key and the source file, and the backup
     ///   of a source it rewrote (`RepoResult`).
+    /// - `distro_repos` (T143; not before `.source_packages()`, which
+    ///   fails when it runs): the backup of the file it rewrote
+    ///   (`RepoResult`, as `repo`).
     /// - `user` (T107): `created`, the shell `usermod -s` replaced and the
     ///   groups `usermod -aG` added; never a password hash.
     /// - `sh` (T108): only with `.undo(..)`; the command is recorded, not
@@ -141,6 +146,7 @@ impl OpSpec {
             | OpSpec::Unit(_)
             | OpSpec::User(_) => true,
             OpSpec::Repo(r) => r.kind != crate::ops::repo::RepoKind::Unset,
+            OpSpec::DistroRepos(r) => r.path().is_some(),
             OpSpec::Resource(r) => r.inverse.is_some(),
             // Changes nothing, so there is nothing to undo: not a hole.
             OpSpec::Wait(_) | OpSpec::Relogin(_) => true,
@@ -159,6 +165,7 @@ impl OpSpec {
             OpSpec::Group(_) => "group",
             OpSpec::User(_) => "user",
             OpSpec::Repo(_) => "repo",
+            OpSpec::DistroRepos(_) => "distro_repos",
             OpSpec::Svc(_) => "svc",
             OpSpec::Unit(_) => "unit",
             OpSpec::Git(_) => "git",
@@ -179,7 +186,8 @@ impl OpSpec {
             OpSpec::File(_) => OpKind::File,
             OpSpec::Group(_) => OpKind::Group,
             OpSpec::User(_) => OpKind::User,
-            OpSpec::Repo(_) => OpKind::Repo,
+            // The result of a repo: the backup of the file it rewrote.
+            OpSpec::Repo(_) | OpSpec::DistroRepos(_) => OpKind::Repo,
             OpSpec::Svc(_) => OpKind::Svc,
             // A unit is a file: its result is `rc` and `changed`.
             OpSpec::Unit(_) => OpKind::File,
@@ -212,6 +220,7 @@ impl OpSpec {
             OpSpec::File(f) => f.render_mode(true),
             OpSpec::Group(g) => g.render(),
             OpSpec::Repo(r) => r.render(),
+            OpSpec::DistroRepos(r) => r.render(),
             OpSpec::Svc(s) => s.render(),
             OpSpec::Unit(u) => u.render_mode(true),
             OpSpec::Git(g) => g.render(),
@@ -238,7 +247,7 @@ impl OpSpec {
             OpSpec::Raw { .. } | OpSpec::Shell(_) | OpSpec::Resource(_) | OpSpec::Git(_) => {
                 10 * MIN
             }
-            OpSpec::File(_) | OpSpec::Repo(_) => 5 * MIN,
+            OpSpec::File(_) | OpSpec::Repo(_) | OpSpec::DistroRepos(_) => 5 * MIN,
             OpSpec::Svc(_) => 2 * MIN,
             OpSpec::Unit(_) | OpSpec::Group(_) | OpSpec::User(_) | OpSpec::Relogin(_) => MIN,
             OpSpec::Wait(_) => return crate::ops::wait::DEFAULT_WAIT,
@@ -254,6 +263,7 @@ impl OpSpec {
             OpSpec::Group(g) => BTreeSet::from([Key::group(&g.name)]),
             OpSpec::User(u) => BTreeSet::from([Key::user(&u.name)]),
             OpSpec::Repo(r) => r.default_writes(),
+            OpSpec::DistroRepos(r) => r.default_writes(),
             OpSpec::Svc(s) => BTreeSet::from([Key::svc(s.key_name())]),
             OpSpec::Unit(u) => u.default_writes(),
             OpSpec::Git(g) => g.default_writes(),
@@ -275,6 +285,7 @@ impl OpSpec {
             OpSpec::Group(g) => BTreeMap::from([(Key::group(&g.name), Value::Exists(true))]),
             OpSpec::User(u) => BTreeMap::from([(Key::user(&u.name), Value::Exists(true))]),
             OpSpec::Repo(r) => r.default_post(),
+            OpSpec::DistroRepos(r) => r.default_post(),
             OpSpec::Svc(s) => BTreeMap::from([(Key::svc(s.key_name()), Value::Exists(true))]),
             OpSpec::Unit(u) => u.default_post(),
             OpSpec::Git(g) => g.default_post(),
