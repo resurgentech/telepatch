@@ -2107,3 +2107,19 @@ are appended, never edited in; a hook refuses rewrites.
   names (src_repos' `repo:` write fences the merge with dev_common; a no-op
   at run time after dev_common). Amazon and Arch unchanged.
 - Commits: tp_basic ddd08fc
+
+## 2026-11-15 — T146 `h.timezone(tz)`
+
+- New op (ops/timezone.rs): root only; trace error for an implausible IANA
+  name; fails with `no zoneinfo (install tzdata)`; probe reads the
+  /etc/localtime link; timedatectl with a running systemd, else `ln -sf`;
+  /etc/timezone on the Debian family (both paths). Writes `timezone`
+  (new `Key::Timezone`) and `file:/etc/localtime`, reads `pkg:tzdata`;
+  result `was` (previous zone). Prepare: `timezone: will set <tz> (was
+  <old>)`. Note: op and inverse rows; time zone left the held list.
+- Seam `TP_TZ_ROOT` (in CARRY, tp_sbx-guarded); check-sandbox inventories
+  /etc/localtime and /etc/timezone.
+- Tests: 21 in tests/timezone.rs (fake root, stub timedatectl, --check
+  end to end). Red: compile failure; FOREMAN's mutation of the sandbox
+  guard fails the refusal test. Green 21/21.
+- Commits: telepatch fff7bb6
