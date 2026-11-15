@@ -2046,3 +2046,16 @@ are appended, never edited in; a hook refuses rewrites.
 - T104 closed with T138–T140: reports 2026-11-14-T104-goals-8-9-proofs.md
   and 2026-11-14-T140-close-out-T104.md. T104 and T140 pruned.
 - Commits: telepatch b0d3901
+
+## 2026-11-14 — T141 apt never restarts services behind the run's back
+
+- Every apt script exports `DEBIAN_FRONTEND=noninteractive
+  NEEDRESTART_MODE=l` (one `APT_ENV` constant in ops/pkg.rs); needrestart
+  only lists. The note's pkg row: restarts after an upgrade are the role's
+  guarded `svc` op, never apt's.
+- Test: `every_apt_shape_sets_needrestart_list_only` (install, latest, pin,
+  absent, purge, build-dep, from-file; with and without the cache update).
+  Red on HEAD, green after.
+- Snapshots: 19 telepatch, 32 tp_basic; each audited to differ only by the
+  export line.
+- Commits: telepatch d4652ed, tp_basic 3096d75
