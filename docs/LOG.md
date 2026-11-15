@@ -2123,3 +2123,39 @@ are appended, never edited in; a hook refuses rewrites.
   end to end). Red: compile failure; FOREMAN's mutation of the sandbox
   guard fails the refusal test. Green 21/21.
 - Commits: telepatch fff7bb6
+
+## 2026-11-15 — T148 Oracle harness for single labtwo roles; mirrors
+
+- tp_basic test-vm-oracle.sh: cases labtwo_{maasfix,systemd_time,root_user,
+  hashicorp_packer,h11ssl_reboot_fix,cuda}; wrapper playbook written into the
+  run's export (hosts all; vm_server before hashicorp_packer); per-case
+  pre-seed run on both VMs before either side (scripts/oracle-preseed/:
+  maasfix, cuda, src_repos for T158).
+- image-state.sh: sections timezone, sshd, sudoers (now one, every capture),
+  units, grub, groups, profile.d; seams --only, IMAGE_STATE_ROOT, SSHD.
+  No intended file changed (reasoned per case; no VM run).
+- conversion/: six roles from 79d1ca1 by git archive, group_vars/all, and
+  labtwo.yml byte copy; SOURCE adds the ansible_labtwo_2 block (working tree
+  of 67988b9, sha256) and tree-equal lines; check-conversion.sh verifies
+  both, with a 13-case self-test in test-oracle-selftest.
+- Commits: tp_basic 1ef03a3 (with T150)
+
+## 2026-11-15 — T149 Read-only survey of the Veritech hosts
+
+- Reads only, over ssh as the inventory user, sudo -n for `true` and
+  `sshd -T`. veritech01/02/04 surveyed; veritech03 unreachable (no route).
+- sudo -n works; reboot=efi effective on all three; sshd effective
+  permitrootlogin yes, passwordauthentication no (root_user's intent is
+  yes); legacy hashicorp.list/trusted.gpg.d key and ubuntu-src.sources on
+  all three; one unexpected third-party apt source on veritech04.
+- Output gitignored (tmp/agents/t149-survey-*); report in docs/reports.
+- Commits: none (nothing in either repo)
+
+## 2026-11-15 — T150 The labtwo understanding doc (playbook level)
+
+- tp_basic conversion/labtwo.md: plays to groups, outcomes per group with
+  T149's facts, vault vars map to nothing, dropped and commented-out roles,
+  role docs to come (T151–T156); every role --skip-role'd.
+- `tp check-understanding ... --playbook ... --skip-role x15` prints ok;
+  just check-conversion ok.
+- Commits: tp_basic 1ef03a3 (with T148)
