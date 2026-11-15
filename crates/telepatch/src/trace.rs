@@ -91,6 +91,8 @@ pub enum OpSpec {
     DistroRepos(crate::ops::distro_repos::DistroReposSpec),
     /// The host's time zone (`h.timezone`).
     Timezone(crate::ops::timezone::TimezoneSpec),
+    /// The kernel command line (`h.kernel_args`).
+    KernelArgs(crate::ops::kernel_args::KernelArgsSpec),
     /// A systemd unit enabled and/or started (`h.svc`).
     Svc(crate::ops::svc::SvcSpec),
     /// A unit file or drop-in under `/etc/systemd/system` (`h.unit`).
@@ -131,6 +133,8 @@ impl OpSpec {
     ///   (`RepoResult`, as `repo`).
     /// - `timezone` (T146): `was`, the zone before the op
     ///   (`TimezoneResult`).
+    /// - `kernel_args` (T147): the backup of the drop-in it rewrote, or that
+    ///   it created it (`KernelArgsResult`, as `repo`).
     /// - `user` (T107): `created`, the shell `usermod -s` replaced and the
     ///   groups `usermod -aG` added; never a password hash.
     /// - `sh` (T108): only with `.undo(..)`; the command is recorded, not
@@ -149,6 +153,7 @@ impl OpSpec {
             | OpSpec::File(_)
             | OpSpec::Unit(_)
             | OpSpec::Timezone(_)
+            | OpSpec::KernelArgs(_)
             | OpSpec::User(_) => true,
             OpSpec::Repo(r) => r.kind != crate::ops::repo::RepoKind::Unset,
             OpSpec::DistroRepos(r) => r.path().is_some(),
@@ -172,6 +177,7 @@ impl OpSpec {
             OpSpec::Repo(_) => "repo",
             OpSpec::DistroRepos(_) => "distro_repos",
             OpSpec::Timezone(_) => "timezone",
+            OpSpec::KernelArgs(_) => "kernel_args",
             OpSpec::Svc(_) => "svc",
             OpSpec::Unit(_) => "unit",
             OpSpec::Git(_) => "git",
@@ -195,6 +201,7 @@ impl OpSpec {
             // The result of a repo: the backup of the file it rewrote.
             OpSpec::Repo(_) | OpSpec::DistroRepos(_) => OpKind::Repo,
             OpSpec::Timezone(_) => OpKind::Timezone,
+            OpSpec::KernelArgs(_) => OpKind::KernelArgs,
             OpSpec::Svc(_) => OpKind::Svc,
             // A unit is a file: its result is `rc` and `changed`.
             OpSpec::Unit(_) => OpKind::File,
@@ -229,6 +236,7 @@ impl OpSpec {
             OpSpec::Repo(r) => r.render(),
             OpSpec::DistroRepos(r) => r.render(),
             OpSpec::Timezone(t) => t.render(),
+            OpSpec::KernelArgs(k) => k.render(),
             OpSpec::Svc(s) => s.render(),
             OpSpec::Unit(u) => u.render_mode(true),
             OpSpec::Git(g) => g.render(),
@@ -259,6 +267,7 @@ impl OpSpec {
             OpSpec::Svc(_) => 2 * MIN,
             OpSpec::Unit(_)
             | OpSpec::Timezone(_)
+            | OpSpec::KernelArgs(_)
             | OpSpec::Group(_)
             | OpSpec::User(_)
             | OpSpec::Relogin(_) => MIN,
@@ -277,6 +286,7 @@ impl OpSpec {
             OpSpec::Repo(r) => r.default_writes(),
             OpSpec::DistroRepos(r) => r.default_writes(),
             OpSpec::Timezone(t) => t.default_writes(),
+            OpSpec::KernelArgs(k) => k.default_writes(),
             OpSpec::Svc(s) => BTreeSet::from([Key::svc(s.key_name())]),
             OpSpec::Unit(u) => u.default_writes(),
             OpSpec::Git(g) => g.default_writes(),
@@ -300,6 +310,7 @@ impl OpSpec {
             OpSpec::Repo(r) => r.default_post(),
             OpSpec::DistroRepos(r) => r.default_post(),
             OpSpec::Timezone(t) => t.default_post(),
+            OpSpec::KernelArgs(k) => k.default_post(),
             OpSpec::Svc(s) => BTreeMap::from([(Key::svc(s.key_name()), Value::Exists(true))]),
             OpSpec::Unit(u) => u.default_post(),
             OpSpec::Git(g) => g.default_post(),

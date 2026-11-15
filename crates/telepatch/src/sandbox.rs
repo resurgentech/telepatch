@@ -49,6 +49,7 @@ pub(crate) const CARRY: &[&str] = &[
     "TP_UNIT_DIR",
     "TP_SVC_RUNDIR",
     "TP_TZ_ROOT",
+    "TP_GRUB_ROOT",
     "TP_BOOT_ID",
     "TP_CACHE_NOW",
 ];

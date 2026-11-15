@@ -505,6 +505,7 @@ pub fn svc_after_installers(window: &Window) -> bool {
             | OpSpec::Repo(_)
             | OpSpec::DistroRepos(_)
             | OpSpec::Timezone(_)
+            | OpSpec::KernelArgs(_)
             | OpSpec::Git(_)
             | OpSpec::Wait(_)
             | OpSpec::Relogin(_) => {}
@@ -997,6 +998,29 @@ pub async fn prepare_window<S: ShellSet>(
         root.send(id, &w).await.map_err(|e| e.to_string())?;
         tz_id = Some(id);
     }
+    // The kernel command line drop-in, one probe for the window, on the
+    // root shell (a kernel_args op is root only).
+    let mut ka_id = None;
+    let ka_specs: Vec<&crate::ops::kernel_args::KernelArgsSpec> = window
+        .ops
+        .iter()
+        .filter_map(|op| match &op.node.spec {
+            OpSpec::KernelArgs(k) => Some(k),
+            _ => None,
+        })
+        .collect();
+    if !ka_specs.is_empty() {
+        let id = next();
+        let root = shell_of(shells, &RunAs::root_shell())?;
+        let w = wrap(
+            OpKind::Sh,
+            &crate::ops::shell::raw_body(&crate::ops::kernel_args::probe(&ka_specs)),
+            id,
+            root.nonce(),
+        );
+        root.send(id, &w).await.map_err(|e| e.to_string())?;
+        ka_id = Some(id);
+    }
     // Units, one probe for the window, on the root shell (a svc op is root
     // only), after the repo probe. Gathered, never asserted: the package
     // may arrive earlier in the same window.
@@ -1210,6 +1234,20 @@ pub async fn prepare_window<S: ShellSet>(
                     kind: "timezone".to_string(),
                     name: String::new(),
                     detail: Some(crate::ops::timezone::will_detail(&tz, &was)),
+                });
+            }
+        }
+    }
+    if let Some(id) = ka_id {
+        // Gather only: a failed probe reports nothing.
+        let root = shell_of(shells, &RunAs::root_shell())?;
+        if let Ok((_, out)) = collect(root, id).await {
+            for tokens in crate::ops::kernel_args::findings(&out) {
+                will.will_create.push(WillCreate {
+                    window: window.number,
+                    kind: "kernel_args".to_string(),
+                    name: String::new(),
+                    detail: Some(crate::ops::kernel_args::will_detail(&tokens)),
                 });
             }
         }

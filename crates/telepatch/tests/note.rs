@@ -211,8 +211,6 @@ fn the_unruled_and_held_list_is_in_one_place() {
         "hostname and locale",
         "system upgrade",
         "package groups",
-        "source packages",
-        "h.kernel_args()",
         "per-user systemd",
         ".force()",
         "--allow-destructive",
@@ -229,6 +227,26 @@ fn the_unruled_and_held_list_is_in_one_place() {
         t.contains("h.distro_repos().source_packages()"),
         "no distro_repos row"
     );
+    // T147: the kernel command line is built (`kernel_args`); per-user units
+    // stay held, and the source package entry says what is still held.
+    assert!(!held.contains("h.kernel_args()"), "kernel_args is built");
+    assert!(
+        !held.contains("bootloaders"),
+        "the bootloader hold is lifted"
+    );
+    assert!(
+        held.contains("per-user systemd"),
+        "per-user units stay held"
+    );
+    assert!(
+        held.contains("package groups and fetching a source package (apt-get source)"),
+        "the held list does not say what is held about source packages"
+    );
+    assert!(
+        !held.contains("package groups and source packages"),
+        "reads as the built .source_packages()"
+    );
+    assert!(t.contains("h.kernel_args().set("), "no kernel_args row");
     // T146: the time zone is built (`timezone`); hostname and locale stay.
     assert!(!held.contains("time zone"), "the time zone is built");
     assert!(t.contains("h.timezone("), "no timezone row");
@@ -242,6 +260,25 @@ fn the_inverse_capture_table_has_a_timezone_row() {
         .expect("an inverse-capture row for timezone");
     let row = text(&html[at..at + html[at..].find("</tr>").unwrap()]);
     assert!(row.contains("previous zone"), "{row}");
+}
+
+#[test]
+fn the_inverse_capture_table_has_a_kernel_args_row() {
+    let html = note_html();
+    let at = html
+        .find("<tr><td><code>kernel_args</code></td><td>the previous bytes")
+        .expect("an inverse-capture row for kernel_args");
+    let row = text(&html[at..at + html[at..].find("</tr>").unwrap()]);
+    assert!(row.contains("update-grub"), "{row}");
+}
+
+#[test]
+fn the_reboot_entry_says_a_change_already_in_effect_marks_nothing() {
+    let html = note_html();
+    let r = element_with_id(&html, "d-reboot").expect("the Reboot entry");
+    let t = text(&html[r]);
+    assert!(t.contains("already in effect; no reboot"), "{t}");
+    assert!(t.contains("h.kernel_args()"), "{t}");
 }
 
 #[test]

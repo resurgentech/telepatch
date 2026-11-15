@@ -79,6 +79,8 @@ pub enum OpKind {
     Resource,
     /// A time zone: `was` is the inverse.
     Timezone,
+    /// The kernel command line drop-in: `backup`, `file_created`, `reboot`.
+    KernelArgs,
 }
 
 /// A trailer's JSON payload, typed. Fields are all required.
@@ -238,6 +240,25 @@ pub struct TimezoneResult {
 
 impl OpResult for TimezoneResult {
     const KIND: OpKind = OpKind::Timezone;
+}
+/// A `kernel_args` op (T147). The drop-in is rewritten when it differs and
+/// the previous bytes are saved (`backup`, as [`RepoResult::backup`]), or
+/// the op created it (`file_created`): the inverse. `reboot` is false for a
+/// change `/proc/cmdline` already holds (so the op does not mark a reboot).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+pub struct KernelArgsResult {
+    pub rc: i32,
+    pub changed: bool,
+    #[serde(default)]
+    pub file_created: bool,
+    #[serde(default)]
+    pub reboot: bool,
+    #[serde(default)]
+    pub backup: String,
+}
+
+impl OpResult for KernelArgsResult {
+    const KIND: OpKind = OpKind::KernelArgs;
 }
 impl OpResult for ShellResult {
     const KIND: OpKind = OpKind::Sh;
@@ -437,6 +458,9 @@ pub fn guard_skip(kind: OpKind, id: usize, nonce: &str) -> String {
         }
         OpKind::Git => r#"{"rc":0,"changed":false,"created":false,"was_rev":"","when":false}"#,
         OpKind::Timezone => r#"{"rc":0,"changed":false,"was":"","when":false}"#,
+        OpKind::KernelArgs => {
+            r#"{"rc":0,"changed":false,"file_created":false,"reboot":false,"backup":"","when":false}"#
+        }
         OpKind::Sh | OpKind::Svc => r#"{"rc":0,"changed":false,"skipped":true,"when":false}"#,
     };
     format!("printf '\\n__tp_{nonce} {id} %s\\n' '{json}'\n")
@@ -502,6 +526,9 @@ fn wrap_framed(
         OpKind::User => r#"{"rc":%s,"changed":%s,"created":%s,"was_shell":%s,"groups_added":[%s]}"#,
         OpKind::Git => r#"{"rc":%s,"changed":%s,"created":%s,"was_rev":"%s"}"#,
         OpKind::Timezone => r#"{"rc":%s,"changed":%s,"was":"%s"}"#,
+        OpKind::KernelArgs => {
+            r#"{"rc":%s,"changed":%s,"file_created":%s,"reboot":%s,"backup":"%s"}"#
+        }
         OpKind::Sh => r#"{"rc":%s,"changed":%s,"skipped":%s}"#,
         OpKind::Svc => {
             r#"{"rc":%s,"changed":%s,"skipped":%s,"was_enabled":%s,"was_active":%s,"was_masked":%s,"started":%s,"reloads":"%s"}"#
@@ -518,6 +545,9 @@ fn wrap_framed(
         OpKind::User => r#""$rc" "$__tp_c" "$__tp_k" "${tp_wsj:-null}" "$__tp_ga""#,
         OpKind::Git => r#""$rc" "$__tp_c" "$__tp_k" "$(__tp_esc "${tp_was-}")""#,
         OpKind::Timezone => r#""$rc" "$__tp_c" "$(__tp_esc "${tp_wz-}")""#,
+        OpKind::KernelArgs => {
+            r#""$rc" "$__tp_c" "$__tp_k" "${tp_rb:-false}" "$(__tp_esc "${tp_bk-}")""#
+        }
         OpKind::Sh => r#""$rc" "$__tp_c" "$__tp_s""#,
         OpKind::Svc => {
             r#""$rc" "$__tp_c" "$__tp_s" "${tp_was_e:-null}" "${tp_was_a:-null}" "${tp_was_m:-null}" "$__tp_st" "$(__tp_esc "${__tp_drn-}")""#
@@ -533,6 +563,9 @@ fn wrap_framed(
     if matches!(kind, OpKind::Group | OpKind::User | OpKind::Git) {
         // Only a group or user op sets `created`; other kinds keep their bytes.
         o.push_str("  case \"$created\" in 1) __tp_k=true;; *) __tp_k=false;; esac\n");
+    }
+    if kind == OpKind::KernelArgs {
+        o.push_str("  case \"${tp_fc-}\" in 1) __tp_k=true;; *) __tp_k=false;; esac\n");
     }
     if kind == OpKind::Repo {
         // A repo op says which of its files it created: `tp_kc` the key,
@@ -565,7 +598,7 @@ fn wrap_framed(
     if kind == OpKind::User {
         o.push_str("tp_gaa=()\n");
     }
-    if matches!(kind, OpKind::File | OpKind::Repo) {
+    if matches!(kind, OpKind::File | OpKind::Repo | OpKind::KernelArgs) {
         // The id names the op's directory under the run's undo tree.
         let _ = writeln!(o, "tp_id={id}");
     }

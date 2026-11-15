@@ -10,6 +10,9 @@
 #     directory, where they exist;
 #   - `ls -l` of /etc/localtime (the link, and its target) and
 #     /etc/timezone, where they exist (T146);
+#   - `ls -l` of /etc/default/grub and /boot/grub/grub.cfg and a `find`
+#     listing of /etc/default/grub.d, where they exist: what `kernel_args`
+#     writes and `update-grub` regenerates (T147);
 #   - whether `.telepatch` exists at `/`, `/tmp`, `/home`, `/var` and
 #     `/var/tmp`, and every other mount point `findmnt -rno TARGET` lists
 #     that holds one.
@@ -41,6 +44,23 @@ inventory() {
             echo "== $d (absent)"
         fi
     done
+    # The bootloader files the `kernel_args` op guards (T147): the main
+    # defaults file and the generated config (`ls -l`, never read), and the
+    # drop-in directory (names and mtimes).
+    for d in /etc/default/grub /boot/grub/grub.cfg; do
+        if [ -e "$d" ] || [ -L "$d" ]; then
+            echo "== $d"
+            ls -l -- "$d" 2>&1
+        else
+            echo "== $d (absent)"
+        fi
+    done
+    if [ -e /etc/default/grub.d ]; then
+        echo "== /etc/default/grub.d"
+        find /etc/default/grub.d -printf '%p %T@\n' 2>&1 | LC_ALL=C sort
+    else
+        echo "== /etc/default/grub.d (absent)"
+    fi
     # The fixed roots say absent or exists; any other mount point is listed
     # only when it holds a `.telepatch`, so mounts that come and go during
     # the run (other containers on this machine) do not show as a
@@ -70,7 +90,7 @@ fi
 inventory >"$tmp/after"
 
 if diff -u "$tmp/before" "$tmp/after"; then
-    echo "check-sandbox: the real stage, cache, run dir, time zone files and filesystem roots are unchanged"
+    echo "check-sandbox: the real stage, cache, run dir, time zone and bootloader files and filesystem roots are unchanged"
 else
     echo "check-sandbox: FAILED: a test touched the real machine (diff above)" >&2
     exit 1

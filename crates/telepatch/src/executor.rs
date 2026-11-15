@@ -1831,6 +1831,7 @@ fn describe(op: &OpNode) -> String {
         OpSpec::Repo(r) => format!("repo {}", r.name),
         OpSpec::DistroRepos(_) => "distro_repos source_packages".to_string(),
         OpSpec::Timezone(t) => format!("timezone {}", t.tz),
+        OpSpec::KernelArgs(k) => format!("kernel_args {}", k.tokens().join(" ")),
         OpSpec::Svc(s) => match s.action() {
             Some(a) => format!("svc {} {}", s.unit, a.name()),
             None => format!("svc {}", s.unit),
@@ -1932,6 +1933,9 @@ fn parse_result(kind: OpKind, t: &Trailer) -> Result<Parsed, String> {
             .map(|r| (r.rc, r.changed, r.skipped, None, false, String::new())),
         OpKind::Timezone => t
             .typed::<TimezoneResult>()
+            .map(|r| (r.rc, r.changed, false, None, false, String::new())),
+        OpKind::KernelArgs => t
+            .typed::<crate::trailer::KernelArgsResult>()
             .map(|r| (r.rc, r.changed, false, None, false, String::new())),
         OpKind::Git => t
             .typed::<crate::trailer::GitResult>()
@@ -2363,6 +2367,7 @@ impl HostExec {
                     OpSpec::Repo(r) => Some(counting("repo", &r.name)),
                     OpSpec::DistroRepos(_) => Some(counting("distro_repos", "")),
                     OpSpec::Timezone(_) => Some(counting("timezone", "")),
+                    OpSpec::KernelArgs(_) => Some(counting("kernel_args", "")),
                     OpSpec::Unit(u) => {
                         let n = u.rel();
                         if counting("unit", &n) {
@@ -2720,6 +2725,9 @@ impl HostExec {
     ) {
         let when = when_text(w, self.starts_of(w));
         let label = match outcome {
+            // A marked op that says it need not mark (T147: the change is
+            // already in effect) says why instead.
+            Outcome::Changed if !note.is_empty() => format!("changed; {note}"),
             Outcome::Changed if w.node.needs_reboot => "changed; needs reboot".to_string(),
             Outcome::Changed => "changed".to_string(),
             Outcome::Unchanged if note.is_empty() => "ok".to_string(),
@@ -3888,7 +3896,20 @@ impl Executor for HostExec {
                                     } else {
                                         Outcome::Unchanged
                                     };
-                                    let note = if skipped { "skipped" } else { "" };
+                                    // A `kernel_args` change `/proc/cmdline` already
+                                    // holds marks no reboot (T147).
+                                    let in_effect = changed
+                                        && matches!(w.node.spec, OpSpec::KernelArgs(_))
+                                        && trailer
+                                            .typed::<crate::trailer::KernelArgsResult>()
+                                            .is_ok_and(|k| !k.reboot);
+                                    let note = if skipped {
+                                        "skipped"
+                                    } else if in_effect {
+                                        "already in effect; no reboot"
+                                    } else {
+                                        ""
+                                    };
                                     self.finish_op(w, &descs[i], o, 0, changed, note);
                                     // The profile may have changed under the
                                     // login shells (T114, rules 1-6).
@@ -3913,7 +3934,9 @@ impl Executor for HostExec {
                                     if installed.is_some() {
                                         self.remember(w, o, changed, installed.as_deref());
                                     }
-                                    self.marks_of(w, i, &mut marks);
+                                    if !in_effect {
+                                        self.marks_of(w, i, &mut marks);
+                                    }
                                     if let crate::trace::OpSpec::Git(g) = &w.node.spec
                                         && let Ok(gr) = trailer.typed::<crate::trailer::GitResult>()
                                     {
