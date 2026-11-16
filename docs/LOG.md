@@ -2363,3 +2363,18 @@ are appended, never edited in; a hook refuses rewrites.
 - Gate green: cargo test --workspace, just lint, just check-sandbox;
   tp_basic cargo test, just lint, just musl (static-pie).
 - Commits: this commit (telepatch); tp_basic e9a79ad (Cargo.lock).
+
+## 2026-11-16 — T160 real hosts (attempt 2): not finished, stopped on a login-shell change
+
+- tp-basic rebuilt (`just musl`, tp_basic e9a79ad, telepatch 9c2d322).
+  OpenBao read now verifies; veritech02 `--check` and `--check --diff`:
+  22 will change, 21 ok, 0 blocked; secret shown only as `<secret>`.
+- Stop-and-report before run 1: `user ubuntu: shell -> /bin/bash`
+  (tp_basic src/roles/admin_users.rs:207 enforces bash on an existing
+  account); `ubuntu` is `/usr/bin/zsh` on veritech01-04. Needs a ruling.
+- Rest of the diff reviewed, no other stop: sudoers secure_path to stock
+  and `#includedir` -> a second identical `@includedir` (follow-up), no
+  group, sshd or password change; kernel_args reboot=efi already in
+  /proc/cmdline.
+- Nothing applied on any host; 01/03/04 only probed. T160 stays todo.
+- Commits: none in tp_basic; this LOG entry.
