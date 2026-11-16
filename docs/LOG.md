@@ -2336,3 +2336,14 @@ are appended, never edited in; a hook refuses rewrites.
 - Stand-in verified: libnvidia-common-580 is in NVIDIA's ubuntu2404 repo
   (arch all, ~12 KB). Unproved: full lists, the nvidia module, the GPU.
 - Commits: none in tp_basic (no defect found); this LOG entry.
+
+## 2026-11-16 — T160 real hosts: not finished, blocked by telepatch-openbao TLS
+
+- veritech02 probed ok; its first `--check` stopped in prepare: secret
+  admin_users.default_password, `invalid peer certificate: UnknownIssuer`.
+  The lab OpenBao's cert is from a private CA (Caddy Local Authority) that
+  the system store trusts (curl verifies); telepatch-openbao's ureq client
+  trusts only webpki-roots and has no CACERT support
+  (crates/telepatch-openbao/src/lib.rs:80-91). Skip-verify not used.
+- Nothing applied on any host; 03/01/04 not probed or run. T160 stays todo.
+- Commits: none in tp_basic; this LOG entry.
