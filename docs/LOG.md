@@ -2378,3 +2378,23 @@ are appended, never edited in; a hook refuses rewrites.
   /proc/cmdline.
 - Nothing applied on any host; 01/03/04 only probed. T160 stays todo.
 - Commits: none in tp_basic; this LOG entry.
+
+## 2026-11-16 — T166 one sudoers include line: `file.line_re_unique`
+
+- New line edit `.line_re_unique(re, line)` on `file`
+  (crates/telepatch/src/ops/file.rs `LineOp::LineReUnique`): after the op
+  exactly one line matches `re` and equals `line`; last match set, other
+  matches deleted by line number (grep -nE numbers, awk on NR only),
+  appended if none; changed only when bytes change. Same in-place (undo),
+  `.validate` candidate and `--check --diff` paths. `.line_re` unchanged;
+  no telepatch snapshot moved.
+- Note: `file` row lists it; new decided-API entry "Line edits"
+  (`d-line-edits`), in `tests/note.rs` DECIDED_HEADINGS.
+- Tests: ops_run.rs (7 cases incl. validate), check.rs dry-run diff,
+  undo_capture.rs backup.
+- tp_basic: admin_users exports INCLUDEDIR_RE (anchored) / INCLUDEDIR;
+  admin_users and root_user use `.line_re_unique(..).validate(VISUDO)`;
+  56 plan snapshots changed (73 include ops, script text only).
+- Gate green: cargo test --workspace, just lint, just check-sandbox;
+  tp_basic cargo test, just lint, just check-conversion. No VM, no host.
+- Commits: this commit (telepatch); tp_basic: next commit there.

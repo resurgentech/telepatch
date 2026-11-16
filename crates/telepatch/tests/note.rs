@@ -43,6 +43,7 @@ const DECIDED_HEADINGS: &[&str] = &[
     "Dry run with diffs",
     "Inventory",
     "Run controls",
+    "Line edits",
     "Held, and out",
 ];
 

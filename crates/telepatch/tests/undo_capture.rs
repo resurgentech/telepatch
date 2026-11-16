@@ -723,6 +723,33 @@ fn line_re_replacing_and_appending_back_up() {
 }
 
 #[test]
+fn line_re_unique_backs_up_before_it_deletes() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("sudoers");
+    let doubled = "a\n@includedir /etc/sudoers.d\n#includedir /etc/sudoers.d\n";
+    std::fs::write(&f, doubled).unwrap();
+    let h = host();
+    let id = h
+        .file(f.to_str().unwrap())
+        .line_re_unique(
+            r"^[#@]includedir\s+/etc/sudoers\.d/?\s*$",
+            "@includedir /etc/sudoers.d",
+        )
+        .id();
+    let e = env(d.path(), None);
+    let (err, r) = run_op(&h, id, &e);
+    assert_eq!((r.rc, r.changed), (0, true), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(&f).unwrap(),
+        "a\n@includedir /etc/sudoers.d\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(stage_id(&e).join("old")).unwrap(),
+        doubled
+    );
+}
+
+#[test]
 fn a_validated_write_backs_up_only_when_it_replaces() {
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("sudoers");

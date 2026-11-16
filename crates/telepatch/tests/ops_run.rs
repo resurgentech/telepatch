@@ -97,6 +97,133 @@ fn file_line_and_line_re() {
     assert_eq!(std::fs::read_to_string(&q).unwrap(), "x\n");
 }
 
+const INC_RE: &str = r"^[#@]includedir\s+/etc/sudoers\.d/?\s*$";
+const INC: &str = "@includedir /etc/sudoers.d";
+
+#[test]
+fn line_re_unique_collapses_a_doubled_include_to_one_line() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("sudoers");
+    std::fs::write(
+        &p,
+        "Defaults env_reset\n@includedir /etc/sudoers.d\n#includedir /etc/sudoers.d\n",
+    )
+    .unwrap();
+    let h = host();
+    let id = h.file(p.to_str().unwrap()).line_re_unique(INC_RE, INC).id();
+    let r = file_run(&h, id, d.path());
+    assert_eq!((r.rc, r.changed), (0, true));
+    assert_eq!(
+        std::fs::read_to_string(&p).unwrap(),
+        "Defaults env_reset\n@includedir /etc/sudoers.d\n"
+    );
+    let r = file_run(&h, id, d.path());
+    assert_eq!((r.rc, r.changed), (0, false), "run 2 changes nothing");
+}
+
+#[test]
+fn line_re_unique_one_equal_line_is_unchanged_byte_for_byte() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("sudoers");
+    // No trailing newline: a rewrite would add one, so equal bytes prove
+    // nothing was written.
+    let before = "Defaults env_reset\n@includedir /etc/sudoers.d\n# end";
+    std::fs::write(&p, before).unwrap();
+    let h = host();
+    let id = h.file(p.to_str().unwrap()).line_re_unique(INC_RE, INC).id();
+    let r = file_run(&h, id, d.path());
+    assert_eq!((r.rc, r.changed), (0, false));
+    assert_eq!(std::fs::read(&p).unwrap(), before.as_bytes());
+}
+
+#[test]
+fn line_re_unique_rewrites_the_el_spelling_in_place() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("sudoers");
+    std::fs::write(&p, "a\n#includedir /etc/sudoers.d\nb\n").unwrap();
+    let h = host();
+    let id = h.file(p.to_str().unwrap()).line_re_unique(INC_RE, INC).id();
+    assert!(file_run(&h, id, d.path()).changed);
+    assert_eq!(
+        std::fs::read_to_string(&p).unwrap(),
+        "a\n@includedir /etc/sudoers.d\nb\n"
+    );
+    assert!(!file_run(&h, id, d.path()).changed);
+}
+
+#[test]
+fn line_re_unique_appends_when_nothing_matches() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("sudoers");
+    std::fs::write(&p, "a\n@includedir /some/other/dir\n").unwrap();
+    let h = host();
+    let id = h.file(p.to_str().unwrap()).line_re_unique(INC_RE, INC).id();
+    let r = file_run(&h, id, d.path());
+    assert_eq!((r.rc, r.changed), (0, true));
+    assert_eq!(
+        std::fs::read_to_string(&p).unwrap(),
+        "a\n@includedir /some/other/dir\n@includedir /etc/sudoers.d\n",
+        "an anchored re leaves an unrelated include alone"
+    );
+    let r = file_run(&h, id, d.path());
+    assert_eq!((r.rc, r.changed), (0, false));
+}
+
+#[test]
+fn line_re_unique_keeps_one_at_the_last_match_and_the_rest_in_order() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("rc");
+    std::fs::write(&p, "a\nX=1\nb\nX=2\nc\nX=3\nd\n").unwrap();
+    let h = host();
+    let id = h
+        .file(p.to_str().unwrap())
+        .line_re_unique("^X=", "X=9")
+        .id();
+    assert!(file_run(&h, id, d.path()).changed);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "a\nb\nc\nX=9\nd\n");
+    assert!(!file_run(&h, id, d.path()).changed);
+    // Several matches, the last already equal: still a change (the others go).
+    std::fs::write(&p, "X=9\na\nX=9\n").unwrap();
+    assert!(file_run(&h, id, d.path()).changed);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "a\nX=9\n");
+}
+
+#[test]
+fn line_re_unique_with_validate() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("sudoers");
+    let doubled = "Defaults x\n@includedir /etc/sudoers.d\n#includedir /etc/sudoers.d\n";
+    std::fs::write(&p, doubled).unwrap();
+    std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o440)).unwrap();
+    let h = host();
+    let s = p.to_str().unwrap();
+    // A rejecting validator: the target is untouched, no temp left.
+    let bad = h
+        .file(s)
+        .line_re_unique(INC_RE, INC)
+        .validate("! grep -q Defaults %s")
+        .id();
+    let r = file_run(&h, bad, d.path());
+    assert_eq!((r.rc, r.changed), (1, false));
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), doubled);
+    assert_eq!(leftovers(d.path()), ["sudoers"]);
+    // A passing one lands the de-duplicated file, mode kept.
+    let ok = h
+        .file(s)
+        .line_re_unique(INC_RE, INC)
+        .validate("test \"$(grep -c includedir %s)\" = 1")
+        .id();
+    let r = file_run(&h, ok, d.path());
+    assert_eq!((r.rc, r.changed), (0, true));
+    assert_eq!(
+        std::fs::read_to_string(&p).unwrap(),
+        "Defaults x\n@includedir /etc/sudoers.d\n"
+    );
+    assert_eq!(mode_of(&p), 0o440);
+    assert_eq!(leftovers(d.path()), ["sudoers"]);
+    assert!(!file_run(&h, ok, d.path()).changed);
+}
+
 fn mode_of(p: &std::path::Path) -> u32 {
     std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(p).unwrap().permissions()) & 0o7777
 }

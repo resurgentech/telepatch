@@ -30,6 +30,10 @@ pub enum LineOp {
     Line(LineText),
     /// Replace the last line matching the ERE with the line, else append.
     LineRe { re: String, line: LineText },
+    /// After the op exactly one line matches the ERE and it equals the
+    /// line: the last match is set to it, every other match is deleted,
+    /// and it is appended when none matches.
+    LineReUnique { re: String, line: LineText },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,9 +280,12 @@ impl FileSpec {
             );
         }
         for l in &self.lines {
+            let unique = matches!(l, LineOp::LineReUnique { .. });
             let (re, line) = match l {
                 LineOp::Line(l) => (None, l),
-                LineOp::LineRe { re, line } => (Some(re.as_str()), line),
+                LineOp::LineRe { re, line } | LineOp::LineReUnique { re, line } => {
+                    (Some(re.as_str()), line)
+                }
             };
             let Some(line) = line.literal() else {
                 o.push_str("echo 'telepatch: local value was not prepared' >&2; rc=1\n");
@@ -295,6 +302,13 @@ impl FileSpec {
             match re {
                 None => o.push_str(&format!(
                     "  if [ \"$rc\" -eq 0 ] && ! grep -qxF -- \"$tp_l\" \"$tp_p\"; then\n    if {sv}tp_append \"$tp_p\" \"$tp_l\"; then changed=1; else rc=$?; fi\n  fi\nfi\n"
+                )),
+                // The matches are grep's line numbers; awk works on `NR` only,
+                // never on a regexp (Ubuntu's mawk has no `\s`). Every match
+                // but the last is deleted, the last is set to the line.
+                Some(re) if unique => o.push_str(&format!(
+                    "  tp_ns=$(grep -nE -- {} \"$tp_p\" | cut -d: -f1)\n  tp_n=$(printf '%s\\n' \"$tp_ns\" | tail -n 1)\n  tp_d=$(printf '%s\\n' \"$tp_ns\" | sed '$d')\n  if [ \"$rc\" -ne 0 ]; then :\n  elif [ -z \"$tp_n\" ]; then\n    if {sv}tp_append \"$tp_p\" \"$tp_l\"; then changed=1; else rc=$?; fi\n  elif [ -n \"$tp_d\" ] || [ \"$(sed -n \"${{tp_n}}p\" \"$tp_p\")\" != \"$tp_l\" ]; then\n    {sv}tp_t=$(mktemp) && TP_L=\"$tp_l\" TP_D=\"$tp_d\" awk -v n=\"$tp_n\" 'BEGIN {{ k = split(ENVIRON[\"TP_D\"], a); for (i = 1; i <= k; i++) d[a[i]] = 1 }} NR==n {{ print ENVIRON[\"TP_L\"]; next }} (NR in d) {{ next }} {{ print }}' \"$tp_p\" > \"$tp_t\" && cat \"$tp_t\" > \"$tp_p\"\n    rc=$?\n    rm -f \"$tp_t\"\n    if [ \"$rc\" -eq 0 ]; then changed=1; fi\n  fi\nfi\n",
+                    quote(re)
                 )),
                 Some(re) => o.push_str(&format!(
                     "  tp_n=$(grep -nE -- {} \"$tp_p\" | tail -n 1 | cut -d: -f1)\n  if [ \"$rc\" -ne 0 ]; then :\n  elif [ -z \"$tp_n\" ]; then\n    if {sv}tp_append \"$tp_p\" \"$tp_l\"; then changed=1; else rc=$?; fi\n  elif [ \"$(sed -n \"${{tp_n}}p\" \"$tp_p\")\" != \"$tp_l\" ]; then\n    {sv}tp_t=$(mktemp) && TP_L=\"$tp_l\" awk -v n=\"$tp_n\" 'NR==n {{ print ENVIRON[\"TP_L\"]; next }} {{ print }}' \"$tp_p\" > \"$tp_t\" && cat \"$tp_t\" > \"$tp_p\"\n    rc=$?\n    rm -f \"$tp_t\"\n    if [ \"$rc\" -eq 0 ]; then changed=1; fi\n  fi\nfi\n",
@@ -416,7 +430,7 @@ pub(crate) fn fill_local(spec: &mut FileSpec) -> Result<(), String> {
                 let s = local::resolve_line(t)?;
                 *t = LineText::Literal(s);
             }
-            LineOp::LineRe { line, .. } => {
+            LineOp::LineRe { line, .. } | LineOp::LineReUnique { line, .. } => {
                 let s = local::resolve_line(line)?;
                 *line = LineText::Literal(s);
             }
@@ -488,6 +502,7 @@ impl FileHandle {
                     Some(match l {
                         LineOp::Line(_) => ".line()",
                         LineOp::LineRe { .. } => ".line_re()",
+                        LineOp::LineReUnique { .. } => ".line_re_unique()",
                     })
                 } else if s.kind == FileKind::Dir {
                     Some(".dir()")
@@ -625,6 +640,23 @@ impl FileHandle {
         }
         self.spec(|s| {
             s.lines.push(LineOp::LineRe {
+                re: re.to_string(),
+                line: LineText::Literal(line.to_string()),
+            })
+        })
+    }
+    /// After the op exactly one line matches `re` (an ERE, `grep -E`) and
+    /// it equals `line`: the last match is set to `line`, every other match
+    /// is deleted, and `line` is appended when none matches. Because the
+    /// other matches are deleted, anchor `re` so it names that line only.
+    /// For a file an earlier tool already doubled; `.line_re` keeps them.
+    #[track_caller]
+    pub fn line_re_unique(&self, re: &str, line: &str) -> Self {
+        if self.exclusive(".line_re_unique()") {
+            return self.clone();
+        }
+        self.spec(|s| {
+            s.lines.push(LineOp::LineReUnique {
                 re: re.to_string(),
                 line: LineText::Literal(line.to_string()),
             })

@@ -223,6 +223,42 @@ fn diff_of_a_line_edit_and_of_a_new_file() {
 }
 
 #[test]
+fn diff_of_line_re_unique_on_a_doubled_file_deletes_one_line() {
+    let d = tempfile::tempdir().unwrap();
+    let doubled = "Defaults x\n@includedir /etc/sudoers.d\n#includedir /etc/sudoers.d\n";
+    std::fs::write(d.path().join("sudoers"), doubled).unwrap();
+    #[role]
+    async fn r(h: &Host<PathBuf>) -> Result<(), TraceError> {
+        h.file(&p(h, "sudoers")).line_re_unique(
+            r"^[#@]includedir\s+/etc/sudoers\.d/?\s*$",
+            "@includedir /etc/sudoers.d",
+        );
+        Ok(())
+    }
+    fn e(h: Host<PathBuf>) -> PlaybookFuture {
+        Box::pin(async move { r(&h).await })
+    }
+    let pb = Playbook::new("d", e);
+    let (report, out) = check(&pb, d.path(), true);
+    let out = scrub(&out, d.path());
+    assert_eq!(report.exit_code(), 2, "{out}");
+    assert!(
+        out.contains("== h1 [prepare] file $TMP/sudoers: will change =="),
+        "{out}"
+    );
+    let minus: Vec<&str> = out.lines().filter(|l| l.starts_with("h1 | -")).collect();
+    let plus: Vec<&str> = out.lines().filter(|l| l.starts_with("h1 | +")).collect();
+    assert_eq!(minus.len(), 1, "one deleted line: {out}");
+    assert!(minus[0].contains("includedir /etc/sudoers.d"), "{out}");
+    assert!(plus.is_empty(), "nothing added: {out}");
+    assert_eq!(
+        std::fs::read_to_string(d.path().join("sudoers")).unwrap(),
+        doubled,
+        "a check rewrote the file"
+    );
+}
+
+#[test]
 fn mode_and_absent_are_listed() {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("m.conf"), "m\n").unwrap();
