@@ -2422,3 +2422,23 @@ are appended, never edited in; a hook refuses rewrites.
 - Gate green: cargo test --workspace, just lint, just check-sandbox;
   tp_basic cargo test, just lint, just check-conversion. No VM, no host.
 - Commits: this commit (telepatch); tp_basic: next commit there.
+
+## 2026-11-16 — T160 Real hosts: check, run, rerun (`--reboot never`), attempt 3
+
+- tp-basic rebuilt (`just musl`; tp_basic 8ea32cf, telepatch 2f04b5f).
+  OpenBao read from the operator's environment; the secret printed only
+  as `<secret>`.
+- veritech02, veritech03, veritech01 (in that order): `--check` and
+  `--check --diff` reviewed (no user line; `/etc/sudoers` loses the
+  `#includedir` duplicate and gets the stock `secure_path`; no group,
+  ssh or account change), run 1 `--reboot never` (CHANGED 16 / 16 / 18,
+  0 failed), run 2 CHANGED 0 on each (OK 38 / 38 / 48).
+- No reboot pending on any host: kernel_args `reboot=efi` was already in
+  effect; veritech01's NVIDIA driver was already installed. veritech01's
+  conditional docker restart was skipped (container toolkit unchanged).
+- After run 1 on each: one `@includedir` line, `visudo -c` ok, `sudo -n`
+  ok, `ubuntu` still on zsh. `cache usage` 0.0 MB on each, caches kept.
+- veritech04: skipped, vt-* VMs present (guard); it still owes its T160
+  run (noted under T161).
+- Report: the T160 step report (2026-11-16). Nothing committed in
+  tp_basic.
