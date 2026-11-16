@@ -2323,3 +2323,16 @@ are appended, never edited in; a hook refuses rewrites.
   workstation memory pressure during run 1; our leftover VM deleted by name.
   Rerun pending.
 - Commits: tp_basic 9a55484
+
+## 2026-11-16 — T159 VM proof: the gpu group (small lists)
+
+- `just test-vm ubuntu2404 labtwo_gpu` PASS (attempt 3, tp_basic 9a55484
+  unchanged): run 1 862 s, STATUS changed, no reboot; cuda-keyring 1.1-1,
+  both NVIDIA repos seen by apt, nvtop and nvidia-container-toolkit, no
+  driver, cuda.sh, docker restarted once; run 2 CHANGED 0, no docker
+  restart; run 3 (driver list `libnvidia-common-580`, `--reboot never`)
+  exit 1, `reboot pending at barrier`, marked by the cuda pkg op, boot id
+  unchanged. Peak 648 MiB + 451 MiB swap at 1 GiB. VM deleted.
+- Stand-in verified: libnvidia-common-580 is in NVIDIA's ubuntu2404 repo
+  (arch all, ~12 KB). Unproved: full lists, the nvidia module, the GPU.
+- Commits: none in tp_basic (no defect found); this LOG entry.
