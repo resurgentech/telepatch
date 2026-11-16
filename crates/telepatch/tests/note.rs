@@ -44,6 +44,7 @@ const DECIDED_HEADINGS: &[&str] = &[
     "Inventory",
     "Run controls",
     "Line edits",
+    "User accounts",
     "Held, and out",
 ];
 

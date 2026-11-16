@@ -2398,3 +2398,27 @@ are appended, never edited in; a hook refuses rewrites.
 - Gate green: cargo test --workspace, just lint, just check-sandbox;
   tp_basic cargo test, just lint, just check-conversion. No VM, no host.
 - Commits: this commit (telepatch); tp_basic: next commit there.
+
+## 2026-11-16 — T167 `user.shell_on_create`; admin_users leaves existing shells alone
+
+- Ruled by the user 2026-11-16 (T160 attempt 2): the role sets the shell
+  only on accounts it creates, as Ansible did; existing accounts keep
+  theirs.
+- New `.shell_on_create(p)` on the `user` op
+  (crates/telepatch/src/ops/user.rs, `UserSpec.shell_on_create`): `-s p`
+  on `useradd` only (line byte-identical to `.shell`); no `usermod -s`,
+  no probe `shell` line, no prepare line, no `was_shell` on an existing
+  account. One shell want per op, the later call wins. `.shell` unchanged.
+- Note: `user` row and new decided-API entry "User accounts" (`d-user`),
+  in `tests/note.rs` DECIDED_HEADINGS.
+- Tests: 7 new in tests/user.rs (existing account untouched, only the
+  lacking group, create then rerun, useradd line equality, probe, through
+  the executor, later call wins); every existing user test unchanged.
+- tp_basic: admin_users uses `.shell_on_create("/bin/bash")`; comment and
+  module doc say so, with the ruling. 43 plan snapshots changed (69 user
+  ops), each losing only the `tp_cur`/`usermod -s` block. No intended
+  difference to edit (none about the shell). dev_desktop_kept.txt
+  comment now quotes the current include regexp (comment lines only).
+- Gate green: cargo test --workspace, just lint, just check-sandbox;
+  tp_basic cargo test, just lint, just check-conversion. No VM, no host.
+- Commits: this commit (telepatch); tp_basic: next commit there.

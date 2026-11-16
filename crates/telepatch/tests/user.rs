@@ -672,3 +672,186 @@ fn user_has_an_inverse() {
         _ => panic!("not an op"),
     }
 }
+
+// --- shell only on create (T167) ---
+
+#[test]
+fn user_shell_on_create_leaves_an_existing_shell_alone() {
+    let d = tempfile::tempdir().unwrap();
+    let bin = stubs(d.path());
+    set_groups(d.path(), &["sudo"]);
+    add_user(d.path(), "ubuntu", "/usr/bin/zsh", "ubuntu sudo");
+    let h = host();
+    let id = h
+        .user("ubuntu")
+        .shell_on_create("/bin/bash")
+        .groups_add(["sudo"])
+        .id();
+    let (r, err) = run_script(&wrapped(&h, id), d.path(), &bin);
+    assert_eq!(r, res(0, false, false), "{err}");
+    assert_eq!(log(d.path()), "", "nothing ran");
+    assert_eq!(shell_of(d.path(), "ubuntu"), "/usr/bin/zsh");
+    assert_eq!(r.was_shell, None);
+}
+
+#[test]
+fn user_shell_on_create_adds_only_the_lacking_group() {
+    let d = tempfile::tempdir().unwrap();
+    let bin = stubs(d.path());
+    set_groups(d.path(), &["sudo"]);
+    add_user(d.path(), "ubuntu", "/usr/bin/zsh", "ubuntu");
+    let h = host();
+    let id = h
+        .user("ubuntu")
+        .shell_on_create("/bin/bash")
+        .groups_add(["sudo"])
+        .id();
+    let (r, err) = run_script(&wrapped(&h, id), d.path(), &bin);
+    assert_eq!(
+        r,
+        UserResult {
+            groups_added: vec!["sudo".into()],
+            ..res(0, true, false)
+        },
+        "{err}"
+    );
+    assert_eq!(log(d.path()), "usermod -aG sudo -- ubuntu\n");
+    assert_eq!(shell_of(d.path(), "ubuntu"), "/usr/bin/zsh");
+}
+
+#[test]
+fn user_shell_on_create_is_applied_by_useradd_then_rerun_changes_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let bin = stubs(d.path());
+    set_groups(d.path(), &["sudo"]);
+    let h = host();
+    let id = h
+        .user("tpdev")
+        .shell_on_create("/bin/bash")
+        .groups_add(["sudo"])
+        .id();
+    let (r, err) = run_script(&wrapped(&h, id), d.path(), &bin);
+    assert_eq!(r, res(0, true, true), "{err}");
+    assert_eq!(log(d.path()), "useradd -m -s /bin/bash -G sudo -- tpdev\n");
+    assert_eq!(shell_of(d.path(), "tpdev"), "/bin/bash");
+    let (r, _) = run_script(&wrapped(&h, id), d.path(), &bin);
+    assert_eq!(r, res(0, false, false));
+    assert_eq!(log(d.path()).lines().count(), 1, "nothing ran again");
+}
+
+#[test]
+fn user_shell_on_create_useradd_line_matches_shell() {
+    let line = |s: &str| {
+        s.lines()
+            .find(|l| l.trim_start().starts_with("useradd"))
+            .unwrap()
+            .to_string()
+    };
+    let a = host();
+    let ia = a.user("tpdev").shell("/bin/bash").groups_add(["sudo"]).id();
+    let b = host();
+    let ib = b
+        .user("tpdev")
+        .shell_on_create("/bin/bash")
+        .groups_add(["sudo"])
+        .id();
+    assert_eq!(line(&wrapped(&a, ia)), line(&wrapped(&b, ib)));
+    let s = wrapped(&b, ib);
+    assert!(!s.contains("usermod -s"), "{s}");
+    assert!(!s.contains("tp_cur"), "{s}");
+}
+
+#[test]
+fn user_shell_on_create_probe_prints_no_shell_line() {
+    let d = tempfile::tempdir().unwrap();
+    let bin = stubs(d.path());
+    set_groups(d.path(), &["sudo"]);
+    add_user(d.path(), "ubuntu", "/usr/bin/zsh", "ubuntu sudo");
+    let h = host();
+    let id = h
+        .user("ubuntu")
+        .shell_on_create("/bin/bash")
+        .groups_add(["sudo"])
+        .id();
+    let snap = h.snapshot();
+    let spec = match &snap.nodes[id.0] {
+        Node::Op(op) => match &op.spec {
+            telepatch::trace::OpSpec::User(u) => u.clone(),
+            s => panic!("{s:?}"),
+        },
+        _ => panic!("not an op"),
+    };
+    let script = telepatch::ops::user::probe(&[&spec]);
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(&script)
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .output()
+        .unwrap();
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out, "", "probe: {script}");
+    assert!(telepatch::ops::user::findings(&out).is_empty());
+}
+
+#[test]
+fn user_executor_shell_on_create_prints_no_prepare_line_for_an_existing_account() {
+    fn run_(h: Host<PathBuf>) -> PlaybookFuture {
+        Box::pin(async move {
+            h.user("ubuntu")
+                .shell_on_create("/bin/bash")
+                .groups_add(["sudo"]);
+            Ok(())
+        })
+    }
+    let d = tempfile::tempdir().unwrap();
+    stubs(d.path());
+    set_groups(d.path(), &["sudo"]);
+    add_user(d.path(), "ubuntu", "/usr/bin/zsh", "ubuntu sudo");
+    let (r, out) = go(&pb_for(run_), d.path(), None);
+    assert_eq!(r.hosts[0].status, HostStatus::Ok, "{}\n{out}", r.render());
+    assert!(!out.contains("[prepare] user"), "{out}");
+    assert!(r.hosts[0].ops.iter().all(|o| !o.changed));
+    assert_eq!(shell_of(d.path(), "ubuntu"), "/usr/bin/zsh");
+    assert_eq!(log(d.path()), "");
+}
+
+#[test]
+fn user_later_shell_call_replaces_the_earlier_kind() {
+    let d = tempfile::tempdir().unwrap();
+    let bin = stubs(d.path());
+    // on-create, then .shell: enforced.
+    add_user(d.path(), "a", "/usr/bin/zsh", "a");
+    let h = host();
+    let id = h
+        .user("a")
+        .shell_on_create("/bin/sh")
+        .shell("/bin/bash")
+        .id();
+    let (r, err) = run_script(&wrapped(&h, id), d.path(), &bin);
+    assert_eq!(r.was_shell.as_deref(), Some("/usr/bin/zsh"), "{err}");
+    assert_eq!(shell_of(d.path(), "a"), "/bin/bash");
+    // .shell, then on-create: left alone.
+    add_user(d.path(), "b", "/usr/bin/zsh", "b");
+    let h = host();
+    let id = h
+        .user("b")
+        .shell("/bin/sh")
+        .shell_on_create("/bin/bash")
+        .id();
+    let (r, err) = run_script(&wrapped(&h, id), d.path(), &bin);
+    assert_eq!(r, res(0, false, false), "{err}");
+    assert_eq!(shell_of(d.path(), "b"), "/usr/bin/zsh");
+    // And the later path is the one useradd gets.
+    let h = host();
+    let id = h
+        .user("c")
+        .shell("/bin/sh")
+        .shell_on_create("/bin/bash")
+        .id();
+    let s = wrapped(&h, id);
+    let add: Vec<&str> = s.lines().filter(|l| l.contains("useradd")).collect();
+    assert_eq!(add, ["  useradd -m -s '/bin/bash' -- \"$tp_u\""], "{s}");
+}

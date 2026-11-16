@@ -9,6 +9,12 @@
 //! differs and `usermod -aG` for the groups it lacks. `created` is true
 //! only when `useradd` ran.
 //!
+//! Two kinds of shell want, one per op (a later call replaces the
+//! earlier): `.shell(p)` is set on creation and enforced on an existing
+//! account; `.shell_on_create(p)` is passed to `useradd` only, like the
+//! password, and an existing account keeps its shell (no `usermod -s`, no
+//! prepare line, no `was_shell`). The `useradd` line is the same for both.
+//!
 //! Inverse capture (T107): `usermod -s` on an existing account records the
 //! shell it replaced (`was_shell`), `usermod -aG` the groups the account
 //! lacked (`groups_added`, only those). No hash is captured: the password is
@@ -37,7 +43,11 @@ use crate::trace::{OpSpec, Principal};
 #[derive(Clone, PartialEq, Eq)]
 pub struct UserSpec {
     pub name: String,
+    /// The login shell `useradd` gets.
     pub shell: Option<String>,
+    /// True: `shell` is applied only when this op creates the account
+    /// (`.shell_on_create`); false: also enforced on an existing one.
+    pub shell_on_create: bool,
     /// Groups the account must be in (appended, never removed).
     pub groups_add: Vec<String>,
     /// A crypt(3) hash, applied only when this op creates the account.
@@ -50,6 +60,7 @@ impl fmt::Debug for UserSpec {
         f.debug_struct("UserSpec")
             .field("name", &self.name)
             .field("shell", &self.shell)
+            .field("shell_on_create", &self.shell_on_create)
             .field("groups_add", &self.groups_add)
             .field(
                 "password_hash",
@@ -64,6 +75,7 @@ impl UserSpec {
         UserSpec {
             name: name.into(),
             shell: None,
+            shell_on_create: false,
             groups_add: Vec::new(),
             password_hash: None,
         }
@@ -90,6 +102,11 @@ impl UserSpec {
 
     /// The script body. `reveal` puts the real hash in; without it the
     /// hash is the text `<secret>`.
+    /// The shell to enforce on an existing account, if any.
+    fn enforced_shell(&self) -> Option<&String> {
+        self.shell.as_ref().filter(|_| !self.shell_on_create)
+    }
+
     pub fn render(&self, reveal: bool) -> String {
         let mut s = format!("created=0\ntp_u={}\n", quote(&self.name));
         if !self.groups_add.is_empty() {
@@ -134,7 +151,7 @@ impl UserSpec {
             }
         }
         s.push_str("else\n  :\n");
-        if let Some(sh) = &self.shell {
+        if let Some(sh) = self.enforced_shell() {
             let q = quote(sh);
             s.push_str(&format!(
                 "  tp_cur=$(getent passwd \"$tp_u\" | cut -d: -f7)\n  if [ \"$tp_cur\" != {q} ]; then\n    usermod -s {q} -- \"$tp_u\"\n    rc=$?\n    if [ \"$rc\" -eq 0 ]; then changed=1; tp_wsj=\"\\\"$(__tp_esc \"$tp_cur\")\\\"\"; fi\n  fi\n"
@@ -176,10 +193,24 @@ impl UserHandle {
     }
 
     /// The login shell: set on creation and enforced on an existing
-    /// account.
+    /// account. Replaces an earlier `.shell_on_create`.
     #[track_caller]
     pub fn shell(&self, path: &str) -> Self {
-        self.spec(|u| u.shell = Some(path.to_string()))
+        self.spec(|u| {
+            u.shell = Some(path.to_string());
+            u.shell_on_create = false;
+        })
+    }
+
+    /// The login shell, set only when this op creates the account (as
+    /// `.password_hash`): an existing account keeps its shell, and nothing
+    /// is probed, changed or recorded for it. Replaces an earlier `.shell`.
+    #[track_caller]
+    pub fn shell_on_create(&self, path: &str) -> Self {
+        self.spec(|u| {
+            u.shell = Some(path.to_string());
+            u.shell_on_create = true;
+        })
     }
 
     /// Add the account to these groups if it is not in them. Never
@@ -238,7 +269,8 @@ impl<V> Host<V> {
 }
 
 /// A prepare probe for the window's `user` ops: prints `missing <u>` for
-/// an absent account, else `shell <u> <path>` when the shell differs and
+/// an absent account, else `shell <u> <path>` when an enforced shell
+/// (`.shell`, not `.shell_on_create`) differs and
 /// `groups <u> <g>...` for the wanted groups it is not in.
 pub fn probe(specs: &[&UserSpec]) -> String {
     let mut s = String::new();
@@ -247,7 +279,7 @@ pub fn probe(specs: &[&UserSpec]) -> String {
             "tp_u={}\nif ! getent passwd \"$tp_u\" >/dev/null 2>&1; then echo \"missing $tp_u\"; else\n  :\n",
             quote(&u.name)
         ));
-        if let Some(sh) = &u.shell {
+        if let Some(sh) = u.enforced_shell() {
             let q = quote(sh);
             s.push_str(&format!(
                 "  tp_cur=$(getent passwd \"$tp_u\" | cut -d: -f7)\n  [ \"$tp_cur\" = {q} ] || echo \"shell $tp_u \"{q}\n"
