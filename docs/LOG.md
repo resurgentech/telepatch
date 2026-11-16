@@ -2442,3 +2442,15 @@ are appended, never edited in; a hook refuses rewrites.
   run (noted under T161).
 - Report: the T160 step report (2026-11-16). Nothing committed in
   tp_basic.
+
+## 2026-11-16 — T161 Real hosts: cross the reboot — stopped
+
+- veritech02: probe ok; run `--reboot auto` OK 38 / CHANGED 0, nothing
+  pending; pre-reboot record (no other session, one `reboot=efi`,
+  degraded with 2 failed units); `sudo -n systemctl reboot` at 22:15 UTC.
+  **Not back after 20 minutes** (36 polls; "No route to host" from +110 s
+  on). Stopped under the stop rule: no recovery tried.
+- veritech03, veritech01, veritech04: not touched (no probe, run, virsh
+  or reboot). veritech04 still owes its T160 run.
+- T161 stays open. Report: the T161 step report (2026-11-16). Nothing
+  committed in tp_basic.
