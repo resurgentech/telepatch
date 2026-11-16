@@ -1277,7 +1277,7 @@ default_password = "$y$j9T$..."     <span class="c"># overridden at bring-up</sp
 <section class="prose" id="d-openbao-crate">
 <h3>The telepatch-openbao crate</h3>
 <p>Our own client: one trait implementation and two kinds of HTTP request. It is a separate crate because it brings the only HTTP and TLS dependency.</p>
-<p class="status">Status: <strong>built</strong>: the <code>telepatch-openbao</code> crate with <code>backend()</code>, scheme <code>bao</code>, token from <code>BAO_TOKEN</code> then <code>VAULT_TOKEN</code>, address from <code>BAO_ADDR</code> then <code>VAULT_ADDR</code>, KV version found per mount, a skip-verify warning, token expiry; proved against stub servers and against a live dev server. <strong>designed</strong>: nothing in this entry</p>
+<p class="status">Status: <strong>built</strong>: the <code>telepatch-openbao</code> crate with <code>backend()</code>, scheme <code>bao</code>, token from <code>BAO_TOKEN</code> then <code>VAULT_TOKEN</code>, address from <code>BAO_ADDR</code> then <code>VAULT_ADDR</code>, KV version found per mount, a skip-verify warning, token expiry, TLS roots from <code>BAO_CACERT</code>/<code>VAULT_CACERT</code> or <code>BAO_CAPATH</code>/<code>VAULT_CAPATH</code>, else the system roots; proved against stub servers (HTTP, and HTTPS with a generated CA) and against a live dev server. <strong>designed</strong>: nothing in this entry</p>
 <div class="eyebrow">the trait, in telepatch</div>
 <pre><code>pub trait SecretBackend: Send + Sync {
     <span class="c">/// The key that selects this backend in a vars reference.</span>
@@ -1323,14 +1323,17 @@ impl SecretBackend for OpenBao {
 secret telegraf.influx_token: kv/infra/telegraf has no field token; it has: api_key
 secret telegraf.influx_token: permission denied reading kv/infra/telegraf
 openbao: no token: set BAO_TOKEN or VAULT_TOKEN
-openbao: token expired on 2026-12-06: log in again</code></pre>
+openbao: token expired on 2026-12-06: log in again
+openbao: BAO_CACERT=/etc/lab/ca.pem: no certificate in file
+reading /v1/auth/token/lookup-self failed (io: invalid peer certificate: UnknownIssuer); the server's CA is not trusted: set BAO_CACERT (or BAO_CAPATH) to it, or add it to the system trust store</code></pre>
 <div class="eyebrow">plan</div>
 <pre><code>== ws1 [prepare] openbao: certificate verification is OFF (BAO_SKIP_VERIFY) ==</code></pre>
 <ul>
-  <li>Built on <code>ureq</code> with rustls, and <code>serde_json</code>. No third-party client crate.</li>
+  <li>Built on <code>ureq</code> with rustls, <code>rustls-native-certs</code> for the system roots, and <code>serde_json</code>. No third-party client crate.</li>
   <li>Auth is its own trait. Token from the environment is the one implementation. AppRole or userpass is another implementation of <code>Auth</code>, with no change to the read path.</li>
   <li>Address: <code>BAO_ADDR</code>, then <code>VAULT_ADDR</code>. Token: <code>BAO_TOKEN</code>, then <code>VAULT_TOKEN</code>. No token file.</li>
   <li><code>BAO_SKIP_VERIFY</code> and <code>VAULT_SKIP_VERIFY</code> are honoured. Prepare prints a warning line whenever verification is off.</li>
+  <li>Trusted roots, chosen once per resolve, first match wins: skip-verify on (no check, no CA variable read); else every certificate in <code>BAO_CACERT</code>, then <code>VAULT_CACERT</code> (the file replaces the system roots, as the <code>bao</code> CLI does); else every certificate in the regular files directly in <code>BAO_CAPATH</code>, then <code>VAULT_CAPATH</code>; else the system roots (<code>SSL_CERT_FILE</code>/<code>SSL_CERT_DIR</code>, then the distro bundle); else, if the system has none, the Mozilla roots built into ureq. The file wins over the directory whichever prefix each uses. A CA variable that is set but unreadable or holds no certificate fails every reference before any request.</li>
   <li>The KV version is detected per mount with the request the <code>bao</code> command makes itself.</li>
   <li>A secret value is held in a type that is wiped when dropped and has no debug output.</li>
   <li>A missing field is reported with the names of the fields that exist, never their values.</li>

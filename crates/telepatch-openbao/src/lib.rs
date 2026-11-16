@@ -10,10 +10,12 @@ mod config;
 mod kv;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::Value;
 use telepatch::{SecretBackend, SecretError, SecretRef, SecretValue};
 use ureq::Agent;
+use ureq::tls::RootCerts;
 
 pub use auth::{Auth, Http, Reply, Token, TokenFromEnv};
 pub use kv::Mount;
@@ -62,7 +64,10 @@ impl SecretBackend for OpenBao {
             Ok(a) => a,
             Err(e) => return vec![Err(e); refs.len()],
         };
-        let client = Client::new(&address, config::skip_var().is_some());
+        let client = match Client::new(&address) {
+            Ok(c) => c,
+            Err(e) => return vec![Err(e); refs.len()],
+        };
         let token = match self.auth.token(&client) {
             Ok(t) => t,
             Err(e) => return vec![Err(e); refs.len()],
@@ -71,25 +76,32 @@ impl SecretBackend for OpenBao {
     }
 }
 
+/// Appended when the server's issuer is not among the roots.
+const UNTRUSTED_HINT: &str = "; the server's CA is not trusted: set BAO_CACERT (or BAO_CAPATH) \
+     to it, or add it to the system trust store";
+
 struct Client {
     agent: Agent,
     address: String,
 }
 
 impl Client {
-    fn new(address: &str, skip_verify: bool) -> Client {
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .disable_verification(skip_verify)
-            .build();
+    /// Fails, before any request, when a CA variable is set but unusable.
+    fn new(address: &str) -> Result<Client, SecretError> {
+        let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::Rustls);
+        let tls = match config::trust()? {
+            config::Trust::Off => tls.disable_verification(true),
+            config::Trust::Roots(certs) => tls.root_certs(RootCerts::Specific(Arc::new(certs))),
+            config::Trust::WebPki => tls.root_certs(RootCerts::WebPki),
+        };
         let config = Agent::config_builder()
             .http_status_as_error(false)
-            .tls_config(tls)
+            .tls_config(tls.build())
             .build();
-        Client {
+        Ok(Client {
             agent: config.new_agent(),
             address: address.to_string(),
-        }
+        })
     }
 }
 
@@ -106,7 +118,17 @@ impl Http for Client {
                 let body = resp.body_mut().read_to_string().unwrap_or_default();
                 Ok(Reply { status, body })
             }
-            Err(err) => Err(SecretError::new(format!("reading {path} failed ({err})"))),
+            Err(err) => {
+                let text = err.to_string();
+                let hint = if text.contains("UnknownIssuer") {
+                    UNTRUSTED_HINT
+                } else {
+                    ""
+                };
+                Err(SecretError::new(format!(
+                    "reading {path} failed ({text}){hint}"
+                )))
+            }
         }
     }
 }

@@ -2347,3 +2347,19 @@ are appended, never edited in; a hook refuses rewrites.
   (crates/telepatch-openbao/src/lib.rs:80-91). Skip-verify not used.
 - Nothing applied on any host; 03/01/04 not probed or run. T160 stays todo.
 - Commits: none in tp_basic; this LOG entry.
+
+## 2026-11-16 — T165 telepatch-openbao trusts the system roots and `*_CACERT`/`*_CAPATH`
+
+- Roots chosen once per resolve (crates/telepatch-openbao/src/config.rs
+  `trust()`): skip-verify; else `BAO_CACERT`/`VAULT_CACERT` (only that
+  file's certs); else `BAO_CAPATH`/`VAULT_CAPATH`; else
+  `rustls-native-certs` (SSL_CERT_FILE/SSL_CERT_DIR, distro bundle); else
+  ureq's WebPki. A set but unusable CA variable fails every ref before any
+  request (`openbao: BAO_CACERT=<path>: ...`); `UnknownIssuer` errors gain
+  a hint naming BAO_CACERT/BAO_CAPATH. ureq 3.5.1 unchanged.
+- tests/tls.rs: 10 cases against a local HTTPS stub with a CA generated
+  per test (rcgen + rustls ring, dev only; no key committed). Design note
+  `d-openbao-crate` updated. Engine still free of ureq/rustls.
+- Gate green: cargo test --workspace, just lint, just check-sandbox;
+  tp_basic cargo test, just lint, just musl (static-pie).
+- Commits: this commit (telepatch); tp_basic e9a79ad (Cargo.lock).
