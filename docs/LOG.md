@@ -2454,3 +2454,26 @@ are appended, never edited in; a hook refuses rewrites.
   or reboot). veritech04 still owes its T160 run.
 - T161 stays open. Report: the T161 step report (2026-11-16). Nothing
   committed in tp_basic.
+
+## 2026-11-16 — T162 Close out Goal 10
+
+- Goal 10 (labtwo port) closed with T161 held. Per new role: 13-distro
+  plan snapshots, VM oracle vs Ansible equal (declared differences only),
+  VM run of `labtwo`/`labtwo_gpu`, real-host run plus CHANGED 0 rerun on
+  veritech02/03/01; no reboot crossed on any real host.
+- Not proved (closing report and tp_basic README): any real-host reboot
+  crossing; veritech04 entirely; a from-scratch NVIDIA driver/CUDA
+  install on real hardware; the H11SSL board's reboot behaviour (a hang
+  seen on veritech02); veritech03's pre-port survey; Pop!_OS.
+- Note: status cells of `timezone`, `kernel_args`, `distro_repos` state
+  what Goal 10 proved and what it did not.
+- tp_basic: `conversion/labtwo.md` and every mirror left `conversion/`
+  (SOURCE back to its header); the doc's kept facts are the module
+  comment of `src/playbooks/labtwo.rs`; README lists the labtwo files and
+  the proof and not-proved lists. `HACK(` under `src/roles`: nothing new
+  (dev_common's pre-Goal-10 marker only; src_repos' removed by T144).
+- Leftovers for the user are listed in the closing report (items only).
+- No host, VM, docker, `.env` or OpenBao touched.
+- Gate green: cargo test --workspace, just lint, just check-sandbox;
+  tp_basic cargo test, just lint, just check-conversion.
+- Commits: tp_basic a1396dc; this commit (telepatch).
