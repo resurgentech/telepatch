@@ -2507,3 +2507,28 @@ are appended, never edited in; a hook refuses rewrites.
   use is T170 on veritech03.
 - Gate green: tp_basic cargo test, just lint, just check-conversion.
 - Commits: tp_basic 8482ed3; this commit (telepatch).
+
+## 2026-11-18 — T168 veritech02 after its boot: done (attempt 2)
+
+- tp-basic rebuilt (`just musl`, tp_basic 8482ed3, telepatch 2d62cd1;
+  static-pie, sha256 `dbc566b0…5287`).
+- veritech02 pre-run checks (read-only), all pass: booted 2026-11-18
+  08:48:35 UTC, after the T161 reboot; one `reboot=efi` in
+  `/proc/cmdline`; `sudo -n` ok; failed units `systemd-networkd-wait-online`
+  and `tigervncserver@:5903`, `degraded`, the same as before T161
+  (wait-online still fails after a boot with maasfix's drop-in); no
+  telepatch mark in `/run/telepatch`. `/var/run/reboot-required` recorded
+  as the OS's: written 09:50 UTC by unattended-upgrades (kernel
+  7.0.0-43, libc6); 7.0.0-38 running.
+- `--check --diff` first: 0 will change, 40 ok (stopped at the final
+  barrier, nothing after it). Then the one run, T160 attempt 3's form,
+  `--reboot never`: OK 38 / CHANGED 0 / FAILED 0, no reboot pending, mark
+  absent after. Cache usage 0.0 MB, left in place.
+- tp_basic README: veritech02 crossed one boot after its run, by the
+  user's recovery, not telepatch's barrier; the rerun after it CHANGED 0.
+  Not-proved list updated (telepatch-barrier reboot, GPU after reboot,
+  boots on 03/01; veritech04 dropped from the goal).
+- No reboot, restart or by-hand fix; no other host contacted.
+- Gate green: host run as above; tp_basic cargo test, just lint, just
+  check-conversion.
+- Commits: tp_basic 6e3674a; this commit (telepatch).
