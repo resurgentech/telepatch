@@ -2583,3 +2583,29 @@ are appended, never edited in; a hook refuses rewrites.
   check-conversion.
 - Report: the T170 step report (2026-11-18).
 - Commits: tp_basic 6a98112; this commit (telepatch).
+
+## 2026-11-18 — T173 maasfix: no `systemd-networkd-wait-online` where networkd manages nothing; `h.glob` fact
+
+- telepatch: new fact `h.glob(pattern) -> Vec<String>` (`Fact::Glob`,
+  `Value::Paths`): bash pathname expansion with nullglob in a fresh bash,
+  no `**`, no dotfiles unless written, `LC_ALL=C` sorted, existing entries
+  and dangling symlinks only, reads `*`; a relative pattern is a trace
+  error. Note `#d-facts` and the facts paragraph list it as built.
+- tp_basic maasfix (Ubuntu/Pop 24.04+): globs `*.network` in
+  `/etc/systemd/network`, `/run/systemd/network`,
+  `/usr/local/lib/systemd/network` before any op; none: `svc
+  systemd-networkd-wait-online.service` disabled, any: enabled. Drop-in
+  unchanged. No oracle intended-differences line, no VM rerun.
+- Snapshots changed: `plans__labtwo_maasfix__ubuntu2404/2604`,
+  `labtwo__servers_maas_h11ssl__ubuntu2404/2604`.
+- tp_basic README (XO's correction, separate commit): veritech03's T170
+  reboot hung after the OS shut down and came back only after the user's
+  IPMI power action; not proved: a reboot on this board without his help.
+- Unproved until T174 or later: detection on a real NetworkManager host,
+  no other unit pulling the disabled one, the 30 s gone at boot, the
+  managed branch on a real networkd host.
+- Gate green: telepatch cargo test --workspace, just lint, just
+  check-sandbox; tp_basic cargo test, just lint, just check-conversion.
+- Report: the T173 step report (2026-11-18).
+- Commits: telepatch 26ea1a8; tp_basic 6db53cf (README), 8c913a6 (T173);
+  this commit (LOG).
