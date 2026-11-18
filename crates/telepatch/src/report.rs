@@ -554,9 +554,39 @@ pub struct CheckStop {
     pub reads: Vec<String>,
     /// Stopped at a reboot barrier that may be pending, not at a read.
     pub reboot: bool,
+    /// At a reboot barrier: the subjects of the marked ops before it the
+    /// check could not know unchanged (`kernel_args reboot=efi`).
+    pub may_mark: Vec<String>,
+    /// At a reboot barrier: the subjects the host's mark already lists.
+    pub host_marked: Vec<String>,
 }
 
 impl CheckStop {
+    /// The stream's line for a stop at a reboot barrier: `a reboot barrier
+    /// may be pending (may mark: …; marked on the host: …) and a check
+    /// never reboots: nothing after it was traced or checked`. An empty
+    /// list is left out, and so are the parentheses when both are.
+    pub fn reboot_line(&self) -> String {
+        let mut why: Vec<String> = Vec::new();
+        if !self.may_mark.is_empty() {
+            why.push(format!("may mark: {}", self.may_mark.join(", ")));
+        }
+        if !self.host_marked.is_empty() {
+            why.push(format!(
+                "marked on the host: {}",
+                self.host_marked.join(", ")
+            ));
+        }
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", why.join("; "))
+        };
+        format!(
+            "a reboot barrier may be pending{why} and a check never reboots: nothing after it was traced or checked"
+        )
+    }
+
     /// `check stopped at src/roles/x.rs:12: this read needs the changes above`.
     pub fn line(&self) -> String {
         if self.reboot {

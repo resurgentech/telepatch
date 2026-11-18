@@ -742,6 +742,59 @@ fn a_check_stops_at_the_first_implicit_barrier() {
     );
 }
 
+// ---- reboot barriers (T172: what an op the check cannot decide still does) ----
+
+fn undecided_marked_entry(h: Host<PathBuf>) -> PlaybookFuture {
+    Box::pin(async move {
+        sh!(h, "true").needs_reboot();
+        h.reboot().if_pending();
+        h.file(&p(&h, "after.conf")).content("after\n");
+        Ok(())
+    })
+}
+
+#[test]
+fn a_marked_sh_the_check_cannot_decide_still_stops_at_a_barrier() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("after.conf"), "after\n").unwrap();
+    let (report, out) = check(
+        &Playbook::new("rb", undecided_marked_entry),
+        d.path(),
+        false,
+    );
+    assert_eq!(report.exit_code(), 2, "{out}");
+    let stop = report.hosts[0].check.as_ref().unwrap().stopped.as_ref();
+    assert!(stop.is_some_and(|s| s.reboot), "{out}");
+    assert!(out.contains("a reboot barrier may be pending"), "{out}");
+}
+
+fn settled_marked_file_entry(h: Host<PathBuf>) -> PlaybookFuture {
+    Box::pin(async move {
+        h.file(&p(&h, "before.conf"))
+            .content("before\n")
+            .needs_reboot();
+        h.reboot().if_pending();
+        h.file(&p(&h, "after.conf")).content("after\n");
+        Ok(())
+    })
+}
+
+#[test]
+fn a_settled_marked_file_goes_past_a_barrier() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("before.conf"), "before\n").unwrap();
+    std::fs::write(d.path().join("after.conf"), "after\n").unwrap();
+    let (report, out) = check(
+        &Playbook::new("rb", settled_marked_file_entry),
+        d.path(),
+        false,
+    );
+    assert_eq!(report.exit_code(), 0, "{out}");
+    let info = report.hosts[0].check.as_ref().unwrap();
+    assert!(info.stopped.is_none(), "{out}");
+    assert_eq!(info.ops, 2, "{out}");
+}
+
 // ---- the CLI ----
 
 #[derive(serde::Deserialize, Default, Clone)]

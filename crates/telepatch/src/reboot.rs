@@ -43,7 +43,9 @@
 //!   and a barrier is never inside one.
 //!
 //! `--check` never reboots: at a barrier it stops the check when the host
-//! is marked or a marked op before it is not known unchanged.
+//! is marked or a marked op before it is not known unchanged (a file that
+//! already matches, or an op the check counts ok, is known). The stop names
+//! what may mark and what the host's mark already lists.
 //!
 //! # The end
 //!
@@ -95,6 +97,9 @@ pub(super) struct RebootState {
     pub playbook: String,
     /// `--check`: what an op before a barrier marks, not known unchanged.
     pub check_marked: Vec<String>,
+    /// `--check`: the subjects the host's mark listed at the barrier read
+    /// last (what a stop at it names as marked on the host).
+    pub check_host_marked: Vec<String>,
 }
 
 /// One reboot the executor did.
@@ -225,6 +230,7 @@ impl HostExec {
             wait,
             playbook: playbook.to_string(),
             check_marked: Vec::new(),
+            check_host_marked: Vec::new(),
         };
     }
 
@@ -289,11 +295,19 @@ impl HostExec {
 
     /// `--check`: the marked ops of `window` that a check cannot know
     /// unchanged. A check applies nothing, so none of them is known unless
-    /// a probe settled it (a file that already matches).
+    /// a probe settled it: a file that already matches (`known`), or an op
+    /// prepare probed and the check counts ok (`OpState::Ok` in the
+    /// check's states, as the `ok` count reads it; a guarded op is never
+    /// `Ok` there, so it stays unsettled).
     pub(super) fn note_check_marks(&mut self, window: &Window) {
         for w in &window.ops {
             for m in w.members.iter().filter(|m| m.needs_reboot) {
-                if self.known.get(&m.id).is_some_and(|k| !k.changed) {
+                let ok = self
+                    .check
+                    .as_ref()
+                    .and_then(|ck| ck.states.get(&m.id).copied().flatten())
+                    == Some(OpState::Ok);
+                if ok || self.known.get(&m.id).is_some_and(|k| !k.changed) {
                     continue;
                 }
                 let s = subject(w, m);
@@ -332,6 +346,7 @@ impl HostExec {
         };
         if self.check.is_some() {
             let marked = !pending.is_empty() || !self.reboot.check_marked.is_empty();
+            self.reboot.check_host_marked = pending.into_iter().map(|i| i.subject).collect();
             return Ok(if marked {
                 Crossed::CheckStopped
             } else {

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
-use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
+use telepatch::executor::{CheckOpts, HostSpec, RunOpts, Stdout, Target, run, run_check};
 use telepatch::facts::os::Os;
 use telepatch::ops::kernel_args::{FILE, KernelArgsSpec, findings, probe, will_detail};
 use telepatch::trailer::{KernelArgsResult, render_op, split_stream};
@@ -797,4 +797,141 @@ fn an_effect_already_in_force_changes_the_file_but_marks_no_reboot() {
         std::fs::read_to_string(e.d.path().join("grub.log")).unwrap(),
         "update-grub\n"
     );
+}
+
+// --- `--check` at a barrier after kernel_args (T172) ---
+//
+// `kernel_args` role, then `h.reboot().if_pending()`, then a role with one
+// file op. A check stops at the barrier only when the host is marked or the
+// op before it is not known to change nothing; an op the check counts ok is
+// known.
+
+#[role]
+async fn after(h: &Host<PathBuf>) -> Result<(), TraceError> {
+    h.file(h.vars.join("after.conf").to_str().unwrap())
+        .content("after\n");
+    Ok(())
+}
+
+fn barrier_pb(h: Host<PathBuf>) -> PlaybookFuture {
+    Box::pin(async move {
+        args(&h).await?;
+        h.reboot().if_pending(); // T172-BARRIER
+        after(&h).await
+    })
+}
+
+/// The line of the barrier in this file.
+fn barrier_line() -> usize {
+    include_str!("kernel_args.rs")
+        .lines()
+        .position(|l| l.contains("// T172-BARRIER") && l.contains("if_pending"))
+        .unwrap()
+        + 1
+}
+
+/// `go`'s twin through `run_check`: the same host, the barrier playbook.
+fn go_check(e: &E2e) -> (telepatch::report::Report, String) {
+    let d = e.d.path();
+    let path = format!(
+        "{}:{}",
+        d.join("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    let out = Rc::new(RefCell::new(String::new()));
+    let report = run_check(
+        &Playbook::new("kargs", barrier_pb),
+        vec![HostSpec {
+            groups: Vec::new(),
+            name: "h1".into(),
+            target: Target::Local(
+                LocalTransport::new()
+                    .uid(0)
+                    .sandboxed_at(d)
+                    .env("TP_GRUB_ROOT", d.join("grubroot").to_str().unwrap())
+                    .env("PATH", &path),
+            ),
+            vars: d.to_path_buf(),
+        }],
+        RunOpts {
+            log: None,
+            stdout: Stdout::Capture(out.clone()),
+        },
+        CheckOpts::default(),
+    );
+    let text = format!("{}{}", out.borrow(), report.render());
+    (report, text)
+}
+
+/// The drop-in written by one real run with `reboot=efi` in effect, no
+/// mark, and the file after the barrier already as wanted.
+fn settled() -> E2e {
+    let e = e2e("ro quiet reboot=efi");
+    let (r, out) = go(&e);
+    assert_eq!(r.exit_code(), 0, "{out}");
+    let _ = std::fs::remove_file(e.d.path().join("run/reboot-pending"));
+    std::fs::write(e.d.path().join("after.conf"), "after\n").unwrap();
+    e
+}
+
+#[test]
+fn a_check_goes_past_a_barrier_when_kernel_args_is_settled() {
+    let e = settled();
+    let (r, out) = go_check(&e);
+    assert_eq!(r.exit_code(), 0, "{out}");
+    assert!(!out.contains("may be pending"), "{out}");
+    assert!(!out.contains("check stopped"), "{out}");
+    let info = r.hosts[0].check.as_ref().unwrap();
+    assert!(info.stopped.is_none(), "{out}");
+    // The role after the barrier was traced and checked.
+    assert_eq!(info.ops, 2, "{out}");
+    assert_eq!(info.ok_ops, 2, "{out}");
+    assert!(out.contains("== h1 [coverage] after: 1 ops"), "{out}");
+}
+
+#[test]
+fn a_check_stops_at_the_barrier_and_names_what_may_mark() {
+    let e = e2e("ro quiet reboot=pci");
+    std::fs::write(e.d.path().join("after.conf"), "after\n").unwrap();
+    let (r, out) = go_check(&e);
+    assert_eq!(r.exit_code(), 2, "{out}");
+    let site = format!("kernel_args.rs:{}", barrier_line());
+    assert!(
+        out.lines()
+            .any(|l| l.contains("check stopped at ") && l.contains(&site)),
+        "{site}\n{out}"
+    );
+    assert!(
+        out.contains(
+            "a reboot barrier may be pending (may mark: kernel_args reboot=efi) and a check never reboots: nothing after it was traced or checked"
+        ),
+        "{out}"
+    );
+    let info = r.hosts[0].check.as_ref().unwrap();
+    let stop = info.stopped.as_ref().expect(&out);
+    assert_eq!(stop.may_mark, vec!["kernel_args reboot=efi".to_string()]);
+    assert!(stop.host_marked.is_empty(), "{out}");
+    assert_eq!(info.ops, 1, "nothing after the barrier checked:\n{out}");
+    assert!(!out.contains("[coverage] after"), "{out}");
+}
+
+#[test]
+fn a_check_stops_at_the_barrier_when_the_host_is_already_marked() {
+    let e = settled();
+    std::fs::create_dir_all(e.d.path().join("run")).unwrap();
+    std::fs::write(e.d.path().join("run/reboot-pending"), "file /x\tr\ts:1\n").unwrap();
+    let (r, out) = go_check(&e);
+    assert_eq!(r.exit_code(), 2, "{out}");
+    assert!(
+        out.contains(
+            "a reboot barrier may be pending (marked on the host: file /x) and a check never reboots: nothing after it was traced or checked"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("may mark:"), "{out}");
+    let info = r.hosts[0].check.as_ref().unwrap();
+    let stop = info.stopped.as_ref().expect(&out);
+    assert_eq!(stop.host_marked, vec!["file /x".to_string()]);
+    assert!(stop.may_mark.is_empty(), "{out}");
+    assert_eq!(info.ops, 1, "{out}");
 }

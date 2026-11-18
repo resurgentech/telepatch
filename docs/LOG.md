@@ -2532,3 +2532,25 @@ are appended, never edited in; a hook refuses rewrites.
 - Gate green: host run as above; tp_basic cargo test, just lint, just
   check-conversion.
 - Commits: tp_basic 6e3674a; this commit (telepatch).
+
+## 2026-11-18 — T172 `--check`: an op the check counts ok settles its reboot mark
+
+- Defect from T168 A2: a check stopped at a barrier after a settled
+  `kernel_args reboot=efi` (`0 will change, 40 ok`, exit 2), because only
+  file ops reached the reboot planner as known.
+- `note_check_marks` (`reboot.rs`) now also counts a marked member settled
+  when the check's state for it is `OpState::Ok` (exactly what the `ok`
+  count counts; guarded and undecided ops stay unsettled). `known` is not
+  widened.
+- The stop's stream line names the subjects: `a reboot barrier may be
+  pending (may mark: …; marked on the host: …) and a check never reboots:
+  …`; `CheckStop` gains `may_mark` and `host_marked`, and the `check`
+  event carries them. `CheckStop::line()` and the report's line are
+  unchanged. No snapshot changed.
+- Tests: `kernel_args.rs` (settled goes past, unsettled stops and names
+  `kernel_args reboot=efi`, a host mark stops and names it); `check.rs`
+  (an undecided marked `sh` still stops; a settled marked file still
+  passes). Note `docs/execution-model.html` (`--check` bullet) updated.
+- Gate green: `cargo test --workspace`, `just lint`, `just check-sandbox`;
+  tp_basic `just lint`. No host, no VM.
+- Commits: this commit (telepatch).

@@ -3061,11 +3061,15 @@ impl HostExec {
                 site: site.map(|s| s.to_string()),
                 reads: reads.iter().map(|k| k.to_string()).collect(),
                 reboot: false,
+                may_mark: Vec::new(),
+                host_marked: Vec::new(),
             }),
             Err(EngineError::CheckStoppedAtReboot { site }) => Some(CheckStop {
                 site: site.map(|s| s.to_string()),
                 reads: Vec::new(),
                 reboot: true,
+                may_mark: std::mem::take(&mut self.reboot.check_marked),
+                host_marked: std::mem::take(&mut self.reboot.check_host_marked),
             }),
             _ => None,
         };
@@ -3107,10 +3111,7 @@ impl HostExec {
             }
             if let Some(stop) = &info.stopped {
                 if stop.reboot {
-                    self.say(
-                        "a reboot barrier may be pending and a check never reboots: nothing after it was traced or checked"
-                            .to_string(),
-                    );
+                    self.say(stop.reboot_line());
                 } else {
                     self.say(format!(
                         "a read of {} needs changes this check cannot apply: nothing after it was traced or checked",
@@ -3122,7 +3123,9 @@ impl HostExec {
                 "pending":info.pending,"ops":info.ops,"unchecked":info.unchecked,
                 "will_ops":info.will_ops,"ok_ops":info.ok_ops,
                 "coverage":info.coverage.iter().map(|c| c.line()).collect::<Vec<_>>(),
-                "stopped":info.stopped.as_ref().map(CheckStop::line)}));
+                "stopped":info.stopped.as_ref().map(CheckStop::line),
+                "may_mark":info.stopped.as_ref().map(|s| &s.may_mark),
+                "host_marked":info.stopped.as_ref().map(|s| &s.host_marked)}));
             rep.check = Some(info);
         }
         let failed: Vec<String> = match &rep.status {
