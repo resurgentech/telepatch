@@ -2609,3 +2609,29 @@ are appended, never edited in; a hook refuses rewrites.
 - Report: the T173 step report (2026-11-18).
 - Commits: telepatch 26ea1a8; tp_basic 6db53cf (README), 8c913a6 (T173);
   this commit (LOG).
+
+## 2026-11-18 — T174 veritech02: apply T173
+
+- Binary: tp_basic 8c913a6 against telepatch 7009aec (crates as at
+  26ea1a8), sha256 5dbcfcb1…f046.
+- Before checks passed (no `*.network` in the three dirs; every link
+  unmanaged; wait-online enabled and wanted by network-online.target).
+  `--check --diff`: exactly one change, `svc
+  systemd-networkd-wait-online.service: will disable`; 40 ok.
+- Run (`--reboot never`): run by the user himself (the session's
+  permission system refused it to FOREMAN); output relayed by XO, no log
+  file: maasfix #7 removed the network-online.target.wants link,
+  OK 38, CHANGED 1, FAILED 0, no reboot pending.
+- Rerun by FOREMAN, same command: OK 39, CHANGED 0, FAILED 0, exit 0.
+- After checks hold: wait-online `disabled`, NetworkManager-wait-online
+  `enabled`; wait-online WantedBy/RequiredBy empty; network-online.target
+  wants NetworkManager-wait-online and opensm only; drop-in present; no
+  reboot-pending file. The unit stays in `systemctl --failed` until the
+  next boot (expected, not cleared).
+- Unproved: the boot effect (30 s gone, unit not failed) until
+  veritech02's next natural boot; veritech01 and 03 not run.
+- Observation for XO, not fixed: after a real run the summary prints
+  prepare's `will disable` finding (report.rs:898-901).
+- Gate green: tp_basic cargo test, just lint, just check-conversion.
+- Report: the T174 step report (2026-11-18).
+- Commits: tp_basic d139f98 (README); this commit (LOG).
