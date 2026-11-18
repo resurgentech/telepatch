@@ -2493,3 +2493,17 @@ are appended, never edited in; a hook refuses rewrites.
   telepatch. No telepatch run, no OpenBao contact, no host change; tp_basic
   README unchanged. No other host contacted.
 - T168 stays open; report: the T168 step report (2026-11-18).
+
+## 2026-11-18 — T171 tp_basic: `reboot_vm_clean`
+
+- tp_basic: a second test-only playbook in `src/playbooks/reboot.rs`,
+  `reboot_vm_clean`: two `file.absent()` ops removing `/etc/tp-reboot-marked`
+  and `/etc/tp-reboot-after` in the order `reboot_vm` writes them; no vars,
+  no mark, no barrier. The two paths are consts shared with `reboot_vm`,
+  whose plan and snapshots are unchanged.
+- Tests: a structural plan test on every distro (two ops, each removing one
+  path, no `needs_reboot`, no `reboot if pending`; red: `no playbook
+  reboot_vm_clean`) and 13 plan snapshots. No host, VM or docker. Its live
+  use is T170 on veritech03.
+- Gate green: tp_basic cargo test, just lint, just check-conversion.
+- Commits: tp_basic 8482ed3; this commit (telepatch).
