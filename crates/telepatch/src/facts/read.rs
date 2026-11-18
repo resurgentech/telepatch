@@ -1,5 +1,5 @@
 //! Fact futures: `h.exists(..)`, `h.bin_exists(..)`, `h.bin_version(..)`,
-//! `h.user_info(..)`, `h.stat(..)`, `h.pkg_installed(..)`, `h.check(..)`.
+//! `h.user_info(..)`, `h.stat(..)`, `h.pkg_installed(..)`, `h.check(..)`, `h.glob(..)`.
 //! On poll they ask the resolver; an unanswerable read registers itself and
 //! returns `Pending` until the engine has read it.
 
@@ -154,6 +154,23 @@ impl<V> Host<V> {
                 rc: 1,
                 stdout: String::new(),
             },
+        })
+    }
+
+    /// Sorted absolute paths of the existing entries matching `pattern`
+    /// (bash pathname expansion, nullglob, no `**`, a leading dot only
+    /// matched explicitly; dangling symlinks included). Reads `*`. A
+    /// relative pattern is a trace error.
+    #[track_caller]
+    pub fn glob(&self, pattern: &str) -> FactFuture<Vec<String>> {
+        if !pattern.starts_with('/') {
+            self.record_error(TraceError::new(format!(
+                "glob(): the pattern must be absolute, got {pattern:?}"
+            )));
+        }
+        self.fact(Fact::glob(pattern), |v| match v {
+            Value::Paths(p) => p,
+            _ => Vec::new(),
         })
     }
 }

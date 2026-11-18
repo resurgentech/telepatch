@@ -471,3 +471,109 @@ fn a_check_with_single_quotes_and_a_delimiter_like_line_runs() {
     assert_eq!(got[1], (0, "it's\n".to_string()));
     assert_eq!(got[0].0, 127);
 }
+
+// ---- T173: h.glob ----
+
+struct Globs {
+    dir: String,
+    marker: String,
+    /// Patterns relative to `dir`, or absolute when they start with `/`.
+    patterns: Vec<String>,
+}
+
+fn globs_pb(h: Host<Globs>) -> PlaybookFuture {
+    Box::pin(async move {
+        let mut lines = Vec::new();
+        for p in &h.vars.patterns {
+            let pat = if p.starts_with('/') {
+                p.clone()
+            } else {
+                format!("{}/{p}", h.vars.dir)
+            };
+            let got = h.glob(&pat).await;
+            lines.push(got.join("|"));
+        }
+        h.file(&h.vars.marker).content(lines.join("\n"));
+        Ok(())
+    })
+}
+
+#[test]
+fn glob_lists_matches_sorted_and_literal() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().canonicalize().unwrap();
+    let t = d.join("tree");
+    std::fs::create_dir_all(t.join("sub")).unwrap();
+    for f in ["b.conf", "a.conf", "c d.conf", ".hidden.conf", "one.txt"] {
+        std::fs::write(t.join(f), "x").unwrap();
+    }
+    std::fs::write(t.join("sub/in.conf"), "x").unwrap();
+    std::fs::create_dir_all(t.join("sub/deep")).unwrap();
+    std::fs::write(t.join("sub/deep/in.conf"), "x").unwrap();
+    std::os::unix::fs::symlink("/nonexistent-tp-target", t.join("dangling.lnk")).unwrap();
+    // A file the pattern's quote and command-substitution text must not create.
+    let marker = d.join("marker");
+    let evil = d.join("evil");
+    let patterns = vec![
+        "*.none".to_string(),
+        "*.txt".to_string(),
+        "*.conf".to_string(),
+        ".*.conf".to_string(),
+        "*.lnk".to_string(),
+        "*/in.conf".to_string(),
+        "**/in.conf".to_string(),
+        format!("$(touch {})*", evil.display()),
+        "it's*".to_string(),
+        "$HOME/*".to_string(),
+        // No glob character: the path itself, only when it exists.
+        "one.txt".to_string(),
+        "missing.conf".to_string(),
+    ];
+    let vars = Globs {
+        dir: t.to_str().unwrap().to_string(),
+        marker: marker.to_str().unwrap().to_string(),
+        patterns,
+    };
+    let (report, out) = go("glob", globs_pb, vars);
+    let status = &report.hosts[0].status;
+    assert!(
+        status.is_success(),
+        "{status:?}\n{out}\n{}",
+        report.render()
+    );
+    let got = std::fs::read_to_string(&marker).unwrap();
+    let t = t.display();
+    let want = [
+        String::new(),
+        format!("{t}/one.txt"),
+        format!("{t}/a.conf|{t}/b.conf|{t}/c d.conf"),
+        format!("{t}/.hidden.conf"),
+        format!("{t}/dangling.lnk"),
+        format!("{t}/sub/in.conf"),
+        // `**` is not recursive: it is `*`, one level.
+        format!("{t}/sub/in.conf"),
+        String::new(),
+        String::new(),
+        String::new(),
+        format!("{t}/one.txt"),
+        String::new(),
+    ]
+    .join("\n");
+    assert_eq!(got, want);
+    assert!(!evil.exists(), "the pattern ran a command");
+}
+
+#[test]
+fn glob_of_a_relative_pattern_is_a_trace_error() {
+    let pb = Playbook::new("t", |h: Host<()>| -> PlaybookFuture {
+        Box::pin(async move {
+            let _ = h.glob("etc/*.conf").await;
+            Ok::<(), TraceError>(())
+        })
+    });
+    let h = Host::new("t", ubuntu(), Rc::new(()));
+    let mut engine = Engine::new(FakeExecutor::new());
+    let err = block_on(engine.run_host(&pb, h)).expect_err("relative pattern");
+    assert!(err.to_string().contains("glob()"), "{err}");
+    assert!(err.to_string().contains("absolute"), "{err}");
+}

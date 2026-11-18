@@ -24,6 +24,8 @@ pub enum Fact {
     PkgInstalled(String),
     /// `check(cmd)` -> `Value::Check`. The command is a shell snippet.
     Check(String),
+    /// `glob(pattern)` -> `Value::Paths`: sorted absolute paths.
+    Glob(String),
 }
 
 impl Fact {
@@ -48,20 +50,25 @@ impl Fact {
     pub fn check(cmd: impl Into<String>) -> Fact {
         Fact::Check(cmd.into())
     }
+    pub fn glob(pattern: impl Into<String>) -> Fact {
+        Fact::Glob(pattern.into())
+    }
 
     /// The effect key this fact reads. Writes that overlap it invalidate a
     /// confirmed answer and can be the writer a postcondition answers from.
     /// `exists(p)` reads `file:p`; `bin_*` read `bin:cmd`, which `*`, any
     /// `pkg:` and any `file:` key overlap (see [`Key::overlaps`]).
     /// `check` reads `*`: a general command can observe anything already
-    /// traced, so pending mutations run before it.
+    /// traced, so pending mutations run before it. `glob` reads `*` too: a
+    /// pattern can match a file any pending op writes, and file keys overlap
+    /// only on equality.
     pub fn effect_key(&self) -> Key {
         match self {
             Fact::Exists(p) | Fact::Stat(p) => Key::file(p),
             Fact::BinExists(c) | Fact::BinVersion(c) => Key::bin(c),
             Fact::UserInfo(n) => Key::user(n),
             Fact::PkgInstalled(n) => Key::pkg(n),
-            Fact::Check(_) => Key::Any,
+            Fact::Check(_) | Fact::Glob(_) => Key::Any,
         }
     }
 
@@ -95,6 +102,7 @@ impl Fact {
             Fact::Stat(p) => stat_probe(p),
             Fact::PkgInstalled(n) => pkg_probe(n, os.map(|o| &o.family)),
             Fact::Check(c) => check_probe(c),
+            Fact::Glob(p) => glob_probe(p),
         }
     }
 
@@ -118,6 +126,7 @@ impl Fact {
                 rc: 1,
                 stdout: String::new(),
             }),
+            Fact::Glob(_) => Value::Paths(Vec::new()),
             Fact::Exists(_) | Fact::BinExists(_) => Value::Exists(false),
         }
     }
@@ -173,6 +182,15 @@ impl Fact {
                     Value::Pkg(None)
                 }
             }
+            Fact::Glob(_) => {
+                let mut paths: Vec<String> = stdout
+                    .lines()
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                paths.sort();
+                Value::Paths(paths)
+            }
             Fact::Check(_) => unreachable!("handled above"),
         }
     }
@@ -205,8 +223,28 @@ impl fmt::Display for Fact {
             Fact::Stat(p) => write!(f, "stat({p})"),
             Fact::PkgInstalled(n) => write!(f, "pkg_installed({n})"),
             Fact::Check(c) => write!(f, "check({c})"),
+            Fact::Glob(p) => write!(f, "glob({p})"),
         }
     }
+}
+
+/// Bash pathname expansion of `pattern` and nothing else: the pattern is
+/// the positional `$1` of a fresh bash, expanded unquoted with `IFS` empty,
+/// so no substitution, variable, brace or tilde expansion and no word
+/// splitting happens to it. `nullglob` on, `dotglob`, `globstar` and
+/// `extglob` off, `LC_ALL=C` for a fixed collation. A match whose name holds
+/// a newline cannot be one line and is dropped. A pattern with no glob
+/// character expands to itself whatever nullglob says, so each word is kept
+/// only when it exists (or is a symlink, dangling or not).
+fn glob_probe(pattern: &str) -> String {
+    let script = "LC_ALL=C; export LC_ALL; shopt -s nullglob; IFS=; \
+                  for f in $1; do [ -e \"$f\" ] || [ -L \"$f\" ] || continue; \
+                  case $f in *$'\\n'*) ;; *) printf '%s\\n' \"$f\";; esac; done";
+    format!(
+        "bash -c {} tp_glob {} 2>/dev/null\n",
+        quote(script),
+        quote(pattern)
+    )
 }
 
 fn user_probe(name: &str) -> String {
@@ -455,6 +493,13 @@ mod tests {
             Fact::pkg_installed("bash").parse("absent\n"),
             Value::Pkg(None)
         );
+        assert_eq!(Fact::glob("/x/*").parse(""), Value::Paths(vec![]));
+        assert_eq!(
+            Fact::glob("/x/*").parse("/x/b\n/x/a b\n/x/a\n"),
+            Value::Paths(vec!["/x/a".into(), "/x/a b".into(), "/x/b".into()])
+        );
+        assert_eq!(Fact::glob("/x/*").missing(), Value::Paths(vec![]));
+        assert_eq!(Fact::glob("/x/*").to_string(), "glob(/x/*)");
         assert_eq!(
             Fact::check("x").parse("0\n2\nhi"),
             Value::Check(Check {

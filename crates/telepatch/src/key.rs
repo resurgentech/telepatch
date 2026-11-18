@@ -157,6 +157,8 @@ pub enum Value {
     /// `pkg_installed`: `Some(version)` or `None`.
     Pkg(Option<String>),
     Check(Check),
+    /// `glob`: sorted absolute paths.
+    Paths(Vec<String>),
 }
 
 impl fmt::Display for Value {
@@ -179,6 +181,7 @@ impl fmt::Display for Value {
             Value::Pkg(Some(v)) => write!(f, "pkg({v})"),
             Value::Pkg(None) => f.write_str("pkg(absent)"),
             Value::Check(c) => write!(f, "check(rc={} stdout={:?})", c.rc, c.stdout),
+            Value::Paths(p) => write!(f, "paths({p:?})"),
         }
     }
 }
