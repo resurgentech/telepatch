@@ -2554,3 +2554,32 @@ are appended, never edited in; a hook refuses rewrites.
 - Gate green: `cargo test --workspace`, `just lint`, `just check-sandbox`;
   tp_basic `just lint`. No host, no VM.
 - Commits: this commit (telepatch).
+
+## 2026-11-18 — T170 veritech03: one reboot through telepatch's barrier, the user standing by
+
+- tp-basic rebuilt (`just musl`, tp_basic 6e3674a, telepatch 52a395c;
+  static-pie, sha256 `7fa803d3…fc35`).
+- Before (read-only), all pass: up since 2026-11-16 19:28:53 UTC, kernel
+  7.0.0-38, `who` empty, one `reboot=efi`, `sudo -n` ok, 0 failed units,
+  no telepatch mark, no `/etc/tp-reboot-*`. `/var/run/reboot-required`
+  recorded as the OS's (unattended-upgrades, 2026-11-17 14:32 UTC; kernels
+  6.8.0-149, 7.0.0-43, libc6). `reboot_vm --check --diff` shown first.
+- `reboot_vm --host … --reboot auto`: start 22:14:26 UTC, marked op
+  changed and the barrier issued the reboot 22:14:27, back 22:23:54
+  ("down 566s, boot id changed, shells reopened"), within the 600 s
+  wait; the op after the barrier ran on the new boot. Exit 0, one reboot
+  event. Booted 7.0.0-43 (the newest), one `reboot=efi`, `sudo -n` ok,
+  0 failed units, `/etc/tp-reboot-after` held `after=1`.
+- labtwo after the boot (T160 attempt 3 form): `--check --diff` 0 will
+  change, 40 ok, exit 0 (no barrier stop, T172); then `--reboot never`
+  OK 38 / CHANGED 0 / FAILED 0, nothing pending. Cache usage 0.0 MB.
+- `reboot_vm_clean`: check showed only the two removals; run CHANGED 2;
+  rerun CHANGED 0; no `/etc/tp-reboot-*` left.
+- tp_basic README: veritech03 crossed one reboot through telepatch's
+  barrier (`reboot_vm`), labtwo rerun CHANGED 0; not-proved item now
+  "labtwo's own barrier on a real host".
+- No other host contacted; no by-hand reboot or fix.
+- Gate green: host steps as above; tp_basic cargo test, just lint, just
+  check-conversion.
+- Report: the T170 step report (2026-11-18).
+- Commits: tp_basic 6a98112; this commit (telepatch).
