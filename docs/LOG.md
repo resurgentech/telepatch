@@ -2477,3 +2477,19 @@ are appended, never edited in; a hook refuses rewrites.
 - Gate green: cargo test --workspace, just lint, just check-sandbox;
   tp_basic cargo test, just lint, just check-conversion.
 - Commits: tp_basic a1396dc; this commit (telepatch).
+
+## 2026-11-18 — T168 veritech02 after its boot: stopped at pre-run checks
+
+- tp-basic rebuilt (`just musl`, tp_basic a1396dc, telepatch 22e0779;
+  static-pie, sha256 `7720dd3c…a73b`); not run.
+- veritech02 pre-run checks (read-only): booted 2026-11-18 08:48:35
+  UTC, after the T161 reboot (pass); one `reboot=efi` in
+  `/proc/cmdline` (pass); `sudo -n` ok (pass); failed units are
+  `systemd-networkd-wait-online` and `tigervncserver@:5903`, `degraded`,
+  the same as before T161 (wait-online still fails after a boot with
+  maasfix's drop-in).
+- **Stopped:** `/var/run/reboot-required` present, written 09:50 UTC by
+  Ubuntu's unattended-upgrades (kernel 7.0.0-43, libc6), not by
+  telepatch. No telepatch run, no OpenBao contact, no host change; tp_basic
+  README unchanged. No other host contacted.
+- T168 stays open; report: the T168 step report (2026-11-18).
