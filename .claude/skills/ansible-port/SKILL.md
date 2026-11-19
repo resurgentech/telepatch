@@ -73,7 +73,9 @@ not build it.
 
 ## Where the artifacts live
 
-All state is per playbook repo, never in this skill:
+All state is per repo, never in this skill. `conversion/` lives in the
+repo that holds the ported roles, `../tp_roles` (the one copy; a site such
+as `../tp_basic` has none):
 
 ```
 conversion/
@@ -91,7 +93,7 @@ conversion/
   equivalence. Its understanding then moves into code comments next to
   what implements it (one comment per kept fact, naming the reason, not
   the YAML line), and the doc is deleted with the mirrored originals that
-  no other doc cites. `just check-conversion` in the playbook repo checks
+  no other doc cites. `just check-conversion` in `../tp_roles` checks
   what remains.
 
 ## The levels

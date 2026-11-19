@@ -9,9 +9,11 @@
   executor, shell pool, transports, primitives), `telepatch-macros`
   (`sh!`, `#[role]`), `tp` (CLI and the conversion tool).
 - `.claude/skills/` (to come): the `ansible-port` skill.
-- Playbooks and roles live in the sibling repo `../tp_basic`, which
-  depends on these crates. This repo never holds a real playbook; test
-  playbooks live under the crates' tests.
+- Shared roles live in the sibling repo `../tp_roles` (the library
+  `tp-roles-base`, with its test companion); sites and their playbooks
+  live in `../tp_basic`, which depends on both and on these crates. This
+  repo never holds a real playbook; test playbooks live under the
+  crates' tests.
 - Everyday tooling: `cargo test --workspace`; `just` recipes as they
   appear.
 

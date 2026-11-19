@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # T124: the whole gate must leave the real machine as it found it.
 #
-# Records an inventory, runs `cargo test --workspace` here and `cargo test`
-# in ../tp_basic, records it again, and fails on any difference. Read-only
-# on the real machine: it lists, it deletes nothing.
+# Records an inventory, runs `cargo test --workspace` here, `cargo test
+# --workspace` in ../tp_roles and `cargo test` in ../tp_basic, records it
+# again, and fails on any difference. Read-only on the real machine: it
+# lists, it deletes nothing.
 #
 # The inventory:
 #   - `find` listings (names and mtimes) of the real stage, cache and run
@@ -81,6 +82,12 @@ inventory() {
 
 inventory >"$tmp/before"
 (cd "$here" && cargo test --workspace)
+if [ -d "$here/../tp_roles" ]; then
+    (cd "$here/../tp_roles" && cargo test --workspace)
+else
+    echo "check-sandbox: ../tp_roles is missing; its tests were not run" >&2
+    exit 1
+fi
 if [ -d "$here/../tp_basic" ]; then
     (cd "$here/../tp_basic" && cargo test)
 else

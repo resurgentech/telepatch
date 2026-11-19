@@ -191,17 +191,17 @@ import-regen:
     UPDATE_EMITTED=1 cargo test -q -p tp --test import checked_in_emitted_code_is_current
 
 # Informative: diff what `tp import` emits for each corpus role against the
-# hand port in ../tp_basic. Always exits 0.
+# hand port in ../tp_roles (the library's roles). Always exits 0.
 import-diff:
     #!/usr/bin/env bash
     for r in dev_common src_repos kernel_build rust_build rust_kernel; do
         echo "=== $r"
-        diff -u "crates/tp/tests/emitted/src/$r.rs" "../tp_basic/src/roles/$r.rs" || true
+        diff -u "crates/tp/tests/emitted/src/$r.rs" "../tp_roles/crates/tp-roles-base/src/$r.rs" || true
     done
     exit 0
 
 # T124: record the real stage, cache, run dir and every mount point's
 # `.telepatch` before and after `cargo test --workspace` here and `cargo
-# test` in ../tp_basic; fail on any difference. Read-only.
+# test --workspace` in ../tp_roles and `cargo test` in ../tp_basic; fail on any difference. Read-only.
 check-sandbox:
     bash scripts/check-sandbox.sh

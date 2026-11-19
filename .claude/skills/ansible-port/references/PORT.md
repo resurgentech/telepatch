@@ -37,7 +37,7 @@ postcondition, no version). A port is allowed to have hacks. It is not
 allowed to have unmarked ones, and when the doc's Decision said "build
 first" for that gap, the port does not start until the primitive exists.
 
-The marker is what a search for `HACK(` under `src/roles` finds later,
+The marker is what a search for `HACK(` under `src/roles` (and `../tp_roles`'s `crates/tp-roles-base/src`) finds later,
 which is how a primitive's arrival turns into a list of lines to replace.
 
 ## Budget the work
@@ -160,8 +160,12 @@ judgment call; do all of them even when the report says 0 TODO):
 ### 3. Rewrite into idiomatic Rust in the playbook repo
 
 The emitted file is a first draft. The result lives in the playbook
-repo: `src/roles/<role>.rs` (declare it in `src/roles/mod.rs`) and the
-playbook entry in `src/playbooks/<dir>.rs`, in YAML order. The
+repo. A role every site can use goes to `../tp_roles`
+(`crates/tp-roles-base/src/<role>.rs`, declared in its `src/lib.rs`, the
+vars struct at the end of the file, a test playbook and plan snapshots in
+`crates/tp-roles-base-test`); a role only one site wants stays in the site:
+`src/roles/<role>.rs` (declared in `src/roles/mod.rs`). The
+playbook entry goes in the site's `src/playbooks/<dir>.rs`, in YAML order. The
 conventions the hand ports settled:
 
 - **Flag fns.** One private fn per `group_vars` flag the role uses,
@@ -206,7 +210,8 @@ conventions the hand ports settled:
 
   A role is generic over the vars type (`<V>`), so it needs no path to
   the playbook's `Vars`. Outside `src/` (a test or trial module) the
-  playbook's vars type is `tp_basic::vars::Vars`, not `crate::vars::Vars`.
+  playbook's vars type is `tp_basic::vars::Vars`, not `crate::vars::Vars` (in `../tp_roles`'s test
+  companion, `tp_roles_base_test::vars::Vars`).
 - **Facts.** `s.bin_exists("cargo").await`, `s.bin_version("rustc").await`
   and `h.exists(p).await` are a round trip to the host. A fact read
   forces the ops it depends on to complete first (an implicit barrier),
