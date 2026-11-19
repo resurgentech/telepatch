@@ -1,5 +1,5 @@
 //! Where a container's published port is, for the tests that connect to one.
-//! `just docker-vm` (`../tp_basic/scripts/docker-vm.sh`) exports three variables:
+//! `just docker-vm` (`scripts/harness/docker-vm.sh`) exports three variables:
 //!
 //! - `TP_DOCKER_VM_PUBLISH`: the address in the VM a container publishes on;
 //! - `TP_DOCKER_VM_ADDR`: the address this machine connects to;

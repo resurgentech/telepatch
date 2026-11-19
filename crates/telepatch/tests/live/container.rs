@@ -14,7 +14,7 @@ pub const DOCKER_VM_MSG: &str =
 /// `labels` runs `docker info --format '{{json .Labels}}'`, only when `vm` is
 /// a tp-* name. Passes only when the labels hold `tp-docker-vm=<vm>`, which
 /// `docker-vm.sh` writes into the VM's daemon.json; this machine's daemon has
-/// none. The same rule as `../tp_basic/scripts/lib/docker-guard.sh`.
+/// none. The same rule as `scripts/harness/lib/docker-guard.sh`.
 pub fn docker_vm_check(
     vm: Option<&str>,
     labels: impl FnOnce() -> Result<String, String>,

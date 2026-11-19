@@ -1,0 +1,10 @@
+# The fixture site's justfile: one docker recipe, one refused before its local half.
+guard := justfile_directory() / "../../lib/docker-guard.sh"
+
+demo-docker:
+    bash {{guard}}
+
+demo-edge distro="a":
+    #!/usr/bin/env bash
+    [[ {{distro}} == a ]] || { echo "a only" >&2; exit 2; }
+    bash {{guard}}

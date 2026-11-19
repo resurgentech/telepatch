@@ -1,0 +1,3 @@
+# case|ansible playbook (export-relative)|run name|vars file|extra vars (JSON)|state users|roles (a wrapper playbook is written when set)|preseed script (site-relative)|wrapper play name
+demo_plain|playbooks/demo.yml|demo/run|vars/demo.toml|{}||||
+demo_roles|playbooks/tp_demo_roles.yml|demo_roles|vars/demo.toml|{"x":["a","b"]}|bot,dev|alpha beta|preseed/demo.sh|demo, two roles

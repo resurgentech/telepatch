@@ -1,0 +1,3 @@
+# name|run name|vars file (site-relative)|memory GiB|disk GB (empty: the image's)
+demo|demo/run|vars/demo.toml|1|
+demo_big|demo/run|vars/demo-big.toml|1|30

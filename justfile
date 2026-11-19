@@ -1,3 +1,12 @@
+# The shared test harness (scripts/harness, T180): VM lifecycle, the docker
+# guard, the oracle and test-vm runners. It names no site and no host; this
+# justfile is its caller here and exports what it reads (scripts/harness/lib/site.sh).
+harness := "scripts/harness"
+export TP_SITE_DIR := justfile_directory()
+export TP_VM_HOST := "veritech04"
+# outputs under target/ (gitignored), not a build/ dir of this repo
+export TP_BUILD_DIR := justfile_directory() / "target/harness"
+
 # The gate.
 test:
     cargo test --workspace
@@ -28,7 +37,7 @@ classify-corpus:
 os-fixtures:
     #!/usr/bin/env bash
     set -euo pipefail
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     out=crates/telepatch/tests/fixtures/os-release
     mkdir -p "$out"
     sed -nE 's/^ *([a-z0-9]+) += \{ root = "([^"]+)".*/\1 \2/p' ../docker_images/docker-bake.hcl |
@@ -40,13 +49,13 @@ os-fixtures:
 # Live: start each upstream image in docker, read `os` through the docker
 # transport, compare with the committed fixtures. Needs docker; may pull.
 test-live-os:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored os_
 
 # Live: the package playbook through the executor on ubuntu:24.04 and
 # rockylinux/rockylinux:10 via docker exec; second run must change nothing.
 test-live-pkg:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture pkg_
 
 # Live: the mise source's system layer in a fresh ubuntu:24.04 container as
@@ -54,14 +63,14 @@ test-live-pkg:
 # cut, root-owned config, system shim, a plain user runs it, pin, latest.
 # Needs docker and the network.
 test-live-mise:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture mise_
 
 # Live: the SSH transport against an ubuntu:24.04 sshd container (root
 # shell via sudo, read_os, AuthFailed, ConnectRefused, SudoRefused). Needs
 # docker, ssh, ssh-keygen and the network for apt.
 test-live-ssh:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture ssh_
 
 # Live: `run --inventory` over two sshd containers in the docker VM, each on
@@ -69,14 +78,14 @@ test-live-ssh:
 # ssh://tp@addr:port, a throwaway known-hosts file); a group var reaches one
 # only. Needs docker, ssh, ssh-keygen and the network for apt.
 test-live-inventory:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture inventory::
 
 # Live: the group primitive (and, from T47, the user primitive) on
 # ubuntu:24.04 and rockylinux/rockylinux:10 via docker exec; second run
 # must change nothing. Needs docker.
 test-live-user:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture group:: user::
 
 # Live: the repo primitive with Docker's real repositories on ubuntu:24.04
@@ -84,7 +93,7 @@ test-live-user:
 # installing docker-ce-cli from it in the same run; second run must change
 # nothing. Needs docker and the network.
 test-live-repo:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture repo_
 
 # Live: the svc primitive on ubuntu:24.04 and rockylinux/rockylinux:10 in
@@ -92,7 +101,7 @@ test-live-repo:
 # installed, the unit is enabled offline and the start is skipped; second
 # run must change nothing. Needs docker and the network (apt/dnf).
 test-live-svc:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture svc_
 
 # Live: the unit primitive on ubuntu:24.04 and rockylinux/rockylinux:10 in
@@ -102,7 +111,7 @@ test-live-svc:
 # must change nothing; a unit verify refuses is not written. Needs docker
 # and the network (apt/dnf).
 test-live-unit:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture unit_
 
 # Live: the fetch value with .from(..) and .unpack(..).strip(1) on
@@ -113,20 +122,20 @@ test-live-unit:
 # network; a wrong checksum blocks before apply. Needs docker and the network
 # (apt/dnf for python3, and curl where the image has none).
 test-live-fetch:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture fetch_
 
 # Live: git checkout on ubuntu:24.04. The remote is a bare repo created
 # inside the container. Needs docker and the network (apt install git).
 test-live-git:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture git_
 
 # Live: the Terminfo resource on ubuntu:24.04. Run 1 compiles an entry with
 # tic; run 2 changes nothing. Needs docker and the network (apt install
 # ncurses-bin).
 test-live-resource:
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture resource_
 
 # Live: OpenBao dev server in a plain debian:13 container on the docker VM.
@@ -135,7 +144,7 @@ test-live-resource:
 test-live-openbao:
     #!/usr/bin/env bash
     set -euo pipefail
-    bash ../tp_basic/scripts/lib/docker-guard.sh
+    bash {{harness}}/lib/docker-guard.sh
     while IFS='=' read -r name _; do
         case $name in
             BAO_*|VAULT_*) unset "$name" ;;
@@ -144,10 +153,18 @@ test-live-openbao:
     cargo test -p telepatch-openbao --test live -- --ignored --nocapture live_
 
 # Run a docker recipe of this justfile against the daemon of a fresh 1 GiB
-# tp-* VM, deleted afterwards (../tp_basic/scripts/docker-vm.sh). Every docker
+# tp-* VM, deleted afterwards (scripts/harness/docker-vm.sh). Every docker
 # recipe refuses to run outside it (exit 2). `just docker-vm test-live-os`
 docker-vm +recipe:
-    bash ../tp_basic/scripts/docker-vm.sh run -- just {{recipe}}
+    bash {{harness}}/docker-vm.sh run -- just {{recipe}}
+
+# The harness's self-tests: the rules every harness script keeps (no site or
+# host name in it), each script's --self-test against a fixture site, and the
+# docker guard refusing every docker recipe of this justfile outside the docker
+# VM. No VM, no docker, no network: stubs only.
+harness-selftest:
+    bash {{harness}}/selftest.sh
+    TP_GUARD_TARGETS=scripts/guard.targets bash {{harness}}/lib/docker-guard.sh --self-test
 
 # Build examples/hello for musl and fail unless the binary is static; then
 # smoke-test it.

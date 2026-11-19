@@ -1,0 +1,6 @@
+# the fixture site's docker recipes and scripts
+just demo-docker
+just demo-edge a
+bash scripts/demo-docker.sh
+DEMO_VAR=1 bash scripts/demo-docker.sh
+just-refused a only -- demo-edge b
