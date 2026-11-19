@@ -679,6 +679,7 @@ fn derived_errors(t: &Trace) -> Vec<TraceError> {
     v.extend(crate::ops::git::errors(t));
     v.extend(crate::ops::pkg::rustup_conflicts(t));
     v.extend(crate::ops::pkg::file_errors(t));
+    v.extend(crate::conflict::errors(t));
     v.extend(crate::policy::violations(t));
     v.extend(crate::trace::guard_errors(t));
     v

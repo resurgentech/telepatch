@@ -9,6 +9,7 @@
 extern crate self as telepatch;
 
 pub mod cli;
+pub mod conflict;
 pub mod engine;
 pub mod executor;
 pub mod facts;

@@ -4,7 +4,7 @@
 //!
 //! [`Host`]: crate::Host
 
-mod content;
+pub(crate) mod content;
 pub mod distro_repos;
 pub mod fetch;
 pub mod file;

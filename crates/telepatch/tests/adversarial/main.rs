@@ -6,6 +6,7 @@ mod build_dep;
 mod cargo_does_not_cross_distro_pkg;
 mod cargo_locked;
 mod common;
+mod conflict;
 mod exists_after_cargo_is_a_barrier;
 mod implicit_barrier;
 mod merge_roles;
