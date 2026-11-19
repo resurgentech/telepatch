@@ -33,7 +33,9 @@ says to just do it.
 ## Hard rules
 
 1. **FOREMAN builds only from `ROADMAP.md`.** No scope from chat.
-2. **`docs/LOG.md` is append-only.**
+2. **`docs/LOG.md` is append-only and local.** It is gitignored, like
+   `ROADMAP.md` and `docs/reports/`: a record kept on the workstation,
+   never committed.
 3. **The gate stays green** for packages you touch before a commit.
    Default gate: `cargo test --workspace` (`.orch.json`).
 4. **Every built step leaves a report** in `docs/reports/`, with its
@@ -48,7 +50,7 @@ says to just do it.
 | Need | Where |
 |---|---|
 | The queue | `ROADMAP.md` (local, gitignored; `/orch init` makes one) |
-| What shipped | `docs/LOG.md` |
+| What shipped | `docs/LOG.md` (local, gitignored, append-only) |
 | What was done, and the judgment calls | `docs/reports/` (local, gitignored): one file per built step, recap plus assumptions |
 | Roles and process | the orch plugin (`/orch`), or `.grok/agents/` for Grok |
 | Agent definitions | `architect`, `foreman`, `implementer`, `recon` (plugin); `.grok/agents/` (Grok) |
