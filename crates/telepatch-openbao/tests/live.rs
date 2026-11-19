@@ -189,7 +189,7 @@ fn running() -> bool {
 /// `../telepatch/tests/live/endpoint.rs`, which a test of this crate cannot
 /// import. A missing or malformed variable fails closed.
 fn endpoint() -> (String, String, u16, u16) {
-    const MSG: &str = "docker workloads run only in a tp-* VM: use `just docker-vm <recipe>`";
+    const MSG: &str = "docker workloads run only on a disposable daemon: set DOCKER_HOST to it and TP_DOCKER_VM to its name, and label that daemon tp-docker-vm=<name>";
     let ip = |name: &str| {
         let v = std::env::var(name).unwrap_or_default();
         match v.parse::<std::net::Ipv4Addr>() {

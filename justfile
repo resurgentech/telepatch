@@ -1,9 +1,10 @@
-# The shared test harness (scripts/harness, T180): VM lifecycle, the docker
-# guard, the oracle and test-vm runners. It names no site and no host; this
-# justfile is its caller here and exports what it reads (scripts/harness/lib/site.sh).
+# The shared test harness (scripts/harness, T180): the machine contract, the
+# docker guard, the oracle and test-vm runners. It names no site, host or VM
+# tool; this justfile is its caller here and exports what it reads
+# (scripts/harness/lib/site.sh). A machine provider comes from TP_MACHINES
+# (lib/machine.sh).
 harness := "scripts/harness"
 export TP_SITE_DIR := justfile_directory()
-export TP_VM_HOST := "veritech04"
 # outputs under target/ (gitignored), not a build/ dir of this repo
 export TP_BUILD_DIR := justfile_directory() / "target/harness"
 
@@ -152,8 +153,8 @@ test-live-openbao:
     done < <(env)
     cargo test -p telepatch-openbao --test live -- --ignored --nocapture live_
 
-# Run a docker recipe of this justfile against the daemon of a fresh 1 GiB
-# tp-* VM, deleted afterwards (scripts/harness/docker-vm.sh). Every docker
+# Run a docker recipe of this justfile against the daemon of a fresh machine
+# from the TP_MACHINES provider, taken down afterwards (scripts/harness/docker-vm.sh). Every docker
 # recipe refuses to run outside it (exit 2). `just docker-vm test-live-os`
 docker-vm +recipe:
     bash {{harness}}/docker-vm.sh run -- just {{recipe}}

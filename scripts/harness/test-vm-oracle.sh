@@ -1,30 +1,31 @@
 #!/usr/bin/env bash
 # VM equivalence check, on demand: Ansible against the site's binary on the
-# base that is actually deployed to. Two fresh VMs from the same image
-# (ubuntu2404.qcow2 with ~/repos/jaredeh/vmtool), one at a time: the first gets
-# the original Ansible playbook (ansible-playbook from this machine, as bot
-# with become), the second gets `<binary> run --host`. Their image-state.sh
-# captures are diffed by lib/compare.sh. The production acceptance runner was
-# retired. Not part of any default gate. This is the generic runner: the site
-# names its directory, binary, VM host, case table and checks file through the
-# environment (lib/site.sh); nothing of any site is written here.
+# base that is actually deployed to. Two fresh machines from the machine
+# provider (TP_MACHINES, lib/machine.sh), one at a time: the first gets the
+# original Ansible playbook (ansible-playbook from this machine, as the
+# machine's login user with become), the second gets `<binary> run --host`.
+# Their image-state.sh captures are diffed by lib/compare.sh. The production
+# acceptance runner was retired. Not part of any default gate. This is the
+# generic runner: the site names its directory, binary, machine provider, case
+# table and checks file through the environment (lib/site.sh); nothing of any
+# site or provider is written here.
 #
 #   test-vm-oracle.sh [--keep] <distro> <case>   (ubuntu2404; a case of TP_ORACLE_CASES)
 #   test-vm-oracle.sh --self-test                the generic checks, then the site's
 #                                                `site_self_test` when it defines one
 #   test-vm-oracle.sh --print-config <case>      the case's row as the runner reads it
 #
-# Env: TP_SITE_DIR, TP_SITE_BIN, TP_VM_HOST, TP_ORACLE_CASES, TP_ORACLE_CHECKS,
+# Env: TP_SITE_DIR, TP_SITE_BIN, TP_MACHINES, TP_ORACLE_CASES, TP_ORACLE_CHECKS,
 #      TP_INTENDED_DIR, TP_ORACLE_SOURCE, TP_ANSIBLE_REPO, TP_BUILD_DIR (lib/site.sh),
 #      and ANSIBLE_SHA, the Ansible commit to run (default: the `commit:` line of
 #      TP_ORACLE_SOURCE). It is exported with `git archive`; the Ansible checkout is
 #      only read.
-# Needs: the site's binary built (TP_SITE_BIN), the case's vars file, vmtool,
-#        ansible-playbook on this machine.
+# Needs: the site's binary built (TP_SITE_BIN), the case's vars file, a machine
+#        provider, ansible-playbook on this machine.
 #
 # The case table, one case per line, fields separated by `|`, `#` comments:
 #   case|ansible playbook|run name|vars file|extra vars|state users|roles|preseed|wrapper play name
-#     case            the argument here; names the two VMs (each `_` as `-`)
+#     case            the argument here; names the two machines (each `_` as `-`)
 #     ansible playbook  relative to the export of the Ansible checkout; when `roles`
 #                     is set, a wrapper playbook is written at this path (hosts all,
 #                     remote_user root, the roles in order, the play named by the
@@ -34,7 +35,7 @@
 #     extra vars      `ansible-playbook --extra-vars` JSON
 #     state users     image-state.sh --users (comma separated, empty for none)
 #     roles           the Ansible roles of a wrapper playbook, space separated, in order
-#     preseed         a site-relative script run as root on both VMs before the pre-state
+#     preseed         a site-relative script run as root on both machines before the pre-state
 #                     capture (empty for none)
 # The checks file (TP_ORACLE_CHECKS) may define `site_self_test`, run by --self-test.
 #
@@ -44,21 +45,20 @@
 # compared on a fresh host and on a converged one. The states are captured
 # after the second run.
 #
-# Exit: 2 on usage or environment problems (unknown commit, no VM IP, no
-# onboarding); 1 when ansible-playbook or the binary fails, on a gating diff of
-# ansible.state against telepatch.state, or when a VM of this run is still
-# listed after the cleanup. Versions, timings and the second run's changed
+# Exit: 2 on usage or environment problems (unknown commit, no provider, a
+# machine not made); 1 when ansible-playbook or the binary fails, on a gating diff of
+# ansible.state against telepatch.state, or when machine_down failed for a
+# machine of this run. Versions, timings and the second run's changed
 # count are informational; whether the two pre-states match is printed, not
 # gated.
 #
-# The VMs are tp-<case>-ansible-<UTC stamp> and
-# tp-<case>-telepatch-<UTC stamp> (each `_` of the case as `-`); each is deleted
-# after its side, and a trap deletes whichever still exists on every exit,
-# unless --keep. The SSH key is vmtool's, used in place from
-# .machines/<host>/<vm>/; the inventory names its path. The guest is reached
-# through vmtool's tunnel: a ProxyCommand in the inventory's
-# ansible_ssh_common_args and in the binary's --ssh-option (lib/vm.sh). Each VM
-# is created, commissioned and checked first.
+# The machines are <case>-ansible-<UTC stamp> and <case>-telepatch-<UTC stamp>
+# (each `_` of the case as `-`); each is taken down (machine_down) after its
+# side, and a trap takes down whichever still exists on every exit, unless
+# --keep. Both sides reach their machine through MACHINE_SSH_OPTIONS: the
+# inventory's ansible_ssh_common_args is built from them and the binary gets
+# each as --ssh-option (lib/machine.sh). Each machine is made and has waited
+# for cloud-init and run apt-get update (machine_ready) before its side starts.
 #
 # Outputs (gitignored): <build dir>/test-vm-oracle/<case>-<distro>/
 #   ansible-src/ (with inventories/vm.yml), ansible-version.txt, ansible{,2}.log,
@@ -68,7 +68,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-VM_TAG=test-vm-oracle
+MACHINE_TAG=test-vm-oracle
 
 die() { echo "test-vm-oracle: $*" >&2; exit 2; }
 
@@ -84,8 +84,9 @@ if [[ -n ${TP_ORACLE_CHECKS:-} ]]; then
     source "$TP_ORACLE_CHECKS"
 fi
 
-# shellcheck source=lib/vm.sh
-source "$HERE/lib/vm.sh"
+# the machine contract and the ssh-side helpers: sshv, machine_state, machine_start, machine_release
+# shellcheck source=lib/machine.sh
+source "$HERE/lib/machine.sh"
 # compare_captures and intended_for (lib/compare.sh)
 # shellcheck source=lib/compare.sh
 source "$HERE/lib/compare.sh"
@@ -150,37 +151,28 @@ telepatch_changed() {
          END { if (!done) print "?" }' "$1"
 }
 
-# write_inventory <file> <vm name> <key path> <known_hosts> : the Ansible
-# inventory for one VM. It names the key's path, never its contents. The host
-# is reached by its VM name (ansible_host: <vm name>, never resolved: the
-# ProxyCommand, vmtool's tunnel, is VM_PROXY_COMMAND). ansible_ssh_common_args
-# is shlex-split by Ansible, so the ProxyCommand is one double-quoted word
-# (its inner single quotes are literal there; the quotes around it are \" in
-# the YAML string). vm_proxy_command admits no character that breaks this.
+# write_inventory <file> <machine name> : the Ansible inventory for the current
+# machine. The host is the machine's name; ansible_host and ansible_user come
+# from MACHINE_DEST, and ansible_ssh_common_args is MACHINE_SSH_OPTIONS as `-o`
+# arguments (machine_ansible_ssh_args: Ansible shlex-splits it, so an option
+# with a space is one double-quoted word, its inner single quotes literal
+# there; the quotes around it are \" in the YAML string).
+# machine_validate_options admits no character that breaks this. The key is one
+# of the options (IdentityFile=...): its path is named, never its contents.
 write_inventory() {
-    local file=$1 host=$2 key=$3 kh=$4
+    local file=$1 host=$2 args
+    args=$(machine_ansible_ssh_args)
     {
-        echo "# Written by test-vm-oracle.sh for one VM of one run."
+        echo "# Written by test-vm-oracle.sh for one machine of one run."
         echo "all:"
         echo "  hosts:"
         echo "    $host:"
-        echo "      ansible_host: $host"
-        echo "      ansible_user: bot"
+        echo "      ansible_host: ${MACHINE_DEST#*@}"
+        echo "      ansible_user: ${MACHINE_DEST%%@*}"
         echo "      ansible_become: true"
-        echo "      ansible_ssh_private_key_file: $key"
         echo "      ansible_python_interpreter: /usr/bin/python3"
-        echo "      ansible_ssh_common_args: \"-o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$kh -o \\\"ProxyCommand=$VM_PROXY_COMMAND\\\"\""
+        [[ -z $args ]] || echo "      ansible_ssh_common_args: \"${args//\"/\\\"}\""
     } >"$file"
-}
-
-# site_ssh_args <key> <known_hosts> : fills SITE_SSH_ARGS, the ssh arguments of
-# `<binary> run --host bot@<vm>`. The guest is reached through vmtool's tunnel:
-# VM_PROXY_COMMAND (lib/vm.sh) is the ProxyCommand option, which the
-# telepatch ssh master takes as an ordinary option (only mux channels override
-# ProxyCommand, with their own, to reuse the master).
-site_ssh_args() {
-    SITE_SSH_ARGS=(--ssh-key "$1" --ssh-option StrictHostKeyChecking=accept-new
-        --ssh-option UserKnownHostsFile="$2" --ssh-option "ProxyCommand=$VM_PROXY_COMMAND")
 }
 
 # oracle_config <case> : the case's row of TP_ORACLE_CASES. Sets OC_PLAYBOOK (the
@@ -211,10 +203,6 @@ write_role_playbook() {
         for r in "$@"; do echo "    - $r"; done
     } >"$f"
 }
-
-# vm_name_for <case> <side> <stamp> : the VM's name, tp-<case>-<side>-<stamp>,
-# with every `_` of the container as `-` (vm.sh accepts only tp-[a-z0-9-]+).
-vm_name_for() { echo "tp-${1//_/-}-$2-$3"; }
 
 # selftest_image_state <scratch dir> : the image-state.sh single-file sections
 # on a fake root (IMAGE_STATE_ROOT) with a stub sshd; nothing reads the real
@@ -307,28 +295,26 @@ self_test() {
     selftest_intended oracle_compare "$t" || fails=1
     selftest_no_local_copy "${BASH_SOURCE[0]}" || fails=1
 
-    # the inventory writer: host vars present, the key's path only, the guest
-    # reached by its VM name through vmtool's tunnel (one ProxyCommand value)
-    local key=$t/machines/$VM_HOST/tp-x/id_ed25519
-    mkdir -p "$(dirname "$key")"
-    printf '%s\n' '-----BEGIN OPENSSH PRIVATE KEY-----' 'c2VjcmV0LWZpeHR1cmU=' '-----END OPENSSH PRIVATE KEY-----' >"$key"
+    # the inventory writer: host vars present, the key's path only, the machine
+    # reached by its address with the options as one shlex-safe common_args value
+    local key=/stub/machines/x/key pc="sh -c 'cd /v && exec ./stub-tunnel x'"
     mkdir -p "$t/src/inventories"
-    local pc="sh -c 'cd /v && exec ./vmtool tunnel $VM_HOST/tp-x'"
-    (VM_PROXY_COMMAND=$pc; write_inventory "$t/src/inventories/vm.yml" tp-x "$key" "$t/known_hosts")
+    (MACHINE_DEST=bot@x.invalid; MACHINE_SSH_OPTIONS=("IdentityFile=$key" IdentitiesOnly=yes StrictHostKeyChecking=accept-new "UserKnownHostsFile=$t/known_hosts" "ProxyCommand=$pc")
+        write_inventory "$t/src/inventories/vm.yml" x)
     local inv=$t/src/inventories/vm.yml want ok=1
-    for want in 'ansible_host: tp-x' 'ansible_user: bot' 'ansible_become: true' \
-        "ansible_ssh_private_key_file: $key" 'ansible_python_interpreter: /usr/bin/python3' \
+    for want in 'ansible_host: x.invalid' 'ansible_user: bot' 'ansible_become: true' \
+        "IdentityFile=$key" 'ansible_python_interpreter: /usr/bin/python3' \
         'IdentitiesOnly=yes' 'StrictHostKeyChecking=accept-new' "UserKnownHostsFile=$t/known_hosts"; do
         grep -qF -- "$want" "$inv" || { echo "FAIL inventory lacks '$want'"; ok=0; }
     done
-    if grep -qE 'PRIVATE KEY|c2VjcmV0LWZpeHR1cmU=|ProxyJump' "$inv"; then echo "FAIL inventory holds key material or a ProxyJump"; ok=0; fi
+    if grep -qE 'PRIVATE KEY|ProxyJump|ansible_ssh_private_key_file' "$inv"; then echo "FAIL inventory holds key material, a ProxyJump or a key-file variable"; ok=0; fi
     if [[ $ok -eq 1 ]]; then echo "ok   inventory writer (host vars, key path only, no ProxyJump)"; else fails=1; fi
     sed 's/^/     | /' "$inv"
     local inv_want
-    inv_want=$(printf '%s\n' '# Written by test-vm-oracle.sh for one VM of one run.' 'all:' '  hosts:' '    tp-x:' \
-        '      ansible_host: tp-x' '      ansible_user: bot' '      ansible_become: true' \
-        "      ansible_ssh_private_key_file: $key" '      ansible_python_interpreter: /usr/bin/python3' \
-        "      ansible_ssh_common_args: \"-o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$t/known_hosts -o \\\"ProxyCommand=$pc\\\"\"")
+    inv_want=$(printf '%s\n' '# Written by test-vm-oracle.sh for one machine of one run.' 'all:' '  hosts:' '    x:' \
+        '      ansible_host: x.invalid' '      ansible_user: bot' '      ansible_become: true' \
+        '      ansible_python_interpreter: /usr/bin/python3' \
+        "      ansible_ssh_common_args: \"-o IdentityFile=$key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$t/known_hosts -o \\\"ProxyCommand=$pc\\\"\"")
     if [[ $(cat "$inv") == "$inv_want" ]] && [[ $(grep -c 'ansible_ssh_common_args' "$inv") -eq 1 ]]
     then echo "ok   inventory text: the exact lines, the ProxyCommand inside the one common_args value"
     else echo "FAIL inventory text:"; diff <(echo "$inv_want") "$inv" | sed 's/^/     | /'; fails=1; fi
@@ -337,22 +323,27 @@ self_test() {
         got=$(python3 -I - "$inv" <<'PYEOF'
 import shlex, sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
-v = d["all"]["hosts"]["tp-x"]
+v = d["all"]["hosts"]["x"]
 for w in shlex.split(v["ansible_ssh_common_args"]):
     print(w)
 PYEOF
         ) || got=
-        if [[ $got == "$(printf '%s\n' -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$t/known_hosts" -o "ProxyCommand=$pc")" ]]
+        if [[ $got == "$(printf '%s\n' -o "IdentityFile=$key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$t/known_hosts" -o "ProxyCommand=$pc")" ]]
         then echo "ok   inventory: YAML then shlex gives -o ... -o ProxyCommand=<one word>"
         else echo "FAIL inventory shlex split: '$got'"; fails=1; fi
     else echo "skip inventory YAML+shlex check (python3 yaml not installed here)"; fi
+    # no options at all (a provider that hands back a host ssh reaches as is): no common_args line
+    (MACHINE_DEST=bot@h.invalid; MACHINE_SSH_OPTIONS=(); write_inventory "$t/src/inventories/none.yml" h)
+    if ! grep -q 'ansible_ssh_common_args' "$t/src/inventories/none.yml" && grep -q 'ansible_host: h.invalid' "$t/src/inventories/none.yml"; then echo "ok   inventory with no ssh options has no common_args line"
+    else echo "FAIL inventory with no ssh options"; fails=1; fi
 
-    # the site binary's ssh argv: the key, accept-new, the known_hosts, the ProxyCommand; no ProxyJump
-    local -a a_want=(--ssh-key /k/id --ssh-option StrictHostKeyChecking=accept-new --ssh-option UserKnownHostsFile=/o/known_hosts
-        --ssh-option "ProxyCommand=$pc")
+    # the site binary's ssh argv: --ssh-option for each option as given; no ProxyJump
+    local -a a_want=(--ssh-option "IdentityFile=$key" --ssh-option IdentitiesOnly=yes --ssh-option StrictHostKeyChecking=accept-new
+        --ssh-option "UserKnownHostsFile=$t/known_hosts" --ssh-option "ProxyCommand=$pc")
     # (in an `if`: a bare failing subshell would end the self-test under set -e without its FAIL line)
-    if (VM_PROXY_COMMAND=$pc; site_ssh_args /k/id /o/known_hosts; [[ $(printf '%s\x1f' "${SITE_SSH_ARGS[@]}") == "$(printf '%s\x1f' "${a_want[@]}")" ]])
-    then echo "ok   site binary ssh argv: ProxyCommand=<vmtool tunnel>, no ProxyJump"; else echo "FAIL site binary ssh argv"; fails=1; fi
+    if (MACHINE_SSH_OPTIONS=("IdentityFile=$key" IdentitiesOnly=yes StrictHostKeyChecking=accept-new "UserKnownHostsFile=$t/known_hosts" "ProxyCommand=$pc")
+        site_ssh_args; [[ $(printf '%s\x1f' "${SITE_SSH_ARGS[@]}") == "$(printf '%s\x1f' "${a_want[@]}")" ]])
+    then echo "ok   site binary ssh argv: --ssh-option for each machine option, no ProxyJump"; else echo "FAIL site binary ssh argv"; fails=1; fi
 
     # timings: the formatter, the changed-count readers, the table
     local got
@@ -374,7 +365,7 @@ PYEOF
 
 
     # the case table: every row parses, its vars, wrapper and pre-seed make sense, and
-    # both sides' VM names pass vm.sh's guard (`_` is not in tp-[a-z0-9-]+); lowercase stamp
+    # both sides' machine names pass lib/machine.sh's check (no `_`); lowercase stamp
     local names n side stamp_t r
     names=$(awk -F'|' '/^[[:space:]]*#/ || NF == 0 { next } { print $1 }' "$TP_ORACLE_CASES")
     [[ -n $names ]] && echo "ok   the case table has cases: $(case_names "$TP_ORACLE_CASES")" || { echo "FAIL the case table is empty"; fails=1; }
@@ -388,9 +379,9 @@ PYEOF
             [[ -f $ROOT/$OC_PRESEED ]] && echo "ok   case $n: pre-seed $OC_PRESEED exists" || { echo "FAIL case $n: pre-seed $OC_PRESEED not found"; fails=1; }
         fi
         for side in ansible telepatch; do
-            got=$(vm_name_for "$n" "$side" 20261114t051210z 2>&1)
-            if [[ $got == "tp-${n//_/-}-$side-20261114t051210z" ]] && vm_name_ok "$got"; then echo "ok   vm name for $n $side -> $got"
-            else echo "FAIL vm name for $n $side -> '$got'"; fails=1; fi
+            got=$(machine_name_for "$n" "$side" 20261114t051210z 2>&1)
+            if [[ $got == "${n//_/-}-$side-20261114t051210z" ]] && machine_name_ok "$got"; then echo "ok   machine name for $n $side -> $got"
+            else echo "FAIL machine name for $n $side -> '$got'"; fails=1; fi
         done
         if [[ -n $OC_ROLES ]]; then
             mkdir -p "$t/wrap"
@@ -431,9 +422,11 @@ state_args=()
 [[ -z $OC_USERS ]] || state_args=(--users "$OC_USERS")
 
 # ---- preflight --------------------------------------------------------------
+# the machine provider first: nothing is made without one, and its own check runs
+machine_load
+machine_provider_check
 [[ -x $SITE_BIN ]] || die "$SITE_BIN_REL not found: build the site's binary first"
 [[ -f $ROOT/$OC_VARS ]] || die "$OC_VARS not found"
-[[ -x $VMTOOL_DIR/vmtool ]] || die "$VMTOOL_DIR/vmtool not found"
 command -v ansible-playbook >/dev/null || die "ansible-playbook not found on this machine"
 
 oracle_source=${TP_ORACLE_SOURCE:-$ROOT/conversion/SOURCE}
@@ -443,11 +436,8 @@ git -C "$ANSIBLE_REPO" cat-file -e "$sha^{commit}" 2>/dev/null \
     || die "commit $sha not in $ANSIBLE_REPO (only read here: no fetch)"
 
 stamp=$(date -u +%Y%m%dt%H%M%Sz)
-name_ansible=$(vm_name_for "$container" ansible "$stamp")
-name_telepatch=$(vm_name_for "$container" telepatch "$stamp")
-for n in "$name_ansible" "$name_telepatch"; do
-    vm_listed "$n" && die "a VM named $n already exists; not touching it"
-done
+name_ansible=$(machine_name_for "$container" ansible "$stamp")
+name_telepatch=$(machine_name_for "$container" telepatch "$stamp")
 
 out=$BUILD_DIR/test-vm-oracle/$container-$distro
 mkdir -p "$out"
@@ -465,10 +455,10 @@ echo "ansible-playbook: $(head -1 "$out/ansible-version.txt")"
 
 cleanup() {
     local rc=$?
-    # the VM still up (a failure before side_down): memory report, OOM check
-    vm_end "$out" "${VM_PREFIX:-}" "$rc" || rc=$?
-    if ! vm_cleanup "$keep"; then
-        echo "test-vm-oracle: WARNING: a VM of this run is still listed by 'vmtool list'" >&2
+    # the machine still up (a failure before side_down): memory report, OOM check
+    machine_end "$out" "${MACHINE_PREFIX:-}" "$rc" || rc=$?
+    if ! machine_cleanup "$keep"; then
+        echo "test-vm-oracle: WARNING: machine_down failed for a machine of this run" >&2
         exit 1
     fi
     exit $rc
@@ -478,31 +468,30 @@ trap cleanup EXIT
 # side_up <side> <name> : the environment steps, identical on both sides, then
 # <side>-pre.state.
 side_up() {
-    vm_record "$2"
-    VM_PREFIX=$1-
-    vm_up "$2" "$out" "$1-"
+    MACHINE_PREFIX=$1-
+    machine_start "$2" "$out" "$1-" "$MACHINE_DEFAULT_MEMORY_GIB" ""
     # the case's pre-seed: the same script on both VMs, before the pre-state
     if [[ -n $OC_PRESEED ]]; then
         [[ -f $ROOT/$OC_PRESEED ]] || die "pre-seed $OC_PRESEED not found"
-        VM_STEP="pre-seed $OC_PRESEED"
+        MACHINE_STEP="pre-seed $OC_PRESEED"
         sshv "sudo -n sh -s" <"$ROOT/$OC_PRESEED" >"$out/$1-preseed.log" 2>&1 \
             || die "pre-seed $OC_PRESEED failed on $2 (log: $out/$1-preseed.log)"
         echo "pre-seeded $2 with $OC_PRESEED"
     fi
-    vm_state "$HERE/image-state.sh" "${state_args[@]}" >"$out/$1-pre.state"
+    machine_state "$HERE/image-state.sh" "${state_args[@]}" >"$out/$1-pre.state"
     echo "captured $out/$1-pre.state ($(wc -l <"$out/$1-pre.state") lines)"
 }
 
 # side_down <side> <name> : <side>.state and <side>.versions, then delete the
 # VM (unless --keep) before the next one is created.
 side_down() {
-    vm_state "$HERE/image-state.sh" "${state_args[@]}" >"$out/$1.state"
-    vm_state "$HERE/image-state.sh" --versions >"$out/$1.versions"
+    machine_state "$HERE/image-state.sh" "${state_args[@]}" >"$out/$1.state"
+    machine_state "$HERE/image-state.sh" --versions >"$out/$1.versions"
     echo "captured $out/$1.state ($(wc -l <"$out/$1.state") lines)"
-    vm_mem_report "$out" "$1-"
-    VM_DEST= VM_PREFIX=
+    machine_mem_report "$out" "$1-"
+    MACHINE_DEST= MACHINE_PREFIX=
     if [[ $keep -eq 0 ]]; then
-        vm_delete "$2" || exit 1
+        machine_release "$2" || exit 1
     fi
 }
 
@@ -510,8 +499,8 @@ side_down() {
 # Sets RUN_SECS. Exits 1 on failure.
 run_ansible() {
     local log=$1 rc=0 t0
-    echo "=== ansible-playbook $playbook on $VM_DEST (become; ansible-src/inventories/vm.yml) -> $(basename "$log") ==="
-    VM_STEP="ansible-playbook $playbook -> $(basename "$log")"
+    echo "=== ansible-playbook $playbook on $MACHINE_DEST (become; ansible-src/inventories/vm.yml) -> $(basename "$log") ==="
+    MACHINE_STEP="ansible-playbook $playbook -> $(basename "$log")"
     t0=$(now_s)
     (cd "$out/ansible-src" && ANSIBLE_ROLES_PATH="$out/ansible-src/roles" ansible-playbook \
         --inventory inventories/vm.yml "$playbook" \
@@ -531,11 +520,11 @@ run_ansible() {
 # Sets RUN_SECS. Exits 1 on failure.
 run_telepatch() {
     local jsonl=$1 txt=$2 rc=0 t0
-    echo "=== $SITE_BIN_NAME run $OC_TP --host $VM_DEST --vars $OC_VARS -> $(basename "$txt") ==="
-    VM_STEP="$SITE_BIN_NAME run $OC_TP -> $(basename "$txt")"
+    echo "=== $SITE_BIN_NAME run $OC_TP --host $MACHINE_DEST --vars $OC_VARS -> $(basename "$txt") ==="
+    MACHINE_STEP="$SITE_BIN_NAME run $OC_TP -> $(basename "$txt")"
     t0=$(now_s)
-    site_ssh_args "$VM_KEY" "$VM_KNOWN_HOSTS"
-    "$SITE_BIN" run "$OC_TP" --host "$VM_DEST" "${SITE_SSH_ARGS[@]}" \
+    site_ssh_args
+    "$SITE_BIN" run "$OC_TP" --host "$MACHINE_DEST" "${SITE_SSH_ARGS[@]}" \
         --vars "$ROOT/$OC_VARS" --log "$jsonl" \
         >"$txt" 2>&1 || rc=$?
     RUN_SECS=$(awk -v a="$t0" -v b="$(now_s)" 'BEGIN { print b - a }')
@@ -551,7 +540,7 @@ run_telepatch() {
 # ---- ansible VM ---------------------------------------------------------------
 side_up ansible "$name_ansible"
 inv=$out/ansible-src/inventories/vm.yml
-write_inventory "$inv" "$name_ansible" "$VM_KEY" "$VM_KNOWN_HOSTS"
+write_inventory "$inv" "$name_ansible"
 run_ansible "$out/ansible.log"; a1=$RUN_SECS
 run_ansible "$out/ansible2.log"; a2=$RUN_SECS
 ac=$(ansible_changed "$out/ansible2.log")

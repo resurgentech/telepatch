@@ -3,3 +3,4 @@ tmp/
 /docs/reports/
 target/
 /docs/LOG.md
+/.env

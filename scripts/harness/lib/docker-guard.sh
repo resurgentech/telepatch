@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # The fail-closed guard of every docker workload (containers, image builds,
-# pulls) of a site: they run only against the
-# daemon of a disposable tp-* VM that docker-vm.sh made, never against
-# this machine's daemon.
+# pulls) of a site: they run only against the daemon of a disposable machine
+# that docker-vm.sh made and labelled, never against this machine's daemon.
 #
 #   source lib/docker-guard.sh; docker_guard    (exits 2 when refused)
 #   bash lib/docker-guard.sh                    (the same, as a command:
@@ -20,23 +19,19 @@
 #                                 output and run nothing else (no `Compiling`, no docker-vm)
 # each of which must exit 2 with the guard's message and no docker call.
 #
-# Passes only when TP_DOCKER_VM is set to a tp-* name, BUILDX_BUILDER is unset
+# Passes only when TP_DOCKER_VM is set, BUILDX_BUILDER is unset
 # or `default` (a named builder may sit on another daemon), and the labels of
 # the daemon DOCKER_HOST reaches (`docker info --format '{{json .Labels}}'`)
-# contain `tp-docker-vm=$TP_DOCKER_VM`, which docker-vm.sh writes into the VM's
-# /etc/docker/daemon.json. This machine's daemon has no such label. With
-# TP_DOCKER_VM unset, nothing docker is run at all.
+# contain `tp-docker-vm=$TP_DOCKER_VM`, which docker-vm.sh writes into the
+# machine's /etc/docker/daemon.json. This machine's daemon has no such label.
+# With TP_DOCKER_VM unset, nothing docker is run at all.
 
-DOCKER_GUARD_MSG='docker workloads run only in a tp-* VM: use `just docker-vm <recipe>`'
+DOCKER_GUARD_MSG='docker workloads run only on a disposable daemon: set DOCKER_HOST to it and TP_DOCKER_VM to its name, and label that daemon tp-docker-vm=<name>'
 
 docker_guard() {
     local labels
     if [[ -z ${TP_DOCKER_VM:-} ]]; then
         echo "$DOCKER_GUARD_MSG (TP_DOCKER_VM is not set)" >&2
-        exit 2
-    fi
-    if [[ $TP_DOCKER_VM != tp-* ]]; then
-        echo "$DOCKER_GUARD_MSG (TP_DOCKER_VM=$TP_DOCKER_VM is not a tp-* name)" >&2
         exit 2
     fi
     if [[ ${BUILDX_BUILDER:-default} != default ]]; then
@@ -143,7 +138,6 @@ guard_self_test() {
     local lab='["tp-docker-vm=tp-docker-x"]'
     # the function
     gt "guard: TP_DOCKER_VM unset" 2 0 -- "${g[@]}"
-    gt "guard: not a tp-* name" 2 0 TP_DOCKER_VM=docker-x -- "${g[@]}"
     gt "guard: a named buildx builder" 2 0 TP_DOCKER_VM=tp-docker-x BUILDX_BUILDER=other -- "${g[@]}"
     gt "guard: docker info fails" 2 1 TP_DOCKER_VM=tp-docker-x -- "${g[@]}"
     gt "guard: daemon without the label (this machine's: [])" 2 1 TP_DOCKER_VM=tp-docker-x DOCKER_STUB_LABELS='[]' -- "${g[@]}"

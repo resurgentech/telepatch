@@ -7,8 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static N: AtomicUsize = AtomicUsize::new(0);
 
-pub const DOCKER_VM_MSG: &str =
-    "docker workloads run only in a tp-* VM: use `just docker-vm <recipe>`";
+pub const DOCKER_VM_MSG: &str = "docker workloads run only on a disposable daemon: set DOCKER_HOST to it and TP_DOCKER_VM to its name, and label that daemon tp-docker-vm=<name>";
 
 /// The guard's decision, without side effects: `vm` is `TP_DOCKER_VM`, and
 /// `labels` runs `docker info --format '{{json .Labels}}'`, only when `vm` is

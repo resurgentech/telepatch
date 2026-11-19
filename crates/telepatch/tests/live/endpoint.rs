@@ -6,8 +6,8 @@
 //! - `TP_DOCKER_VM_PORTS`: `first-last`, a fixed range of TCP ports, each with
 //!   the same number at both ends.
 //!
-//! On a remote VM host both addresses are `127.0.0.1` and an ssh forward carries
-//! each port; on `TP_VM_HOST=local` both are the VM's address. A loopback
+//! Behind an ssh forward both addresses are `127.0.0.1` and the forward carries
+//! each port; with a directly reachable machine both are its address. A loopback
 //! `PUBLISH` is therefore fine. The test picks a port from the range, publishes
 //! `<PUBLISH>:P:<container port>` and dials `<ADDR>:P`.
 

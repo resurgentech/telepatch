@@ -169,7 +169,7 @@ const VM_LABELS: &str = r#"["tp-docker-vm=tp-docker-x"]"#;
 fn docker_vm_check_refuses_without_tp_docker_vm_and_asks_no_daemon() {
     let e = container::docker_vm_check(None, || panic!("docker info must not run")).unwrap_err();
     assert!(
-        e.starts_with("docker workloads run only in a tp-* VM: use `just docker-vm <recipe>`"),
+        e.starts_with("docker workloads run only on a disposable daemon: set DOCKER_HOST to it and TP_DOCKER_VM to its name, and label that daemon tp-docker-vm=<name>"),
         "{e}"
     );
     assert!(e.contains("TP_DOCKER_VM is not set"), "{e}");
@@ -211,7 +211,7 @@ fn sshd_publishes_on_the_vm_address() {
     assert_eq!(e.publish_arg(42203, 22), "127.0.0.1:42203:22");
     assert_eq!(e.dial(42203), "127.0.0.1:42203");
     assert_eq!(e.ports().collect::<Vec<_>>().len(), 8);
-    // TP_VM_HOST=local: the VM's own address at both ends
+    // a directly reachable machine: its own address at both ends
     let e = Endpoint::parse(
         Some("192.168.122.17"),
         Some("192.168.122.17"),

@@ -8,8 +8,10 @@
 #   TP_SITE_DIR       the site repo's directory (required)
 #   TP_SITE_BIN       the site's binary, relative to the site dir or absolute
 #                     (test-vm.sh, test-vm-oracle.sh)
-#   TP_VM_HOST        the VM host's name as vmtool's config.yml gives it
-#                     (required wherever a VM is made: lib/vm.sh)
+#   TP_MACHINES       the machine provider, a bash file that provides fresh
+#                     machines (absolute, or relative to TP_SITE_DIR); the
+#                     contract is at the top of lib/machine.sh (required by
+#                     test-vm.sh, test-vm-oracle.sh and docker-vm.sh)
 #   TP_BUILD_DIR      where outputs go (default <site dir>/build)
 #   TP_VM_CASES       test-vm.sh's case table
 #   TP_VM_CHECKS      test-vm.sh's checks file (optional)
