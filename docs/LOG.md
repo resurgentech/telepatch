@@ -2635,3 +2635,18 @@ are appended, never edited in; a hook refuses rewrites.
 - Gate green: tp_basic cargo test, just lint, just check-conversion.
 - Report: the T174 step report (2026-11-18).
 - Commits: tp_basic d139f98 (README); this commit (LOG).
+
+## 2026-11-18 — labtwo vars: `default_password` unset, no OpenBao reference (no step; done by XO on the user's word)
+
+- The user: "yes, remove the default_password line from vars/labtwo.toml".
+  The reference was applied only to an account a run creates; no labtwo
+  host has one to create, so it only made every real run need OpenBao.
+- tp_basic: the line is gone from `vars/labtwo.toml`; an account a run
+  creates stays locked. `tests/no_secret_literals.rs` and `tests/plans.rs`
+  now assert neither labtwo vars file sets it; README updated. 17 labtwo
+  plan snapshots lose the `chpasswd` block and nothing else (221 lines
+  removed, none added).
+- A labtwo run no longer reads a secret store, so it needs no env file.
+- The secret in OpenBao is the user's to delete.
+- Gate green: tp_basic cargo test, just lint, just check-conversion.
+- Commits: tp_basic fd89ef8; this commit (LOG).
