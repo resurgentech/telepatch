@@ -2782,3 +2782,20 @@ are appended, never edited in; a hook refuses rewrites.
 - No other VM, no real host. R and B: the T181 gate run (no change since).
 - Report: the T182 step report (2026-11-18).
 - Commits: none (test runs).
+
+## 2026-11-18 — T183 tp_labtwo: the labtwo site in its own repo
+
+- New local private repo ../tp_labtwo (no remote, no LICENSE): crate and
+  bin `tp-labtwo` (OpenBao backend), labtwo `Vars`, the labtwo playbooks,
+  maasfix and h11ssl_reboot_fix, vars and example inventory, tests and the
+  45 plan snapshots (byte-identical), labtwo VM and oracle cases for the
+  telepatch harness, README proved/not-proved lists; library roles from
+  ../tp_roles by path. `just musl` gives a static build/tp-labtwo.
+- tp_basic: no labtwo name left in src/tests/vars/inventories/scripts; the
+  real inventory moved (mv, unread, gitignored) to tp_labtwo/inventories/.
+- telepatch: AGENTS.md names tp_labtwo; check-sandbox runs its tests.
+- Gate green (main checkouts): L (cargo test, lint, test-oracle-selftest,
+  musl), B (cargo test, lint, test-oracle-selftest), R, E (lint,
+  check-sandbox, harness-selftest).
+- Report: the T183 step report (2026-11-18).
+- Commits: tp_labtwo be28668; tp_basic 357d4dc; telepatch 4f0772d.
