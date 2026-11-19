@@ -1,4 +1,4 @@
-//! Live OpenBao, only through `just docker-vm test-live-openbao`.
+//! Live OpenBao, only through `just test-live-openbao` on a disposable daemon.
 //!
 //! The docker daemon is the VM's. This process is the client: it publishes
 //! the dev server on `$TP_DOCKER_VM_PUBLISH:P`, P a port of `$TP_DOCKER_VM_PORTS`

@@ -1,6 +1,7 @@
 //! A throwaway container for live tests: `docker run -d --rm <image> sleep
-//! infinity`, removed with `docker rm -f` on drop. Only in a tp-* VM's daemon
-//! (`just docker-vm <recipe>`): [`require_docker_vm`] runs first.
+//! infinity`, removed with `docker rm -f` on drop. Only on a disposable
+//! daemon (`DOCKER_HOST`, `TP_DOCKER_VM`, the label): [`require_docker_vm`]
+//! runs first.
 
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -10,21 +11,15 @@ static N: AtomicUsize = AtomicUsize::new(0);
 pub const DOCKER_VM_MSG: &str = "docker workloads run only on a disposable daemon: set DOCKER_HOST to it and TP_DOCKER_VM to its name, and label that daemon tp-docker-vm=<name>";
 
 /// The guard's decision, without side effects: `vm` is `TP_DOCKER_VM`, and
-/// `labels` runs `docker info --format '{{json .Labels}}'`, only when `vm` is
-/// a tp-* name. Passes only when the labels hold `tp-docker-vm=<vm>`, which
-/// `docker-vm.sh` writes into the VM's daemon.json; this machine's daemon has
-/// none. The same rule as `scripts/harness/lib/docker-guard.sh`.
+/// `labels` runs `docker info --format '{{json .Labels}}'`, only when `vm`
+/// is set. Passes only when the labels hold `tp-docker-vm=<vm>`, the label
+/// the disposable daemon is given; a workstation's daemon has none. The same rule as `scripts/harness/lib/docker-guard.sh`.
 pub fn docker_vm_check(
     vm: Option<&str>,
     labels: impl FnOnce() -> Result<String, String>,
 ) -> Result<(), String> {
     let vm = match vm {
         None | Some("") => return Err(format!("{DOCKER_VM_MSG} (TP_DOCKER_VM is not set)")),
-        Some(v) if !v.starts_with("tp-") => {
-            return Err(format!(
-                "{DOCKER_VM_MSG} (TP_DOCKER_VM={v} is not a tp-* name)"
-            ));
-        }
         Some(v) => v,
     };
     let labels = labels().map_err(|e| format!("{DOCKER_VM_MSG} (docker info failed: {e})"))?;
@@ -38,7 +33,7 @@ pub fn docker_vm_check(
     }
 }
 
-/// Panics unless the daemon `docker` reaches is the tp-* VM's that
+/// Panics unless the daemon `docker` reaches is the disposable one
 /// `TP_DOCKER_VM` names. Called before every container a live test starts.
 pub fn require_docker_vm() {
     let vm = std::env::var("TP_DOCKER_VM").ok();
@@ -64,8 +59,8 @@ pub struct Container {
 }
 
 impl Container {
-    /// Start a container from `image` (pulls if missing) in the tp-* VM's
-    /// daemon. Panics on failure, or outside `just docker-vm`.
+    /// Start a container from `image` (pulls if missing) on the disposable
+    /// daemon. Panics on failure, or without a labelled daemon.
     pub fn start(image: &str) -> Container {
         require_docker_vm();
         let name = format!(

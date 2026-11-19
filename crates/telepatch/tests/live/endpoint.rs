@@ -1,7 +1,8 @@
 //! Where a container's published port is, for the tests that connect to one.
-//! `just docker-vm` (`scripts/harness/docker-vm.sh`) exports three variables:
+//! The docker endpoint (the environment a disposable daemon is reached with)
+//! exports three variables besides `DOCKER_HOST`:
 //!
-//! - `TP_DOCKER_VM_PUBLISH`: the address in the VM a container publishes on;
+//! - `TP_DOCKER_VM_PUBLISH`: the address on the daemon's machine a container publishes on;
 //! - `TP_DOCKER_VM_ADDR`: the address this machine connects to;
 //! - `TP_DOCKER_VM_PORTS`: `first-last`, a fixed range of TCP ports, each with
 //!   the same number at both ends.

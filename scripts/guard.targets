@@ -1,5 +1,5 @@
-# The docker recipes of this justfile, each of which must refuse to run outside
-# `just docker-vm` (exit 2, the guard's message, no docker call). Read by the
+# The docker recipes of this justfile, each of which must refuse to run without
+# a labelled daemon (exit 2, the guard's message, no docker call). Read by the
 # harness's lib/docker-guard.sh --self-test through TP_GUARD_TARGETS
 # (`just harness-selftest`).
 just os-fixtures

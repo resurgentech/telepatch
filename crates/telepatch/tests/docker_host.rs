@@ -1,6 +1,6 @@
 //! The docker transport runs `docker exec` with this process's environment,
-//! so the `DOCKER_HOST` that `just docker-vm` exports (the forwarded socket of
-//! a tp-* VM's daemon) is the daemon every live test's shell reaches. A stub
+//! so the `DOCKER_HOST` of the docker endpoint (the forwarded socket of
+//! a disposable daemon) is the daemon every live test's shell reaches. A stub
 //! `docker` records what it was given and then runs a local bash, so no
 //! daemon is involved. One test in its own binary, because it sets an
 //! environment variable.

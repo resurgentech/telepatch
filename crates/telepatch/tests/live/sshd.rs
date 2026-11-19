@@ -1,6 +1,6 @@
 //! Live SSH: an `ubuntu:24.04` container running sshd, in the daemon of the
-//! tp-* VM `just docker-vm` made, with port 22 published on a port of
-//! `TP_DOCKER_VM_PORTS` (see `endpoint.rs`: `TP_DOCKER_VM_PUBLISH` in the VM,
+//! disposable machine behind the docker endpoint, with port 22 published on a port of
+//! `TP_DOCKER_VM_PORTS` (see `endpoint.rs`: `TP_DOCKER_VM_PUBLISH` on the daemon's machine,
 //! `TP_DOCKER_VM_ADDR` here, an ssh forward between them on a remote host),
 //! and a throwaway key generated into a temp dir here. User `tp` has NOPASSWD
 //! sudo, user `nosudo` has none; both accept the key. Run with

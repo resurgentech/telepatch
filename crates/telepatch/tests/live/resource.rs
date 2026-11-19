@@ -1,5 +1,5 @@
 //! Live: the decided `Terminfo` resource on ubuntu:24.04. Run 1 compiles an
-//! entry with `tic`. Run 2 changes nothing. `just docker-vm test-live-resource`.
+//! entry with `tic`. Run 2 changes nothing. `just test-live-resource`.
 
 use std::cell::RefCell;
 use std::process::{Command, Stdio};

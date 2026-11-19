@@ -1,5 +1,5 @@
 //! Live: `git` checkout on ubuntu:24.04. The remote is a bare repo created
-//! inside the container. Run with `just docker-vm test-live-git`.
+//! inside the container. Run with `just test-live-git`.
 //!
 //! `as_user` is not executed here: the docker transport cannot open a user
 //! shell. The trace test covers `login:tpdev` and `~/` expanding as `$HOME`.

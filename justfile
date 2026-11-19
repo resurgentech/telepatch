@@ -47,6 +47,13 @@ os-fixtures:
         docker run --rm "$image" sh -c 'cat /etc/os-release 2>/dev/null || cat /usr/lib/os-release' > "$out/$distro"
     done
 
+# Every docker recipe below (and os-fixtures) starts with the guard and takes a
+# docker endpoint: DOCKER_HOST reaching a disposable daemon, TP_DOCKER_VM its
+# name, and the label tp-docker-vm=<name> on that daemon; without them it
+# exits 2. The recipes that publish a port also read TP_DOCKER_VM_PUBLISH (the
+# address the daemon's machine publishes on), TP_DOCKER_VM_ADDR (the address to
+# connect to) and TP_DOCKER_VM_PORTS (first-last).
+#
 # Live: start each upstream image in docker, read `os` through the docker
 # transport, compare with the committed fixtures. Needs docker; may pull.
 test-live-os:
@@ -74,7 +81,7 @@ test-live-ssh:
     bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture ssh_
 
-# Live: `run --inventory` over two sshd containers in the docker VM, each on
+# Live: `run --inventory` over two sshd containers on the docker endpoint, each on
 # its own port of TP_DOCKER_VM_PORTS (named in one inventory as
 # ssh://tp@addr:port, a throwaway known-hosts file); a group var reaches one
 # only. Needs docker, ssh, ssh-keygen and the network for apt.
@@ -139,9 +146,9 @@ test-live-resource:
     bash {{harness}}/lib/docker-guard.sh
     cargo test -p telepatch --test live -- --ignored --nocapture resource_
 
-# Live: OpenBao dev server in a plain debian:13 container on the docker VM.
-# Inherited BAO_* and VAULT_* are dropped here; the test sets its own.
-# Nothing reads .env. Needs docker (the VM's daemon) and the network.
+# Live: OpenBao dev server in a plain debian:13 container on the docker
+# endpoint's daemon. Inherited BAO_* and VAULT_* are dropped here; the test
+# sets its own. Nothing reads .env. Needs the docker endpoint and the network.
 test-live-openbao:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -153,16 +160,10 @@ test-live-openbao:
     done < <(env)
     cargo test -p telepatch-openbao --test live -- --ignored --nocapture live_
 
-# Run a docker recipe of this justfile against the daemon of a fresh machine
-# from the TP_MACHINES provider, taken down afterwards (scripts/harness/docker-vm.sh). Every docker
-# recipe refuses to run outside it (exit 2). `just docker-vm test-live-os`
-docker-vm +recipe:
-    bash {{harness}}/docker-vm.sh run -- just {{recipe}}
-
 # The harness's self-tests: the rules every harness script keeps (no site or
 # host name in it), each script's --self-test against a fixture site, and the
-# docker guard refusing every docker recipe of this justfile outside the docker
-# VM. No VM, no docker, no network: stubs only.
+# docker guard refusing every docker recipe of this justfile without a labelled
+# daemon. No VM, no docker, no network: stubs only.
 harness-selftest:
     bash {{harness}}/selftest.sh
     TP_GUARD_TARGETS=scripts/guard.targets bash {{harness}}/lib/docker-guard.sh --self-test

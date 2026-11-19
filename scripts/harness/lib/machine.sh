@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# The machine contract of the VM runners (test-vm.sh, test-vm-oracle.sh,
-# docker-vm.sh), and the ssh-side helpers they share. Sourced, not run. No
+# The machine contract of the VM runners (test-vm.sh, test-vm-oracle.sh)
+# and of a docker-daemon maker, and the ssh-side helpers they share. Sourced, not run. No
 # comparison logic lives here, and no machine is made here: the runners are
 # given machines by a provider.
 #

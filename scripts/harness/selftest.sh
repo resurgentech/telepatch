@@ -35,7 +35,7 @@ env_for() { # the common caller env, then the command
 }
 
 # 3. every script's own self-test
-for s in lib/machine.sh docker-vm.sh lib/docker-guard.sh lib/compare.sh test-vm.sh test-vm-oracle.sh; do
+for s in lib/machine.sh lib/docker-guard.sh lib/compare.sh test-vm.sh test-vm-oracle.sh; do
     if [[ ! -f $HERE/$s ]]; then bad "$s is not in scripts/harness"; continue; fi
     rc=0; env_for bash "$HERE/$s" --self-test >"$scratch/out" 2>&1 || rc=$?
     if [[ $rc -eq 0 ]] && ! grep -q '^FAIL' "$scratch/out"; then ok "$s --self-test ($(grep -c '^ok' "$scratch/out") ok lines)"

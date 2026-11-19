@@ -1,5 +1,6 @@
-//! Live tests: need the daemon of a tp-* VM (`just docker-vm <recipe>`; every
-//! container start checks it) and the network to pull images. All `#[ignore]`
+//! Live tests: need a docker endpoint, the daemon of a disposable machine
+//! (`DOCKER_HOST`, `TP_DOCKER_VM` and the daemon's label; every container
+//! start checks it) and the network to pull images. All `#[ignore]`
 //! except the guard checks, which reach no daemon;
 //! run with `just test-live-os`, `just test-live-pkg`, `just test-live-mise`,
 //! `just test-live-user`, `just test-live-repo`, `just test-live-svc`,
@@ -161,9 +162,9 @@ async fn missing_container_is_a_limit_not_a_panic() {
     );
 }
 
-// ---- the guard: docker only in a tp-* VM -------------------------------------
+// ---- the guard: docker only on a labelled daemon -------------------------------------
 
-const VM_LABELS: &str = r#"["tp-docker-vm=tp-docker-x"]"#;
+const VM_LABELS: &str = r#"["tp-docker-vm=disp-x"]"#;
 
 #[test]
 fn docker_vm_check_refuses_without_tp_docker_vm_and_asks_no_daemon() {
@@ -176,31 +177,32 @@ fn docker_vm_check_refuses_without_tp_docker_vm_and_asks_no_daemon() {
     let e =
         container::docker_vm_check(Some(""), || panic!("docker info must not run")).unwrap_err();
     assert!(e.contains("TP_DOCKER_VM is not set"), "{e}");
-    let e = container::docker_vm_check(Some("docker-x"), || panic!("docker info must not run"))
-        .unwrap_err();
-    assert!(e.contains("not a tp-* name"), "{e}");
+    // any name is taken as given: the daemon's label decides
+    let e = container::docker_vm_check(Some("docker-x"), || Ok("[]".into())).unwrap_err();
+    assert!(e.contains("no label tp-docker-vm=docker-x"), "{e}");
+    container::docker_vm_check(Some("docker-x"), || {
+        Ok(r#"["tp-docker-vm=docker-x"]"#.into())
+    })
+    .unwrap();
 }
 
 #[test]
 fn docker_vm_check_refuses_a_daemon_without_the_vm_label() {
     // this machine's daemon: no labels
-    let e = container::docker_vm_check(Some("tp-docker-x"), || Ok("[]".into())).unwrap_err();
-    assert!(e.contains("no label tp-docker-vm=tp-docker-x"), "{e}");
+    let e = container::docker_vm_check(Some("disp-x"), || Ok("[]".into())).unwrap_err();
+    assert!(e.contains("no label tp-docker-vm=disp-x"), "{e}");
     // another VM's daemon
-    let e = container::docker_vm_check(Some("tp-docker-x"), || {
-        Ok(r#"["tp-docker-vm=tp-docker-xy"]"#.into())
-    })
-    .unwrap_err();
-    assert!(e.contains("no label tp-docker-vm=tp-docker-x"), "{e}");
+    let e = container::docker_vm_check(Some("disp-x"), || Ok(r#"["tp-docker-vm=disp-xy"]"#.into()))
+        .unwrap_err();
+    assert!(e.contains("no label tp-docker-vm=disp-x"), "{e}");
     // docker info failing
-    let e =
-        container::docker_vm_check(Some("tp-docker-x"), || Err("no daemon".into())).unwrap_err();
+    let e = container::docker_vm_check(Some("disp-x"), || Err("no daemon".into())).unwrap_err();
     assert!(e.contains("docker info failed: no daemon"), "{e}");
 }
 
 #[test]
 fn docker_vm_check_passes_on_the_vm_label() {
-    container::docker_vm_check(Some("tp-docker-x"), || Ok(VM_LABELS.into())).unwrap();
+    container::docker_vm_check(Some("disp-x"), || Ok(VM_LABELS.into())).unwrap();
 }
 
 #[test]

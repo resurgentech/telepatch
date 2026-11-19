@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The fail-closed guard of every docker workload (containers, image builds,
-# pulls) of a site: they run only against the daemon of a disposable machine
-# that docker-vm.sh made and labelled, never against this machine's daemon.
+# pulls) of a site: they run only against a docker endpoint, the daemon of a
+# disposable machine (DOCKER_HOST) that carries the label tp-docker-vm=<name>
+# and is named by TP_DOCKER_VM, never against this machine's daemon.
 #
 #   source lib/docker-guard.sh; docker_guard    (exits 2 when refused)
 #   bash lib/docker-guard.sh                    (the same, as a command:
@@ -16,14 +17,15 @@
 #   bash <script> <args...>       the script (site-relative), VAR=value words first
 #   just-refused <pattern> -- <recipe words...>
 #                                 like `just`, but it must exit 2 with <pattern> in its
-#                                 output and run nothing else (no `Compiling`, no docker-vm)
+#                                 output and run nothing else (no `Compiling`, no machine made)
 # each of which must exit 2 with the guard's message and no docker call.
 #
 # Passes only when TP_DOCKER_VM is set, BUILDX_BUILDER is unset
 # or `default` (a named builder may sit on another daemon), and the labels of
 # the daemon DOCKER_HOST reaches (`docker info --format '{{json .Labels}}'`)
-# contain `tp-docker-vm=$TP_DOCKER_VM`, which docker-vm.sh writes into the
-# machine's /etc/docker/daemon.json. This machine's daemon has no such label.
+# contain `tp-docker-vm=$TP_DOCKER_VM`: whoever makes the disposable daemon
+# puts it in the daemon's configuration (daemon.json, "labels"). This
+# machine's daemon has no such label.
 # With TP_DOCKER_VM unset, nothing docker is run at all.
 
 DOCKER_GUARD_MSG='docker workloads run only on a disposable daemon: set DOCKER_HOST to it and TP_DOCKER_VM to its name, and label that daemon tp-docker-vm=<name>'
@@ -93,7 +95,7 @@ guard_targets() {
                 env -u TP_DOCKER_VM -u DOCKER_HOST PATH="$t/bin:$PATH" \
                     just --justfile "$site/justfile" --working-directory "$site" "${rw[@]}" >"$t/out" 2>&1 || rc=$?
                 n=$(wc -l <"$DOCKER_STUB_LOG")
-                if [[ $rc -eq 2 && $n -eq 0 ]] && grep -q -- "$pat" "$t/out" && ! grep -q 'Compiling\|docker-vm' "$t/out"; then
+                if [[ $rc -eq 2 && $n -eq 0 ]] && grep -q -- "$pat" "$t/out" && ! grep -q 'Compiling' "$t/out"; then
                     echo "ok   site: just ${rw[*]} refused before its local half (exit $rc, docker calls: $n)"
                 else
                     echo "FAIL site: just ${rw[*]}: exit $rc, docker calls $n; wanted exit 2, no call, '$pat'"
@@ -135,17 +137,17 @@ guard_self_test() {
         fi
     }
     local g=(bash "$here/docker-guard.sh")
-    local lab='["tp-docker-vm=tp-docker-x"]'
+    local lab='["tp-docker-vm=disp-x"]'
     # the function
     gt "guard: TP_DOCKER_VM unset" 2 0 -- "${g[@]}"
-    gt "guard: a named buildx builder" 2 0 TP_DOCKER_VM=tp-docker-x BUILDX_BUILDER=other -- "${g[@]}"
-    gt "guard: docker info fails" 2 1 TP_DOCKER_VM=tp-docker-x -- "${g[@]}"
-    gt "guard: daemon without the label (this machine's: [])" 2 1 TP_DOCKER_VM=tp-docker-x DOCKER_STUB_LABELS='[]' -- "${g[@]}"
-    gt "guard: another VM's label" 2 1 TP_DOCKER_VM=tp-docker-x DOCKER_STUB_LABELS='["tp-docker-vm=tp-docker-xy"]' -- "${g[@]}"
-    gt "guard: the VM's label" 0 1 TP_DOCKER_VM=tp-docker-x DOCKER_STUB_LABELS="$lab" -- "${g[@]}"
-    gt "guard: the VM's label, BUILDX_BUILDER=default" 0 1 TP_DOCKER_VM=tp-docker-x BUILDX_BUILDER=default DOCKER_STUB_LABELS="$lab" -- "${g[@]}"
+    gt "guard: a named buildx builder" 2 0 TP_DOCKER_VM=disp-x BUILDX_BUILDER=other -- "${g[@]}"
+    gt "guard: docker info fails" 2 1 TP_DOCKER_VM=disp-x -- "${g[@]}"
+    gt "guard: daemon without the label (this machine's: [])" 2 1 TP_DOCKER_VM=disp-x DOCKER_STUB_LABELS='[]' -- "${g[@]}"
+    gt "guard: another VM's label" 2 1 TP_DOCKER_VM=disp-x DOCKER_STUB_LABELS='["tp-docker-vm=disp-xy"]' -- "${g[@]}"
+    gt "guard: the VM's label" 0 1 TP_DOCKER_VM=disp-x DOCKER_STUB_LABELS="$lab" -- "${g[@]}"
+    gt "guard: the VM's label, BUILDX_BUILDER=default" 0 1 TP_DOCKER_VM=disp-x BUILDX_BUILDER=default DOCKER_STUB_LABELS="$lab" -- "${g[@]}"
 
-    # every docker recipe and script the site lists, run outside docker-vm:
+    # every docker recipe and script the site lists, run without a labelled daemon:
     # exit 2 with the message and no docker call at all.
     guard_targets "$t" gt || fails=1
     rm -rf "$t"

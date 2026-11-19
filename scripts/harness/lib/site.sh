@@ -11,7 +11,7 @@
 #   TP_MACHINES       the machine provider, a bash file that provides fresh
 #                     machines (absolute, or relative to TP_SITE_DIR); the
 #                     contract is at the top of lib/machine.sh (required by
-#                     test-vm.sh, test-vm-oracle.sh and docker-vm.sh)
+#                     test-vm.sh, test-vm-oracle.sh and a site's docker endpoint runner)
 #   TP_BUILD_DIR      where outputs go (default <site dir>/build)
 #   TP_VM_CASES       test-vm.sh's case table
 #   TP_VM_CHECKS      test-vm.sh's checks file (optional)
