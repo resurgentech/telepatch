@@ -2799,3 +2799,14 @@ are appended, never edited in; a hook refuses rewrites.
   check-sandbox, harness-selftest).
 - Report: the T183 step report (2026-11-18).
 - Commits: tp_labtwo be28668; tp_basic 357d4dc; telepatch 4f0772d.
+
+## 2026-11-18 — T184 tp_labtwo: live proof
+
+- `just test-vm ubuntu2404 labtwo` from tp_labtwo (build/tp-labtwo,
+  labtwo_vm vars) through the telepatch harness, in one fresh 1 GiB
+  tp-labtwo VM on veritech04, deleted after: --check 33 will change;
+  run 1 exit 0 across one reboot (reboot=efi in effect, all checks ok);
+  run 2 CHANGED 0, no reboot; PASS. No real host; real inventory unread.
+- L: the T183 gate run (no change since).
+- Report: the T184 step report (2026-11-18).
+- Commits: none (test run).
