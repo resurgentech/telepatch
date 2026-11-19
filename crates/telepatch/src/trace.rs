@@ -756,10 +756,32 @@ impl Site {
 }
 
 impl fmt::Display for Site {
-    /// `file:line`.
+    /// `file:line`, the file shown relative to its crate (`display_path`).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.file, self.line)
+        write!(f, "{}:{}", display_path(self.file), self.line)
     }
+}
+
+/// A site's file as shown to the operator: the path from the crate
+/// directory. A file under `<crate-dir>/src/...` (absolute, from a git
+/// checkout or a `[patch]` path, or workspace-relative
+/// `crates/<crate-dir>/src/...`) prints `<crate-dir>/src/...`; a path that
+/// starts `src/` prints as is (the playbook crate's own files). A path with
+/// no `src` directory (`tests/`, `examples/`, `benches/`) prints as given.
+pub fn display_path(file: &str) -> &str {
+    if file.starts_with("src/") {
+        return file;
+    }
+    // The last `/src/` that has a directory before it.
+    let Some(i) = file
+        .rmatch_indices("/src/")
+        .map(|(i, _)| i)
+        .find(|&i| i > 0)
+    else {
+        return file;
+    };
+    let start = file[..i].rfind('/').map_or(0, |j| j + 1);
+    &file[start..]
 }
 
 /// A trace node. `Op` is far the largest; nodes live in one `Vec` per
@@ -912,6 +934,47 @@ pub fn sh_sites<'a>(ops: impl IntoIterator<Item = &'a OpNode>) -> Vec<Site> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod display_path_tests {
+    use super::{Site, display_path};
+
+    #[test]
+    fn a_site_prints_relative_to_its_crate() {
+        // Absolute, from a git checkout.
+        assert_eq!(
+            display_path(
+                "/home/u/.cargo/git/checkouts/telepatch-1a2b/9d6dc22/crates/telepatch/src/trace.rs"
+            ),
+            "telepatch/src/trace.rs"
+        );
+        // Absolute, from a `[patch]` path.
+        assert_eq!(
+            display_path("/home/u/repos/telepatch/crates/telepatch-openbao/src/lib.rs"),
+            "telepatch-openbao/src/lib.rs"
+        );
+        // Workspace-relative.
+        assert_eq!(
+            display_path("crates/telepatch/src/host.rs"),
+            "telepatch/src/host.rs"
+        );
+        // Already crate-relative.
+        assert_eq!(
+            display_path("src/playbooks/undo.rs"),
+            "src/playbooks/undo.rs"
+        );
+        // No `src` directory: as given.
+        assert_eq!(
+            display_path("crates/telepatch/tests/foo.rs"),
+            "crates/telepatch/tests/foo.rs"
+        );
+        let s = Site {
+            file: "crates/telepatch/src/host.rs",
+            line: 7,
+        };
+        assert_eq!(s.to_string(), "telepatch/src/host.rs:7");
+    }
 }
 
 #[cfg(test)]
