@@ -2750,3 +2750,23 @@ are appended, never edited in; a hook refuses rewrites.
   harness-selftest; tp_basic just lint, just test-oracle-selftest. No VM.
 - Report: the T180 step report (2026-11-18).
 - Commits: telepatch d0c2752; tp_basic a692da5.
+
+## 2026-11-18 — T181 tp_roles: the repo and the 15 base roles
+
+- New local repo ../tp_roles (no remote, MIT): `crates/tp-roles-base`
+  (the 15 roles, vars struct at the end of each role's file, templates,
+  `root_only`), `crates/tp-roles-base-test` (bin tp-roles-base, test Vars,
+  one playbook per role, 195 plan snapshots, focus/vars/registration/hacks
+  tests), oracle cases systemd_time/root_user/hashicorp_packer/cuda via the
+  telepatch harness, preseeds, intended differences, conversion/, justfile.
+- tp_basic keeps edge, edge_extra, maasfix, h11ssl_reboot_fix; depends on
+  tp-roles-base by path; its check-conversion recipe and conversion/ moved
+  to tp_roles. The 52 moved snapshots are byte-identical; no other
+  tp_basic snapshot changed.
+- telepatch: AGENTS.md, import-diff, ansible-port skill name tp_roles;
+  check-sandbox also runs cargo test --workspace in tp_roles.
+- Gate green (main checkouts): R (cargo test --workspace, lint,
+  check-conversion, test-oracle-selftest), B (cargo test, lint,
+  test-oracle-selftest), E (lint, check-sandbox, harness-selftest).
+- Report: the T181 step report (2026-11-18).
+- Commits: tp_roles 66ece8d; tp_basic a911814; telepatch 4f877fd.
