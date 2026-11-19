@@ -2,8 +2,8 @@
 # T124: the whole gate must leave the real machine as it found it.
 #
 # Records an inventory, runs `cargo test --workspace` here, `cargo test
-# --workspace` in ../tp_roles and `cargo test` in ../tp_basic, records it
-# again, and fails on any difference. Read-only on the real machine: it
+# --workspace` in ../tp_roles and `cargo test` in ../tp_basic and ../tp_labtwo,
+# records it again, and fails on any difference. Read-only on the real machine: it
 # lists, it deletes nothing.
 #
 # The inventory:
@@ -92,6 +92,12 @@ if [ -d "$here/../tp_basic" ]; then
     (cd "$here/../tp_basic" && cargo test)
 else
     echo "check-sandbox: ../tp_basic is missing; its tests were not run" >&2
+    exit 1
+fi
+if [ -d "$here/../tp_labtwo" ]; then
+    (cd "$here/../tp_labtwo" && cargo test)
+else
+    echo "check-sandbox: ../tp_labtwo is missing; its tests were not run" >&2
     exit 1
 fi
 inventory >"$tmp/after"
