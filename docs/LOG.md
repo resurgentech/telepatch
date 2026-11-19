@@ -2734,3 +2734,19 @@ are appended, never edited in; a hook refuses rewrites.
 - Gate E green (main checkout): just lint, just check-sandbox; tp_basic just lint.
 - Report: the T186 step report (2026-11-18).
 - Commits: telepatch b15647f.
+
+## 2026-11-18 — T180 the shared test harness moves to telepatch
+
+- `scripts/harness/`: docker-vm.sh, vm-host.sh, image-state.sh,
+  lib/{vm,docker-guard,compare,site}.sh and generic test-vm.sh /
+  test-vm-oracle.sh runners. No site or host literal: the caller exports
+  TP_SITE_DIR, TP_SITE_BIN, TP_VM_HOST, TP_BUILD_DIR, case tables and a
+  checks file of per-case hooks. `just harness-selftest` (fixture site);
+  scripts/guard.targets for the guard self-test.
+- tp_basic: moved copies deleted; scripts/site/{site.sh,run.sh,vm.cases,
+  oracle.cases,guard.targets,vm-checks.sh,oracle-checks.sh}; its justfile and
+  test-edge/idempotent/services scripts call the harness.
+- Gate green (main checkout): just lint, just check-sandbox, just
+  harness-selftest; tp_basic just lint, just test-oracle-selftest. No VM.
+- Report: the T180 step report (2026-11-18).
+- Commits: telepatch d0c2752; tp_basic a692da5.
