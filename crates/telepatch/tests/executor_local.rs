@@ -1903,10 +1903,13 @@ mod limits {
             let later = p(&h, "later");
             // The foreground `sleep` dies on the first TERM and the op's
             // own rc-143 trailer comes at once; the background child
-            // ignores TERM and outlives that trailer.
+            // ignores TERM and outlives that trailer. Both sleeps carry
+            // this process's id (see [`Reaper`]).
+            let one = late_mark(1);
+            let two = late_mark(2);
             sh!(
                 h,
-                "(trap '' TERM; echo $BASHPID > {pidf}; exec sleep 30771) &\nwhile [ ! -s {pidf} ]; do sleep 0.05; done\necho up\nsleep 30772"
+                "(trap '' TERM; echo $BASHPID > {pidf}; exec sleep {one}) &\nwhile [ ! -s {pidf} ]; do sleep 0.05; done\necho up\nsleep {two}"
             )
             .timeout(Duration::from_secs(1));
             sh!(h, "touch {later}");
@@ -1914,19 +1917,28 @@ mod limits {
         })
     }
 
-    /// Kills what a test started, by a marker in its command line.
-    struct Reaper(&'static str);
+    /// The `sleep` length of [`late_child`]'s `n`th sleep: `3077<n>.<pid>`,
+    /// unique to this process, so no other run's sleep has it.
+    fn late_mark(n: u32) -> String {
+        format!("3077{n}.{}", std::process::id())
+    }
+
+    /// Kills the sleeps a test started, by their exact command line
+    /// (`^sleep <mark>$`), so it never kills another run's.
+    struct Reaper(Vec<String>);
     impl Drop for Reaper {
         fn drop(&mut self) {
-            let _ = std::process::Command::new("pkill")
-                .args(["-KILL", "-f", self.0])
-                .status();
+            for m in &self.0 {
+                let _ = std::process::Command::new("pkill")
+                    .args(["-KILL", "-f", &format!("^sleep {}$", m.replace('.', "\\."))])
+                    .status();
+            }
         }
     }
 
     #[test]
     fn a_child_that_outlives_the_ops_trailer_is_still_killed_after_the_grace() {
-        let _reap = Reaper("sleep 3077[12]");
+        let _reap = Reaper(vec![late_mark(1), late_mark(2)]);
         let d = tempfile::tempdir().unwrap();
         let t = Instant::now();
         let (r, out) = go(

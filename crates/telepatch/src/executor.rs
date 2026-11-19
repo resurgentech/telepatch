@@ -4542,7 +4542,19 @@ mod watchdog_tests {
         );
     }
 
-    /// Kills what a test started, by a marker in its command line.
+    /// A `sleep` length unique to this process, as `<base>.<pid>`, so a
+    /// [`Reaper`] of this run never matches another run's sleep.
+    fn sleep_mark(base: &str) -> String {
+        format!("{base}.{}", std::process::id())
+    }
+
+    /// The anchored `pkill -f` pattern for exactly `sleep <mark>`.
+    fn exactly(mark: &str) -> String {
+        format!("^sleep {}$", mark.replace('.', "\\."))
+    }
+
+    /// Kills what a test started, by an anchored pattern for its command
+    /// line.
     struct Reaper(Vec<String>);
     impl Drop for Reaper {
         fn drop(&mut self) {
@@ -4751,10 +4763,13 @@ mod watchdog_tests {
         let (t, _sb) = local_target();
         let mut sh = shell(&t).await;
         let mut k = Killer::new(t.clone(), "local".into());
-        let mut reap = Reaper(vec!["sleep 3017".into()]);
+        let nap = sleep_mark("3017");
+        // The unwrapped `sleep` is no op of ours: no PID is known, so the
+        // reaper stops it.
+        let _reap = Reaper(vec![exactly(&nap)]);
         // An unwrapped command wedges the shell; the wrapped op queues
         // behind it and never starts.
-        sh.send(1, "sleep 3017\n").await.unwrap();
+        sh.send(1, &format!("sleep {nap}\n")).await.unwrap();
         let s = op(&sh, 2, "echo never");
         sh.send(2, &s).await.unwrap();
         let mut w = Watch::new(bounds(), [(2, Duration::from_millis(300))]);
@@ -4770,9 +4785,6 @@ mod watchdog_tests {
         tokio::time::timeout(Duration::from_secs(5), sh.close())
             .await
             .expect("the dropped shell did not end");
-        // The unwrapped `sleep` is no op of ours: no PID is known, so the
-        // test stops it.
-        reap.0.push("sleep 3017".into());
     }
 
     #[tokio::test]
@@ -4782,10 +4794,10 @@ mod watchdog_tests {
         // A target that cannot open a shell: an ssh that does not exist.
         let dead = Rc::new(Target::Ssh(SshTransport::new().ssh("/nonexistent/tp-ssh")));
         let mut k = Killer::new(dead, "h".into());
-        let s = op(&sh, 1, "sleep 303");
+        let nap = sleep_mark("303");
+        let _reap = Reaper(vec![exactly(&nap)]);
+        let s = op(&sh, 1, &format!("sleep {nap}"));
         sh.send(1, &s).await.unwrap();
-        let mut reap = Reaper(vec![]);
-        reap.0.push("sleep 303".into());
         let mut w = Watch::new(bounds(), [(1, Duration::from_millis(300))]);
         let (ev, stop) = drive(&mut w, &mut sh, &mut k).await;
         let Some((1, Stopped::NoSecondShell(why))) = stop else {

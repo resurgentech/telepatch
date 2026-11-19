@@ -1524,11 +1524,11 @@ impl Env {
     /// A `curl` for these tests, in `<d>/bin` ahead of the real PATH. Each
     /// call is logged (`curl <args>`). Calls up to the `fail_first`-th
     /// fail with rc 7. Then it serves `www/<name>`, or, with `hang`, it
-    /// sleeps `sleep <hang>` (an odd number, so the test can look for the
-    /// process) instead of answering: with `honours`, it behaves as curl
-    /// does under `--max-time m` (gives up after `m` seconds with rc 28);
-    /// without, it ignores the flag.
-    fn curl_that(&self, fail_first: u32, hang: Option<u32>, honours: bool) -> String {
+    /// sleeps `sleep <hang>` (a length from [`hang_mark`] when the test
+    /// looks for the process) instead of answering: with `honours`, it
+    /// behaves as curl does under `--max-time m` (gives up after `m`
+    /// seconds with rc 28); without, it ignores the flag.
+    fn curl_that(&self, fail_first: u32, hang: Option<&str>, honours: bool) -> String {
         let bin = self.p("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let dd = self.d.path().display();
@@ -1637,7 +1637,7 @@ fn every_attempt_is_bounded_by_the_downloader_s_own_flag_and_the_default_is_ten_
 fn a_fetch_that_hangs_is_stopped_by_curl_max_time_and_blocks_naming_it() {
     let e = Env::new();
     let v = limited(&e, None, Some(SECS(1)));
-    let path = e.curl_that(0, Some(977), true);
+    let path = e.curl_that(0, Some("977"), true);
     let t = std::time::Instant::now();
     let (r, out) = e.go(&v, &path);
     assert!(t.elapsed() < SECS(20), "{:?}", t.elapsed());
@@ -1656,7 +1656,7 @@ fn a_fetch_that_hangs_is_stopped_by_curl_max_time_and_blocks_naming_it() {
 fn a_timed_out_download_is_retried_with_a_fresh_flag_each_time() {
     let e = Env::new();
     let v = limited(&e, Some(1), Some(SECS(1)));
-    let path = e.curl_that(0, Some(977), true);
+    let path = e.curl_that(0, Some("977"), true);
     let (r, out) = e.go(&v, &path);
     let HostStatus::Blocked(why) = status(&r) else {
         panic!("{:?}\n{out}", status(&r));
@@ -1694,10 +1694,20 @@ fn a_wget_timeout_blocks_as_a_timed_out_download() {
     assert!(e.log().contains("--timeout=1"), "{}", e.log());
 }
 
-/// Is a process whose command line has `needle` running?
-fn running(needle: &str) -> bool {
+static HANG: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// A `sleep` length unique to this process and this call, as
+/// `978.<pid><n>`, so a check never sees another run's fake curl.
+fn hang_mark() -> String {
+    let n = HANG.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    format!("978.{}{n}", std::process::id())
+}
+
+/// Is the `sleep <mark>` a fake curl started still running? The pattern is
+/// anchored, so it matches only that exact command line.
+fn sleeping(mark: &str) -> bool {
     Command::new("pgrep")
-        .args(["-f", needle])
+        .args(["-f", &format!("^sleep {}$", mark.replace('.', "\\."))])
         .output()
         .map(|o| !o.stdout.is_empty())
         .unwrap_or(false)
@@ -1708,7 +1718,8 @@ fn a_curl_that_ignores_max_time_is_stopped_by_the_controller_and_nothing_is_left
     let e = Env::new();
     // The bound is (1 s + 5 s) for the one attempt plus 30 s of slack.
     let v = limited(&e, None, Some(SECS(1)));
-    let path = e.curl_that(0, Some(978), false);
+    let mark = hang_mark();
+    let path = e.curl_that(0, Some(&mark), false);
     let t = std::time::Instant::now();
     let (r, out) = e.go(&v, &path);
     let took = t.elapsed();
@@ -1721,7 +1732,7 @@ fn a_curl_that_ignores_max_time_is_stopped_by_the_controller_and_nothing_is_left
     );
     assert!(took >= SECS(30), "stopped before its bound: {took:?}");
     assert!(took < SECS(60), "{took:?}");
-    assert!(!running("sleep 978"), "the download was left running");
+    assert!(!sleeping(&mark), "the download was left running");
     assert!(!e.p("out/a").exists());
     e.assert_clean();
 }
