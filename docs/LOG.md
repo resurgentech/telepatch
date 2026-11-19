@@ -2650,3 +2650,71 @@ are appended, never edited in; a hook refuses rewrites.
 - The secret in OpenBao is the user's to delete.
 - Gate green: tp_basic cargo test, just lint, just check-conversion.
 - Commits: tp_basic fd89ef8; this commit (LOG).
+
+## 2026-11-18 — T175 telepatch: a role takes its vars as an argument
+
+- New `tests/role_vars_arg.rs`: a generic `#[role] r<V>(h: &Host<V>, vars: &RVars)`
+  traced from two playbooks with different `V`, twice in one trace (two
+  role blocks), under `--only`, and skipped (`Ok(())`). `expand_role` needed
+  no change.
+- Note: "Vars per role" says a role takes its own struct and the playbook
+  passes `&h.vars.<section>`; "a role reads only the struct it is passed";
+  every sample role uses the new form. `tests/note.rs` pins it.
+- `tp import` emits `<role><V>(h: &Host<V>[, vars: &<Role>Vars])`, no
+  `use crate::vars::Vars`; emitted corpus and 6 import snapshots regenerated.
+- ansible-port skill `PORT.md` uses the new signature.
+- Gate green (main checkout): just lint, just check-sandbox (workspace
+  tests and tp_basic cargo test); tp_basic just lint, just check-conversion.
+- Report: the T175 step report (2026-11-18).
+- Commits: telepatch fcc6237; this commit (LOG).
+
+## 2026-11-18 — T176 tp_basic: every role takes its vars as an argument
+
+- All 19 roles generic over `V`; the eight with vars (admin_users, docker,
+  vm_server, rust_kernel, rust_build, hashicorp_packer, cuda, systemd_time)
+  take `&<Role>Vars`; call sites pass `&h.vars.<section>`. No role reads
+  `h.vars` or names `crate::vars::Vars` (new `no_role_names_site_vars` test).
+  `roles_registered.rs` uses a turbofish. `src/vars.rs` header corrected.
+- No plan snapshot changed (253 files).
+- Gate B green: tp_basic cargo test, just lint, just check-conversion.
+- Report: the T176 step report (2026-11-18).
+- Commits: tp_basic 7bf8bf6; this commit (LOG).
+
+## 2026-11-18 — T177 engine: two roles of one name in a binary are an error
+
+- `#[role]` registers `RoleDef { name, module_path!() }`; `cli` checks at the
+  start of every command, before any host, inventory or vars file:
+  `role <name> is defined twice: <modules sorted>`, exit 2. A generic role
+  or one called many times is one entry. `roles()` and `check_only_names`
+  unchanged. New test binary `tests/role_dup.rs`; note's `--only` bullet.
+- Gate green (main checkout): just lint, just check-sandbox; tp_basic just lint.
+- Report: the T177 step report (2026-11-18).
+- Commits: telepatch 885451e; this commit (LOG).
+
+## 2026-11-18 — T178 engine: two ops wanting different things of one subject are a trace error
+
+- New `src/conflict.rs` in `derived_errors`: over a host's whole trace, two
+  unguarded ops on one subject that set one attribute differently are a
+  trace error at the later op naming both sites and roles. File/unit path:
+  state, content, mode, owner, group; svc key: boot, run; pkg name+source:
+  installed vs absent. Equal values, different attributes, line edits and
+  guarded (`.when`) ops are not errors. Note: errors table and
+  `#errors-conflict`.
+- 24 adversarial tests (`tests/adversarial/conflict.rs`). No tp_basic plan
+  errs; no snapshot changed.
+- Gate green (main checkout, after cherry-pick): just lint, just
+  check-sandbox; tp_basic just lint, just check-conversion.
+- Report: the T178 step report (2026-11-18).
+- Commits: telepatch 6ea8655; this commit (LOG).
+
+## 2026-11-18 — T179 engine: a site in another crate prints relative to its crate
+
+- `Site`'s display goes through `trace::display_path`: `.../<crate-dir>/src/...`
+  (absolute or `crates/<dir>/src/...`) prints `<crate-dir>/src/...`; `src/...`
+  and paths without `/src/` print as given. Unit test over the path shapes.
+- No snapshot changed (telepatch or tp_basic, `undo_fs` and `local_user`
+  included).
+- Gate green (main checkout, after cherry-pick): just lint, just
+  check-sandbox; tp_basic just lint, just check-conversion.
+- Report: the T179 step report (2026-11-18).
+- Commits: telepatch 98bc697; this commit (LOG).
