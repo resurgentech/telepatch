@@ -9,10 +9,10 @@ use telepatch::facts::os::Distro;
 use telepatch::{Host, TraceError, role, sh};
 
 use crate::flags::*;
-use crate::vars::Vars;
+use crate::vars::DemoVars;
 
 #[role]
-pub async fn demo(h: &Host<Vars>) -> Result<(), TraceError> {
+pub async fn demo<V>(h: &Host<V>, vars: &DemoVars) -> Result<(), TraceError> {
     // roles/demo/tasks/main.yml:2 Package with a notify
     // TODO(port): roles/demo/tasks/main.yml:2 guard: notify: restart thing
     h.pkg(["git", "curl"]);
@@ -88,7 +88,7 @@ pub async fn demo(h: &Host<Vars>) -> Result<(), TraceError> {
     // file: {"path":"{{ item }}","state":"absent"}
 
     // roles/demo/tasks/main.yml:89 include user.yml
-    for item in h.vars.admin_users.iter() {
+    for item in vars.admin_users.iter() {
         let s = h.as_user(item);
         // roles/demo/tasks/user.yml:2 As the user
         sh!(s, "whoami");
@@ -109,7 +109,7 @@ pub async fn demo(h: &Host<Vars>) -> Result<(), TraceError> {
         // roles/demo/tasks/user.yml:25 Versions and a brace
         // `~{{ item }}` is `~` in the user's own shell
         {
-            let rustup_version = &h.vars.rustup_version;
+            let rustup_version = &vars.rustup_version;
             sh!(
                 s,
                 "echo {rustup_version} ${{HOME}} {{ a; }}",
@@ -141,7 +141,7 @@ pub async fn demo(h: &Host<Vars>) -> Result<(), TraceError> {
             // roles/demo/tasks/user.yml:25 Versions and a brace
             // `~{{ item }}` is `~` in the user's own shell
             {
-                let rustup_version = &h.vars.rustup_version;
+                let rustup_version = &vars.rustup_version;
                 sh!(
                     s,
                     "echo {rustup_version} ${{HOME}} {{ a; }}",

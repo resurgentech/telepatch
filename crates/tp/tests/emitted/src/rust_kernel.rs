@@ -5,17 +5,17 @@ use telepatch::facts::os::Distro;
 use telepatch::{Host, TraceError, role, sh};
 
 use crate::flags::*;
-use crate::vars::Vars;
+use crate::vars::RustKernelVars;
 
 #[role]
-pub async fn rust_kernel(h: &Host<Vars>) -> Result<(), TraceError> {
+pub async fn rust_kernel<V>(h: &Host<V>, vars: &RustKernelVars) -> Result<(), TraceError> {
     // roles/rust_kernel/tasks/main.yml:6 Debian libclang for bindgen
     if debian_based(&h.os) {
         h.pkg(["libclang-dev"]);
     }
 
     // roles/rust_kernel/tasks/main.yml:12 include per_user.yml
-    for item in h.vars.admin_users.iter() {
+    for item in vars.admin_users.iter() {
         let s = h.as_user(item);
         // roles/rust_kernel/tasks/per_user.yml:3 Add rustup component rust-src for '{{ item }}'
         // the YAML tested stderr; changed_if sees combined output

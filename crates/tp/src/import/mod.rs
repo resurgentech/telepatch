@@ -9,8 +9,8 @@
 //! comments only.
 //!
 //! Output is one module per role plus `flags.rs` (the `group_vars` distro
-//! flags) and `lib.rs`. `vars.rs` is the porter's: the emitted code refers
-//! to `crate::vars::Vars`.
+//! flags) and `lib.rs`. `vars.rs` is the porter's: a role that reads vars takes
+//! `vars: &<Role>Vars` from `crate::vars`; the playbook passes `&h.vars.<section>`.
 
 pub mod cond;
 mod emit;

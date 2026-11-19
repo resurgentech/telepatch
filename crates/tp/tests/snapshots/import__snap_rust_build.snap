@@ -9,10 +9,10 @@ use telepatch::facts::os::Distro;
 use telepatch::{Host, TraceError, role, sh};
 
 use crate::flags::*;
-use crate::vars::Vars;
+use crate::vars::RustBuildVars;
 
 #[role]
-pub async fn rust_build(h: &Host<Vars>) -> Result<(), TraceError> {
+pub async fn rust_build<V>(h: &Host<V>, vars: &RustBuildVars) -> Result<(), TraceError> {
     // roles/rust_build/tasks/main.yml:4 include debian.yml
     if debian_based(&h.os) {
         // roles/rust_build/tasks/debian.yml:2 Debian rust build Dependancies
@@ -43,7 +43,7 @@ pub async fn rust_build(h: &Host<Vars>) -> Result<(), TraceError> {
     }
 
     // roles/rust_build/tasks/main.yml:17 include per_user.yml
-    for item in h.vars.admin_users.iter() {
+    for item in vars.admin_users.iter() {
         let s = h.as_user(item);
         // roles/rust_build/tasks/per_user.yml:4 Get default shell for '{{ item }}'
         // changed_when: false (read-only in the YAML)

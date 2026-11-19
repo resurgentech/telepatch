@@ -9,10 +9,9 @@ use telepatch::facts::os::Distro;
 use telepatch::{Host, TraceError, role, sh};
 
 use crate::flags::*;
-use crate::vars::Vars;
 
 #[role]
-pub async fn kernel_build(h: &Host<Vars>) -> Result<(), TraceError> {
+pub async fn kernel_build<V>(h: &Host<V>) -> Result<(), TraceError> {
     // roles/kernel_build/tasks/main.yml:4 include ubuntu.yml
     if ubuntu_based(&h.os) {
         // roles/kernel_build/tasks/ubuntu.yml:2 Ubuntu Kernel Build Dependencies

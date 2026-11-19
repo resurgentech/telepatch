@@ -9,10 +9,9 @@ use telepatch::facts::os::Distro;
 use telepatch::{Host, TraceError, role, sh};
 
 use crate::flags::*;
-use crate::vars::Vars;
 
 #[role]
-pub async fn dev_common(h: &Host<Vars>) -> Result<(), TraceError> {
+pub async fn dev_common<V>(h: &Host<V>) -> Result<(), TraceError> {
     // roles/dev_common/tasks/main.yml:4 include debian.yml
     if debian_based(&h.os) {
         // roles/dev_common/tasks/debian.yml:2 Debian Install python

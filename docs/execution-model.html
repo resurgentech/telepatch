@@ -362,17 +362,17 @@ echo "__tp_${nonce} ${id} {\"rc\":${rc},\"changed\":${changed}}"</code></pre>
 <span class="k">struct</span> NginxConf { server_name: String, workers: u32 }
 
 <span class="c">#[role]</span>
-<span class="k">async fn</span> web(h: &amp;Host&lt;Vars&gt;) -&gt; Result&lt;(), TraceError&gt; {
+<span class="k">async fn</span> web&lt;V&gt;(h: &amp;Host&lt;V&gt;, vars: &amp;WebVars) -&gt; Result&lt;(), TraceError&gt; {
     <span class="c">// (A) pre-existing state nothing in the playbook writes: this one syncs</span>
     <span class="k">let</span> fresh = !h.exists(<span class="w">"/etc/telepatch/.bootstrapped"</span>).<span class="k">await</span>;
     <span class="k">if</span> fresh {
         h.user(<span class="w">"deploy"</span>);
     }
     h.pkg([<span class="w">"nginx"</span>, <span class="w">"certbot"</span>]);
-    <span class="k">let</span> v = &amp;h.vars.web;
+    <span class="c">// the role reads only the struct it was passed</span>
     <span class="k">let</span> conf = h.file(<span class="w">"/etc/nginx/nginx.conf"</span>).content(NginxConf {
-        server_name: v.server_name.clone(),
-        workers: v.workers,
+        server_name: vars.server_name.clone(),
+        workers: vars.workers,
     });
     <span class="c">// (B) output of an op: a guard, never awaited</span>
     h.svc(<span class="w">"nginx"</span>).restart().when(conf.changed());
@@ -381,7 +381,7 @@ echo "__tp_${nonce} ${id} {\"rc\":${rc},\"changed\":${changed}}"</code></pre>
 }
 
 <span class="c">#[role]</span>
-<span class="k">async fn</span> monitoring(h: &amp;Host&lt;Vars&gt;) -&gt; Result&lt;(), TraceError&gt; {
+<span class="k">async fn</span> monitoring&lt;V&gt;(h: &amp;Host&lt;V&gt;) -&gt; Result&lt;(), TraceError&gt; {
     h.pkg([<span class="w">"prometheus-node-exporter"</span>]);
     h.svc(<span class="w">"prometheus-node-exporter"</span>).enabled();
     <span class="c">// (C) answered by the postcondition of web's pkg op; no round trip</span>
@@ -896,19 +896,19 @@ h.unit("systemd-networkd-wait-online.service").drop_in(
 <p class="status">Status: <strong>built</strong></p>
 <div class="eyebrow">roles</div>
 <pre><code><span class="c">// role: gpu_driver</span>
-h.pkg(&amp;h.vars.gpu_driver.packages).needs_reboot();
+h.pkg(&amp;vars.packages).needs_reboot();           <span class="c">// gpu_driver&lt;V&gt;(h, vars: &amp;GpuDriverVars)</span>
 
 <span class="c">// role: kernel_update</span>
 h.pkg(["linux-generic"]).latest().needs_reboot();
 
 <span class="c">// role: cuda_workloads</span>
-h.pkg(&amp;h.vars.cuda.packages);                 <span class="c">// no reboot knowledge</span></code></pre>
+h.pkg(&amp;vars.packages);                          <span class="c">// no reboot knowledge</span></code></pre>
 <div class="eyebrow">playbook</div>
 <pre><code>async fn gpu_host(h: &amp;Host&lt;Vars&gt;) -&gt; Result&lt;(), TraceError&gt; {
-    gpu_driver(h).await?;
+    gpu_driver(h, &amp;h.vars.gpu_driver).await?;
     kernel_update(h).await?;
     h.reboot().if_pending();
-    cuda_workloads(h).await
+    cuda_workloads(h, &amp;h.vars.cuda).await
 }</code></pre>
 <div class="eyebrow">operator</div>
 <pre><code>$ tp-basic run gpu_host --host bot@gpu-01                  <span class="c"># a pending barrier reboots; the end reports</span>
@@ -1163,7 +1163,7 @@ struct TelegrafConf {
   organization = "{{ influx_org }}"
   bucket = "{{ influx_bucket }}"</code></pre>
 <div class="eyebrow">in the role</div>
-<pre><code>let v = &amp;h.vars.telegraf;
+<pre><code><span class="c">// in the role telegraf&lt;V&gt;(h: &amp;Host&lt;V&gt;, v: &amp;TelegrafVars)</span>
 h.file("/etc/telegraf/telegraf.conf")
     .content(TelegrafConf {
         influx_server: v.influx_server.clone(),
@@ -1192,7 +1192,7 @@ h.file("/etc/profile.d/android.sh").content(include_str!("../templates/android.s
 
 <section class="prose" id="d-role-vars">
 <h3>Vars per role</h3>
-<p>Each role owns a vars struct. A value comes from the nearest of four layers.</p>
+<p>Each role owns a vars struct and takes it as an argument; the playbook passes <code>&amp;h.vars.&lt;section&gt;</code>. A value comes from the nearest of four layers.</p>
 <p class="status">Status: <strong>built</strong>: the four layers (<code>telepatch::vars</code>; the playbook's defaults are per playbook and typed: <code>Playbook::new(name, run).defaults(fn() -&gt; V)</code> with <code>V: Serialize</code> on that method only, serialized to TOML and merged as the third layer for that playbook alone), field names from a probing serde deserializer, errors naming the file and line at load, before any host is traced. Host and group vars from an inventory (<a href="#d-inventory">Inventory</a>: five places, the host's first, then its groups', the inventory's, the vars file, the defaults)</p>
 <div class="eyebrow">the roles</div>
 <pre><code>#[derive(Debug, Clone, Deserialize)]
@@ -1222,7 +1222,7 @@ pub struct Vars {
 [rust_build]
 admin_users = ["bot"]              <span class="c"># this role only</span></code></pre>
 <ul>
-  <li>A role reads its own struct: <code>h.vars.rust_build.admin_users</code>. No role reads another role's vars.</li>
+  <li>A role takes its own struct as an argument, and the playbook passes <code>&amp;h.vars.rust_build</code>: <code>rust_build(h, &amp;h.vars.rust_build).await?</code>. A role is generic over the site's vars type, <code>rust_build&lt;V&gt;(h: &amp;Host&lt;V&gt;, vars: &amp;RustBuildVars)</code>, so one role serves playbooks whose <code>Vars</code> differ. A role reads only the struct it is passed.</li>
   <li>A var that several roles need is a field in each of their structs.</li>
   <li>A value is taken from the first layer that sets it: the role's own section in the vars file, a top-level key of the same name, a default the playbook supplies, the role's own <code>Default</code>. With an inventory, host and group vars come before the vars file.</li>
   <li>A top-level key that matches no field in any role is an error.</li>
@@ -1408,7 +1408,7 @@ vars = { admin_users = ["bot", "ml"] }</code></pre>
 <pre><code>$ tp-basic run dev_desktop --inventory inventory.toml --limit builders</code></pre>
 <div class="eyebrow">in a playbook</div>
 <pre><code>if h.in_group("gpu") {
-    cuda(h).await?;
+    cuda(h, &amp;h.vars.cuda).await?;
 }</code></pre>
 <ul>
   <li>The more specific place wins: a host's vars, then a group's, then the inventory's vars for every host, then the vars file. Groups apply in the order listed.</li>
@@ -1540,10 +1540,10 @@ h.file("/etc/sudoers")
 
 <h3>Option A: builder calls, no macro</h3>
 <pre><code><span class="c">#[role]</span>
-<span class="k">async fn</span> zsh(h: &amp;Host&lt;Vars&gt;) -&gt; Result&lt;(), TraceError&gt; {
+<span class="k">async fn</span> zsh&lt;V&gt;(h: &amp;Host&lt;V&gt;, vars: &amp;ZshVars) -&gt; Result&lt;(), TraceError&gt; {
     h.pkg([<span class="w">"zsh"</span>]);
     h.file(<span class="w">"/etc/zsh/zprofile"</span>).line(<span class="w">"emulate sh -c 'source /etc/profile'"</span>);
-    <span class="k">for</span> u <span class="k">in</span> &amp;h.vars.zsh.admin_users {
+    <span class="k">for</span> u <span class="k">in</span> &amp;vars.admin_users {
         h.user(u).shell(<span class="w">"/usr/bin/zsh"</span>);
         <span class="k">let</span> s = h.as_user(u);
         s.git(<span class="w">"https://github.com/ohmyzsh/ohmyzsh.git"</span>).depth(1).into(<span class="w">"~/.oh-my-zsh"</span>);
@@ -1585,14 +1585,13 @@ sh!(h, <span class="w">"sed -i 's/^Types: deb$/Types: deb deb-src/' {sources}"</
 
 <p>For scale, the repo's <code>rust_build</code> role is 183 lines of YAML across five files. In A, with no shell:</p>
 <pre><code><span class="c">#[role]</span>
-<span class="k">async fn</span> rust_build(h: &amp;Host&lt;Vars&gt;) -&gt; Result&lt;(), TraceError&gt; {
+<span class="k">async fn</span> rust_build&lt;V&gt;(h: &amp;Host&lt;V&gt;, v: &amp;RustBuildVars) -&gt; Result&lt;(), TraceError&gt; {
     <span class="k">match</span> h.os.family {
         Debian =&gt; h.pkg([<span class="w">"build-essential"</span>, <span class="w">"libclang-dev"</span>, <span class="w">"musl-tools"</span>]),
         RedHat =&gt; h.pkg([<span class="w">"gcc"</span>, <span class="w">"clang-devel"</span>]),
         Arch   =&gt; h.pkg([<span class="w">"base-devel"</span>, <span class="w">"clang"</span>, <span class="w">"musl"</span>]),
         Other(_) =&gt; <span class="k">return</span> Err(TraceError::new(<span class="w">"unsupported distro"</span>)),
     };
-    <span class="k">let</span> v = &amp;h.vars.rust_build;
     <span class="k">for</span> u <span class="k">in</span> v.admin_users.iter().map(String::as_str).chain([<span class="w">"root"</span>]) {
         <span class="k">let</span> s = h.as_user(u);
         s.pkg([<span class="w">"stable"</span>])
@@ -1604,7 +1603,7 @@ sh!(h, <span class="w">"sed -i 's/^Types: deb$/Types: deb deb-src/' {sources}"</
     }
     Ok(())
 }</code></pre>
-<p>Seventeen lines, and the "repair a broken install" block the YAML needed is the rustup source's own probe: a toolchain that does not answer <code>rustc --version</code> is not installed.</p>
+<p>Eighteen lines, and the "repair a broken install" block the YAML needed is the rustup source's own probe: a toolchain that does not answer <code>rustc --version</code> is not installed.</p>
 </section>
 
 <section class="prose" id="prepare">

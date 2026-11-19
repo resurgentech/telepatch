@@ -86,9 +86,11 @@ telepatch checkout: `cargo run -q --manifest-path ../telepatch/Cargo.toml
   it is not compiled into the playbook repo. `--report` alone (no
   `--out`) prints only the report.
 - The output is `lib.rs`, `flags.rs` (the `group_vars` distro flags as
-  fns, each with its `file:line`), and one `<role>.rs` per role. It
-  refers to `crate::vars::Vars`, which it does not write: your playbook
-  repo already has `src/vars.rs`.
+  fns, each with its `file:line`), and one `<role>.rs` per role. Each is
+  `pub async fn <role><V>(h: &Host<V>[, vars: &<Role>Vars])`, with the
+  vars argument only when the role reads vars. `<Role>Vars` is a struct
+  it does not write: you define it beside the role (`src/vars.rs` or the
+  role's module), and the playbook passes `&h.vars.<section>`.
 - Read the report first: per role, tasks, mapped, TODO, and each TODO
   with `file:line` and a reason. Skipped files are listed at the foot of
   `lib.rs` as TODOs too.
@@ -109,9 +111,9 @@ says. The reasons the emitter produces, and only those:
 | `unmapped module` `` `x` `` | No emitter mapping (`find`, `get_url`, `uri`, `template`, `service`, `user`, `git`, ...). The task is a comment with its arguments | Open the task's row in Task intent. If its Primitive is built, write that op. If not, either stop (the Decision said build first) or write the `sh!` with its `HACK(<primitive>)` marker and the `unless`/`creates` that makes it idempotent. A `find` that only fed a later `when` folds into that op's `unless` |
 | `unsupported arguments` | The module is mapped but an argument is not (`apt` with `cache_valid_time`, `update_cache`) | `update_cache` after a sources edit is the engine's apt cache rule: declare what the edit writes (step 3) and drop the task. Other arguments: decide against the doc; say which in Port notes |
 | `when not translated` | A `when` the emitter could not turn into Rust. The statement is emitted inert, under `if false /* TODO */`, so it is never traced | Never leave `if false`. Decide what the condition means: a distro flag it did not know becomes a flag fn; a test on a registered command's output becomes a fact (`s.bin_exists(..).await`, `s.bin_version(..).await`, `h.exists(..).await`) and an `if`; `rc != 0` on a check the emitter could not fold (`check not foldable`: different user, several consumers) becomes `unless = ".."` on the acting op, spelled by hand |
-| `Jinja not translated` | An expression other than `{{ var }}` of a known variable, `item`, or a loop var (`{{ user_shell }}` from a `set_fact`, filters, concatenations) | Replace with a Rust value (`h.vars.field`, a local `let`) interpolated as `{name}` in `sh!`, or remove it when the doc says the value is telepatch's job (the login shell is `bash -l` inside the persistent shell, so `{{ user_shell }} -lc` goes away) |
+| `Jinja not translated` | An expression other than `{{ var }}` of a known variable, `item`, or a loop var (`{{ user_shell }}` from a `set_fact`, filters, concatenations) | Replace with a Rust value (`vars.field`, a local `let`) interpolated as `{name}` in `sh!`, or remove it when the doc says the value is telepatch's job (the login shell is `bash -l` inside the persistent shell, so `{{ user_shell }} -lc` goes away) |
 | `set_fact` | A runtime variable. No mechanical mapping | Find who reads it. Usually a derived flag for a later `when`: replace the pair with a fact read and an `if`; or a value from `getent`/`command -v`: compute it inside the op's shell line at run time. Do not mirror it as a Rust mutable |
-| `task-level loop` | `loop:` on a task (not on an include). The statement is inert | Write a Rust `for` over a literal list or `h.vars` field; interpolate the loop variable with `{x}` (quoted). A loop over home directories is better as one shell line over the passwd home (see rust_build, `rm -rf` of `$home/.rustup`) |
+| `task-level loop` | `loop:` on a task (not on an include). The statement is inert | Write a Rust `for` over a literal list or `vars` field; interpolate the loop variable with `{x}` (quoted). A loop over home directories is better as one shell line over the passwd home (see rust_build, `rm -rf` of `$home/.rustup`) |
 | `loop not translated` | `loop:` on an `include_tasks`, expression not understood | Same: a `for` over the vars field. The emitter understands `admin_users` and literal lists |
 | `guard` (`notify:`) | A handler is notified. Guards are not built | Keep the order, put `// TODO(guard): <handler>` where the restart goes, and list it in Port notes. Do not run the handler unconditionally |
 | `handler` | A handler task. Same | Same: a comment only; the handler's command is in the comment |
@@ -145,7 +147,7 @@ Checklist after import, before step 3 (each is a standard edit, not a
 judgment call; do all of them even when the report says 0 TODO):
 
 1. Merge the two user loops (`admin_users`, then `["root"]`) into one
-   `for u in users(&h.vars)` with the deduplicating `users()` fn.
+   `for u in users(vars)` with the deduplicating `users()` fn.
 2. Rename the emitter's `item` to `u` (or the YAML's `loop_var`).
 3. Collapse independent flag `if`s into one `if/else if` chain.
 4. Check every `changed_if` against what the tool prints (doc probe).
@@ -174,7 +176,7 @@ conventions the hand ports settled:
   else if ..` with one comment citing the YAML lines. An image no flag
   matches gets nothing; that is the YAML's behaviour.
 - **Users.** `admin_users` then `root`, each once, in that order:
-  `fn users(vars: &Vars) -> Vec<String>` deduplicating (Ansible's
+  `fn users(vars: &<Role>Vars) -> Vec<String>` deduplicating (Ansible's
   two loops ran root twice when `admin_users` held it). Per user:
   `let s = h.as_user(&u);`. Ops on `s` run in a fresh login environment
   of `u`: `~` is `u`'s home, `~/.cargo/bin` is on PATH if the profile
@@ -194,13 +196,17 @@ conventions the hand ports settled:
 
   ```rust
   fn entry(h: Host<Vars>) -> PlaybookFuture {
-      Box::pin(async move { dev_common(&h).await?; my_role(&h).await })
+      Box::pin(async move {
+          dev_common(&h).await?;
+          my_role(&h, &h.vars.my_role).await
+      })
   }
   // in playbooks(): Playbook::new("container/<playbook>", entry)
   ```
 
-  Outside `src/` (a test or trial module) the vars type is
-  `tp_basic::vars::Vars`, not `crate::vars::Vars`.
+  A role is generic over the vars type (`<V>`), so it needs no path to
+  the playbook's `Vars`. Outside `src/` (a test or trial module) the
+  playbook's vars type is `tp_basic::vars::Vars`, not `crate::vars::Vars`.
 - **Facts.** `s.bin_exists("cargo").await`, `s.bin_version("rustc").await`
   and `h.exists(p).await` are a round trip to the host. A fact read
   forces the ops it depends on to complete first (an implicit barrier),
@@ -341,14 +347,14 @@ equivalence" changes, each in its own change with its own oracle diff.
 | `changed_when: "<text>" in stdout` | `sh!(h, "..", changed_if = "regex")` |
 | `ignore_errors: yes`, `failed_when: false` | `.allow_fail()` |
 | task knows what it touches (a shell line that installs a package) | `.writes([Key::pkg("x")])`, `.reads([..])` |
-| `loop: "{{ admin_users }}"` with `become_user: "{{ item }}"` | `for u in users(&h.vars) { let s = h.as_user(&u); sh!(s, "..") }`; ops on `s` run in a fresh login environment of `u` |
+| `loop: "{{ admin_users }}"` with `become_user: "{{ item }}"` | `for u in users(vars) { let s = h.as_user(&u); sh!(s, "..") }`; ops on `s` run in a fresh login environment of `u` |
 | `become: yes` (root, no user) | the host handle itself (the run is root) |
 | `include_tasks`/`when:` on distro flags (`debian_based`, `redhat_based`, ...) | a flag fn per flag, then `if/else if`; or `match h.os.family { Family::Debian => .., .. }` when the YAML tests the family; `h.os.distro` for a single distro |
 | `when: ansible_distribution_major_version == ..` | a `h.os.version.major()` test |
 | `when:` on a command's output | `h.bin_version("cargo").await`, `h.exists(p).await`, `h.bin_exists(c).await`: facts are awaited, ops are not |
-| `roles:` / `import_role` | one `#[role] async fn name(h: &Host<Vars>)` per role, called in order from the playbook fn |
+| `roles:` / `import_role` | one `#[role] async fn name<V>(h: &Host<V>[, vars: &NameVars])` per role, called in order from the playbook fn as `name(h, &h.vars.name).await?` |
 | ordering that must hold across roles | `h.barrier()` |
-| `vars`/`defaults` | fields of the vars struct behind `h.vars` |
+| `vars`/`defaults` | fields of the role's own `<Role>Vars` struct, read as `vars.field`; the playbook's `Vars` has one section per role |
 | `notify` / `handlers` | not built: `// TODO(guard)` where the restart goes, order kept |
 | `git`, `service`, `user`, `get_url`/`uri`, `template`, `find` | not built: `sh!` with `unless`/`creates` and a `// HACK(git)` / `HACK(svc)` / `HACK(user)` / `HACK(fetch)` / `HACK(tpl)` marker; listed under Hacks in Port notes |
 
@@ -356,7 +362,7 @@ equivalence" changes, each in its own change with its own oracle diff.
 
 ```rust
 #[role]
-pub async fn dev_common(h: &Host<Vars>) -> Result<(), TraceError> {
+pub async fn dev_common<V>(h: &Host<V>) -> Result<(), TraceError> {
     if debian_based(&h.os) {
         h.pkg(["build-essential", "cmake"]);
     } else if redhat_based(&h.os) {

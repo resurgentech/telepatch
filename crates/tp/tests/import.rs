@@ -90,6 +90,31 @@ fn checked_in_emitted_code_is_current() {
     }
 }
 
+/// A role takes its vars as an argument (T175): generic over the site's
+/// `V`, with a `<Role>Vars` argument only when the body reads vars.
+#[test]
+fn role_signature_takes_vars_as_an_argument() {
+    let demo_code = demo().file("demo.rs").unwrap().to_string();
+    assert!(
+        demo_code.contains(
+            "pub async fn demo<V>(h: &Host<V>, vars: &DemoVars) -> Result<(), TraceError> {"
+        ),
+        "{demo_code}"
+    );
+    assert!(
+        demo_code.contains("use crate::vars::DemoVars;"),
+        "{demo_code}"
+    );
+    assert!(!demo_code.contains("use crate::vars::Vars;"), "{demo_code}");
+    assert!(!demo_code.contains("h.vars"), "{demo_code}");
+    let dc = corpus().file("dev_common.rs").unwrap().to_string();
+    assert!(
+        dc.contains("pub async fn dev_common<V>(h: &Host<V>) -> Result<(), TraceError> {"),
+        "{dc}"
+    );
+    assert!(!dc.contains("crate::vars"), "{dc}");
+}
+
 #[test]
 fn demo_mappings() {
     let out = demo();
@@ -112,7 +137,7 @@ fn demo_mappings() {
     // creates, with ~{{ item }} in the user's own scope
     assert!(code.contains("creates = \"~/.thing\""), "{code}");
     // vars bound locally; literal braces doubled
-    assert!(code.contains("let rustup_version = &h.vars.rustup_version;"));
+    assert!(code.contains("let rustup_version = &vars.rustup_version;"));
     assert!(code.contains("echo {rustup_version} ${{HOME}} {{ a; }}"));
     // unknown jinja keeps the raw text, still compiles as a literal
     assert!(code.contains("{{{{ somevar | default('x') }}}}"));
@@ -127,7 +152,7 @@ fn demo_mappings() {
         "delegated task must not be emitted"
     );
     // loops over admin_users and [root], with as_user
-    assert!(code.contains("for item in h.vars.admin_users.iter() {"));
+    assert!(code.contains("for item in vars.admin_users.iter() {"));
     assert!(code.contains("for item in [\"root\"] {"));
     assert!(code.contains("let s = h.as_user(item);"));
     // distro flags

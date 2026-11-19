@@ -284,6 +284,28 @@ fn the_reboot_entry_says_a_change_already_in_effect_marks_nothing() {
 }
 
 #[test]
+fn a_role_takes_its_vars_as_an_argument() {
+    let html = note_html();
+    let r = element_with_id(&html, "d-role-vars").expect("the Vars per role entry");
+    let t = text(&html[r]);
+    assert!(
+        t.contains("A role reads only the struct it is passed"),
+        "{t}"
+    );
+    assert!(t.contains("&h.vars.rust_build"), "{t}");
+    assert!(!t.contains("No role reads another role"), "{t}");
+    // No role body reads the site's aggregate vars: only a playbook passes `&h.vars.<section>`.
+    for line in text(&html).lines() {
+        if line.contains("h.vars.") {
+            assert!(
+                line.contains("&h.vars.") && line.contains("await") || line.contains("passes"),
+                "{line}"
+            );
+        }
+    }
+}
+
+#[test]
 fn text_strips_tags_and_entities() {
     assert_eq!(
         text("<code>h.pip(</code>&lt;x&gt; &amp; <span class=\"w\">\"a\"</span>"),

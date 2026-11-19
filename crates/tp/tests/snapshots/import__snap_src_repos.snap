@@ -9,10 +9,9 @@ use telepatch::facts::os::Distro;
 use telepatch::{Host, TraceError, role, sh};
 
 use crate::flags::*;
-use crate::vars::Vars;
 
 #[role]
-pub async fn src_repos(h: &Host<Vars>) -> Result<(), TraceError> {
+pub async fn src_repos<V>(h: &Host<V>) -> Result<(), TraceError> {
     // roles/src_repos/tasks/main.yml:4 Look for deb822 style apt sources
     // TODO(port): roles/src_repos/tasks/main.yml:4 unmapped module `find`: no emitter mapping
     // find: {"paths":"/etc/apt/sources.list.d","patterns":"*.sources"}

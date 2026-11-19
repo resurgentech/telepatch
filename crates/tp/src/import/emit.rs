@@ -223,6 +223,8 @@ struct Em {
     marks: Vec<(String, bool)>,
     folds: HashMap<String, Check>,
     gone: HashSet<(String, usize)>,
+    /// The body reads a role var (`vars.<field>`), so the role takes `vars`.
+    uses_vars: bool,
 }
 
 /// Emit the module for `role`; `tasks` are the loader's tasks for it.
@@ -236,17 +238,27 @@ pub fn emit_role(role: &str, fn_name: &str, tasks: &[&Task]) -> (String, RoleRep
         marks: Vec::new(),
         folds,
         gone,
+        uses_vars: false,
     };
     em.items(&tree, &Cx { in_loop: false });
+    let vars_ty = format!("{}Vars", pascal(fn_name));
+    let (vars_use, vars_arg) = if em.uses_vars {
+        (
+            format!("use crate::vars::{vars_ty};\n"),
+            format!(", vars: &{vars_ty}"),
+        )
+    } else {
+        (String::new(), String::new())
+    };
     let mut text = format!(
         "//! `{role}`: imported by `tp import`. Generated; do not edit.\n\
          //! Regenerate with `just import-regen`, then resolve the `TODO(port)` lines.\n\n\
          use telepatch::facts::os::Distro;\n\
          use telepatch::{{Host, TraceError, role, sh}};\n\n\
          use crate::flags::*;\n\
-         use crate::vars::Vars;\n\n\
+         {vars_use}\n\
          #[role]\n\
-         pub async fn {fn_name}(h: &Host<Vars>) -> Result<(), TraceError> {{\n"
+         pub async fn {fn_name}<V>(h: &Host<V>{vars_arg}) -> Result<(), TraceError> {{\n"
     );
     text.push_str(&em.out);
     text.push_str("    Ok(())\n}\n");
@@ -341,7 +353,10 @@ impl Em {
         let mut closers = 0;
         if let Some(le) = &f.loop_expr {
             match loop_iter(le) {
-                Ok(it) => self.line(&format!("for item in {it} {{")),
+                Ok(it) => {
+                    self.uses_vars |= it.starts_with("vars.");
+                    self.line(&format!("for item in {it} {{"));
+                }
                 Err(why) => {
                     self.todo(&loc, "loop not translated", format!("`{le}` ({why})"));
                     self.line("for item in std::iter::empty::<&str>() {");
@@ -647,8 +662,9 @@ impl Em {
             self.line(&format!("// {n}"));
         }
         let mut lines = Vec::new();
+        self.uses_vars |= !binds.is_empty();
         for b in &binds {
-            lines.push(format!("let {b} = &h.vars.{b};"));
+            lines.push(format!("let {b} = &vars.{b};"));
         }
         let allow = if truthy(&t.ignore_errors) {
             ".allow_fail()"
@@ -680,6 +696,19 @@ impl Em {
     }
 }
 
+/// `rust_build` -> `RustBuild`: the role's vars struct is `<this>Vars`.
+fn pascal(s: &str) -> String {
+    s.split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_ascii_uppercase().to_string() + c.as_str())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
 fn loop_iter(expr: &str) -> Result<String, String> {
     let e = expr
         .strip_prefix("with_items:")
@@ -690,7 +719,7 @@ fn loop_iter(expr: &str) -> Result<String, String> {
     if let Some(c) = re.captures(e) {
         let v = &c[1];
         return if LIST_VARS.contains(&v) {
-            Ok(format!("h.vars.{v}.iter()"))
+            Ok(format!("vars.{v}.iter()"))
         } else {
             Err(format!("variable `{v}` is not a known list in Vars"))
         };
