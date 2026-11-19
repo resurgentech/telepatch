@@ -2,9 +2,9 @@
 # T124: the whole gate must leave the real machine as it found it.
 #
 # Records an inventory, runs `cargo test --workspace` here, `cargo test
-# --workspace` in ../tp_roles and `cargo test` in ../tp_basic and ../tp_labtwo,
-# records it again, and fails on any difference. Read-only on the real machine: it
-# lists, it deletes nothing.
+# --workspace` in ../tp_roles, `cargo test` in ../tp_basic and in each sibling
+# repo TP_SANDBOX_REPOS names (from .env), records it again, and fails on any
+# difference. Read-only on the real machine: it lists, it deletes nothing.
 #
 # The inventory:
 #   - `find` listings (names and mtimes) of the real stage, cache and run
@@ -94,12 +94,19 @@ else
     echo "check-sandbox: ../tp_basic is missing; its tests were not run" >&2
     exit 1
 fi
-if [ -d "$here/../tp_labtwo" ]; then
-    (cd "$here/../tp_labtwo" && cargo test)
-else
-    echo "check-sandbox: ../tp_labtwo is missing; its tests were not run" >&2
-    exit 1
-fi
+# Further sibling repos (a private site, say) from TP_SANDBOX_REPOS: names of
+# directories beside this one, space-separated (just fills it from .env).
+for r in ${TP_SANDBOX_REPOS:-}; do
+    case $r in
+        */*|.|..|'') echo "check-sandbox: TP_SANDBOX_REPOS: '$r' is not a sibling repo name" >&2; exit 1 ;;
+    esac
+    if [ -d "$here/../$r" ]; then
+        (cd "$here/../$r" && cargo test)
+    else
+        echo "check-sandbox: ../$r (TP_SANDBOX_REPOS) is missing; its tests were not run" >&2
+        exit 1
+    fi
+done
 inventory >"$tmp/after"
 
 if diff -u "$tmp/before" "$tmp/after"; then

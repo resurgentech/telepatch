@@ -17,7 +17,7 @@ bad() { echo "FAIL $*"; fails=1; }
 # pieces so this file does not match itself)
 lit='tp[-_]'"basic|veri"'tech|lab'"two|tp[-_]"'roles|ansible_lab'
 # the lab's VM tool, its host settings, its naming and its sizes
-lit+='|vm'"tool|commis"'sion|TP_VM_'"HOST|VMTOOL"'_DIR|\<vt-|1 G'"iB|tp-"'\*|tp-\[a-z'
+lit+='|vm'"tool|commis"'sion|TP_VM_'"HOST|VM"'TOOL_DIR|\<vt-|1 G'"iB|tp-"'\*|tp-\[a-z'
 hits=$(grep -rInE "$lit" "$HERE" --exclude=selftest.sh || true)
 if [[ -n $hits ]]; then
     bad "a site, host or lab literal is in the harness:"; sed 's/^/     | /' <<<"$hits"

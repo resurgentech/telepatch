@@ -3,6 +3,11 @@
 # tool; this justfile is its caller here and exports what it reads
 # (scripts/harness/lib/site.sh). A machine provider comes from TP_MACHINES
 # (lib/machine.sh).
+#
+# Local settings (TP_SANDBOX_REPOS, TP_PRIVATE_WORDS) come from .env
+# (gitignored; .env.example shows them).
+set dotenv-load
+
 harness := "scripts/harness"
 export TP_SITE_DIR := justfile_directory()
 # outputs under target/ (gitignored), not a build/ dir of this repo

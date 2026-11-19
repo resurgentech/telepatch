@@ -11,8 +11,8 @@
 - `.claude/skills/` (to come): the `ansible-port` skill.
 - Shared roles live in the sibling repo `../tp_roles` (the library
   `tp-roles-base`, with its test companion); sites and their playbooks
-  live in `../tp_basic` and `../tp_labtwo` (the lab servers' playbook, a
-  private repo), which depend on both and on these crates. This
+  live in `../tp_basic`, and private sites live in their own repos; each
+  depends on the library and on these crates. This
   repo never holds a real playbook; test playbooks live under the
   crates' tests.
 - Everyday tooling: `cargo test --workspace`; `just` recipes as they

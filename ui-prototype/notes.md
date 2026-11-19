@@ -252,7 +252,7 @@ with `just musl`.
 - Afterwards, `tp-view` on the finished `run1.jsonl` replays it. The
   replayed line count equals the file's line count, and every
   `op_result` id has an `op_start`.
-- The VM is deleted and `vmtool list` shows no `tp-*` VM.
+- The VM is deleted, and the VM host lists no VM of the run.
 - The user opens the page during a replay (and, if he likes, a live
   run) and says it shows the stream (G10-3). The step's report records
   his words.

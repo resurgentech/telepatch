@@ -951,7 +951,7 @@ mod display_path_tests {
         );
         // Absolute, from a `[patch]` path.
         assert_eq!(
-            display_path("/home/u/repos/telepatch/crates/telepatch-openbao/src/lib.rs"),
+            display_path("/srv/u/src/telepatch/crates/telepatch-openbao/src/lib.rs"),
             "telepatch-openbao/src/lib.rs"
         );
         // Workspace-relative.
