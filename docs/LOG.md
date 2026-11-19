@@ -2718,3 +2718,19 @@ are appended, never edited in; a hook refuses rewrites.
   check-sandbox; tp_basic just lint, just check-conversion.
 - Report: the T179 step report (2026-11-18).
 - Commits: telepatch 98bc697; this commit (LOG).
+
+## 2026-11-18 — T186 tests: process checks and reapers match only their own run
+
+- The fetch leftover check (`tests/fetch.rs`, `hang_mark`/`sleeping`), the
+  executor_local late-child reaper (`late_mark`) and the executor
+  watchdog unit tests (`sleep_mark`/`exactly`) use `<n>.<pid>` sleep
+  lengths and anchored `^sleep <mark>$` patterns; no fixed machine-wide
+  marker is left.
+- Proof: planted look-alike strays survive the new tests (the old ones
+  killed them or saw them); two concurrent `--test fetch --test
+  executor_local` runs from two target dirs both pass; with the
+  controller's kill neutered the fetch test does not pass (hangs, its own
+  marker left running).
+- Gate E green (main checkout): just lint, just check-sandbox; tp_basic just lint.
+- Report: the T186 step report (2026-11-18).
+- Commits: telepatch b15647f.
