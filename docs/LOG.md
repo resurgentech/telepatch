@@ -2770,3 +2770,15 @@ are appended, never edited in; a hook refuses rewrites.
   test-oracle-selftest), E (lint, check-sandbox, harness-selftest).
 - Report: the T181 step report (2026-11-18).
 - Commits: tp_roles 66ece8d; tp_basic a911814; telepatch 4f877fd.
+
+## 2026-11-18 — T182 tp_roles: live proof from the new repo
+
+- `just test-vm-oracle ubuntu2404 systemd_time` from tp_roles with
+  `build/tp-roles-base` (musl, static), through the telepatch harness: two
+  fresh 1 GiB tp-* VMs on veritech04 one at a time, both deleted; run 2
+  CHANGED 0; all gating sections identical; PASS.
+- tp_basic `just test-edge` against the library build: one 1 GiB tp-docker
+  VM, deleted; run 2 CHANGED 0; captures identical; PASS.
+- No other VM, no real host. R and B: the T181 gate run (no change since).
+- Report: the T182 step report (2026-11-18).
+- Commits: none (test runs).
