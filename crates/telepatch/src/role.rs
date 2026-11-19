@@ -8,17 +8,56 @@ use std::rc::Rc;
 use crate::host::{Host, TraceError};
 use crate::trace::{Node, Trace};
 
-/// Every `#[role]` function linked into this binary, by name: `#[role]`
-/// adds one entry at link time. Read it through [`roles`].
+/// One `#[role]` definition: its name and the module that defines it
+/// (`module_path!()` at the definition).
+#[derive(Debug, Clone, Copy)]
+pub struct RoleDef {
+    pub name: &'static str,
+    pub module: &'static str,
+}
+
+/// Every `#[role]` function linked into this binary: `#[role]` adds one
+/// entry per definition at link time (the static sits beside the function,
+/// never inside it, so a generic role is one entry however many `V` it is
+/// used with). Read it through [`roles`].
 #[linkme::distributed_slice]
-pub static ROLES: [&'static str] = [..];
+pub static ROLES: [RoleDef] = [..];
+
+/// Names defined in more than one module, as the error `cli` reports at the
+/// start of every command: `role <name> is defined twice: <modules>`, the
+/// modules sorted and joined by `, `, one line per name in name order
+/// (three definitions list all three). `Ok` when every name has one module.
+pub fn check_unique_roles() -> Result<(), String> {
+    let mut v: Vec<(&str, &str)> = ROLES.iter().map(|r| (r.name, r.module)).collect();
+    v.sort_unstable();
+    v.dedup();
+    let mut lines = Vec::new();
+    let mut i = 0;
+    while i < v.len() {
+        let j = v[i..].iter().take_while(|(n, _)| *n == v[i].0).count() + i;
+        if j - i > 1 {
+            let mods: Vec<&str> = v[i..j].iter().map(|(_, m)| *m).collect();
+            lines.push(format!(
+                "role {} is defined twice: {}",
+                v[i].0,
+                mods.join(", ")
+            ));
+        }
+        i = j;
+    }
+    if lines.is_empty() {
+        Ok(())
+    } else {
+        Err(lines.join("\n"))
+    }
+}
 
 /// The names of the `#[role]` functions compiled into this binary, sorted,
 /// each once. The one exact source for what `--only` may name before any
 /// host is contacted: which roles a playbook *calls* is only known by tracing
 /// it, and a trace awaits facts from a host.
 pub fn roles() -> Vec<&'static str> {
-    let mut v: Vec<&'static str> = ROLES.iter().copied().collect();
+    let mut v: Vec<&'static str> = ROLES.iter().map(|r| r.name).collect();
     v.sort_unstable();
     v.dedup();
     v

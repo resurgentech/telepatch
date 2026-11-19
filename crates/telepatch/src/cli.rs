@@ -334,6 +334,10 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
         Err(e) => return (e.render().to_string(), e.exit_code()),
     };
     let err = |m: String| (format!("{m}\n"), 2);
+    // First, for every command: before any host, inventory or vars file.
+    if let Err(m) = crate::role::check_unique_roles() {
+        return err(m);
+    }
     let find = |name: &str| {
         playbooks.iter().find(|p| p.name == name).ok_or_else(|| {
             let names: Vec<&str> = playbooks.iter().map(|p| p.name).collect();

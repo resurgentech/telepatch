@@ -356,7 +356,10 @@ fn expand_role(f: &mut ItemFn) -> syn::Result<TokenStream2> {
         #[allow(non_upper_case_globals, dead_code)]
         #[::telepatch::__private::linkme::distributed_slice(::telepatch::__private::ROLES)]
         #[linkme(crate = ::telepatch::__private::linkme)]
-        static #listed: &str = #name;
+        static #listed: ::telepatch::role::RoleDef = ::telepatch::role::RoleDef {
+            name: #name,
+            module: ::core::module_path!(),
+        };
         #[doc(hidden)]
         #[allow(non_upper_case_globals, dead_code)]
         #vis const #konst: &str = #name;
