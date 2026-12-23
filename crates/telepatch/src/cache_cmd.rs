@@ -44,6 +44,7 @@ pub fn run_cache(
     let sink = Rc::new(Sink {
         stdout: Stdout::Quiet,
         log,
+        face: Face::Text,
     });
     let script = Rc::new(match &action {
         CacheAction::Usage => crate::ops::fetch::cache_usage_script(),
@@ -83,14 +84,18 @@ pub fn run_cache(
 }
 
 async fn cache_one(name: String, target: Target, script: &str, sink: &Sink) -> CacheHost {
-    sink.event(json!({"ev":"host_open","host":name}));
+    sink.event(Ev::HostOpen { host: name.clone() });
     let host = cache_read(&name, &target, script, sink).await;
     close_target(&target).await;
     let (status, detail) = match &host.status {
-        crate::report::CacheStatus::Ok => ("ok", String::new()),
-        crate::report::CacheStatus::Failed(w) => ("failed", w.clone()),
+        crate::report::CacheStatus::Ok => (HostState::Ok, String::new()),
+        crate::report::CacheStatus::Failed(w) => (HostState::Failed, w.clone()),
     };
-    sink.event(json!({"ev":"host_status","host":name,"status":status,"detail":detail}));
+    sink.event(Ev::HostStatus {
+        host: name,
+        status,
+        detail,
+    });
     host
 }
 

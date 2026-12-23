@@ -374,8 +374,8 @@ fn cleanup_removes_this_runs_data_and_leaves_other_runs() {
             vars: (d.path().to_path_buf(), d.path().to_path_buf()),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     assert_eq!(
@@ -431,8 +431,8 @@ fn cleanup_removes_telepatch_when_it_held_only_this_run() {
             vars: (d.path().to_path_buf(), d.path().to_path_buf()),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     assert_eq!(report.exit_code(), 0, "{}", report.render());
@@ -1183,6 +1183,7 @@ fn exec(pb: &Playbook<W>, w: W, log: Option<PathBuf>) -> (telepatch::report::Rep
         RunOpts {
             log,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let s = out.borrow().clone();

@@ -24,8 +24,8 @@ fn go(d: &Sshd, pb: &Playbook<()>) -> Report {
             vars: (),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Inherit,
+            ..Default::default()
         },
     );
     println!("{}", r.render());

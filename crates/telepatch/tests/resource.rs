@@ -325,8 +325,8 @@ fn go(
             vars: (),
         }],
         telepatch::executor::RunOpts {
-            log: None,
             stdout: telepatch::executor::Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     (report, out.borrow().clone())

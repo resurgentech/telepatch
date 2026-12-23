@@ -233,8 +233,8 @@ fn run_vars(vars: Vars) -> (telepatch::report::Report, String) {
             vars,
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     (report, out.borrow().clone())

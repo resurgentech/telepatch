@@ -38,8 +38,8 @@ fn check_vars<V: 'static>(pb: &Playbook<V>, vars: V, diff: bool) -> (Report, Str
             vars,
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
         CheckOpts { diff },
     );

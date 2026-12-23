@@ -38,8 +38,8 @@ fn go<V: 'static>(pb: &Playbook<V>, hosts: Vec<HostSpec<V>>) -> (Report, String)
         pb,
         hosts,
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     (report, out.borrow().clone())

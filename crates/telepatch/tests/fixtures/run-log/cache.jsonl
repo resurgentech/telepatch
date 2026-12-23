@@ -1,0 +1,4 @@
+{"ev":"host_open","host":"local"}
+{"ev":"host_open","host":"bot@down"}
+{"detail":"ssh could not connect: ssh: connect to host down port 22: Connection refused","ev":"host_status","host":"bot@down","status":"failed"}
+{"detail":"","ev":"host_status","host":"local","status":"ok"}

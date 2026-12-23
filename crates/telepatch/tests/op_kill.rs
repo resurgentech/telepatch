@@ -609,8 +609,8 @@ mod exec {
                 vars: d.path().to_path_buf(),
             }],
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
         );
         assert!(

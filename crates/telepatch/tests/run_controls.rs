@@ -130,8 +130,8 @@ fn go(
         pb,
         hs,
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
         check.then(CheckOpts::default),
         controls,

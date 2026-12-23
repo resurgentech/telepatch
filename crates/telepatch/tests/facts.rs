@@ -41,8 +41,8 @@ fn go<V: 'static>(
             vars: v,
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     (report, out.borrow().clone())

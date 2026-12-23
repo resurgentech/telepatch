@@ -183,8 +183,8 @@ fn the_run_report_lists_every_allowance() {
             vars: d.path().to_path_buf(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     assert_eq!(report.exit_code(), 0, "{}", report.render());

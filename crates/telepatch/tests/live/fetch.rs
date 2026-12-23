@@ -108,8 +108,8 @@ fn go(
             vars: v.clone(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();
@@ -339,8 +339,8 @@ fn go_b(ctr: &Container) -> (Report, String) {
             vars: B,
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();
@@ -654,8 +654,8 @@ fn fetch_after_the_op_that_installs_curl(image: &str) {
             },
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let out = out.borrow().clone();
@@ -850,8 +850,8 @@ fn fetch_with_wget_only(image: &str, wget_pkg: Option<&str>, after: Option<&str>
                 },
             }],
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
         );
         let text = out.borrow().clone();
@@ -974,8 +974,8 @@ fn go_deb(ctr: &Container, name: &'static str, v: &DebVars) -> (Report, String) 
             vars: v.clone(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();

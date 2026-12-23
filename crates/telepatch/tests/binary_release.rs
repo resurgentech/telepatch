@@ -16,6 +16,7 @@ use std::process::Command;
 use std::rc::Rc;
 
 use telepatch::engine::{Member, WindowOp};
+use telepatch::event::{Event, read_log};
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::facts::os::Os;
 use telepatch::ops::pkg::{Arch, BinaryRelease, Latest, Sum};
@@ -399,8 +400,8 @@ if [ "$out" = - ]; then cat "$D/www/$n"; else cp "$D/www/$n" "$out"; fi"#
                 vars: v.clone(),
             }],
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
         );
         let text = out.borrow().clone();
@@ -719,8 +720,8 @@ printf '{{\n  "url": "u",\n  "tag_name": "v4.5.6",\n  "name": "x"\n}}\n'
             },
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let out = out.borrow().clone();
@@ -999,8 +1000,8 @@ fn a_merged_member_s_allowance_is_listed_in_the_plan_and_the_report() {
             vars: (),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(Rc::new(RefCell::new(String::new()))),
+            ..Default::default()
         },
     );
     assert_eq!(r.exit_code(), 0, "{}", r.render());
@@ -1167,7 +1168,7 @@ esac
     fn pmlog(&self) -> String {
         std::fs::read_to_string(self.p("pmlog")).unwrap_or_default()
     }
-    fn go_c(&self, v: &VC, path: &str) -> (Report, String, Vec<serde_json::Value>) {
+    fn go_c(&self, v: &VC, path: &str) -> (Report, String, Vec<Event>) {
         let _ = std::fs::remove_file(self.p("log"));
         let pb = Playbook::new("curl_binary_release", pb_curl);
         let out = Rc::new(RefCell::new(String::new()));
@@ -1191,14 +1192,11 @@ esac
             RunOpts {
                 log: Some(events.clone()),
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
         );
         let text = out.borrow().clone();
-        let evs = std::fs::read_to_string(&events)
-            .unwrap_or_default()
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
+        let evs = read_log(&events).unwrap_or_else(|e| panic!("{e}"));
         (report, text, evs)
     }
     /// A go 1.27.2 release, its json and VERSION, served; `go_v(want)`.
@@ -1211,19 +1209,11 @@ esac
 }
 
 /// `(window number, op ids)` of every `window` event.
-fn windows(evs: &[serde_json::Value]) -> Vec<(u64, Vec<u64>)> {
+fn windows(evs: &[Event]) -> Vec<(usize, Vec<usize>)> {
     evs.iter()
-        .filter(|e| e["ev"] == "window")
-        .map(|e| {
-            (
-                e["n"].as_u64().unwrap(),
-                e["ops"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|i| i.as_u64().unwrap())
-                    .collect(),
-            )
+        .filter_map(|e| match e {
+            Event::Window { n, ops, .. } => Some((*n, ops.clone())),
+            _ => None,
         })
         .collect()
 }

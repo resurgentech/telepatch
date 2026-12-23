@@ -153,8 +153,8 @@ esac"#,
                     vars,
                 }],
                 RunOpts {
-                    log: None,
                     stdout: Stdout::Capture(out.clone()),
+                    ..Default::default()
                 },
             );
             let _ = tx.send((r, out.borrow().clone()));

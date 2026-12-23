@@ -63,8 +63,8 @@ fn go(target: Target, dir: &Path) -> (telepatch::report::Report, String) {
             vars: dir.to_path_buf(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();

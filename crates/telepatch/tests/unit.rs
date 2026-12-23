@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
+use telepatch::event::{Event, read_log};
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::facts::os::Os;
 use telepatch::report::{HostStatus, Outcome, Report};
@@ -563,8 +564,8 @@ fn go(pb: &Playbook<()>, d: &Path, bin: &Path, booted: bool) -> (Report, String)
             vars: (),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();
@@ -1000,10 +1001,11 @@ fn executor_two_units_then_a_svc_op_reload_once_before_it_and_do_not_flush() {
         RunOpts {
             log: Some(logp.clone()),
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let out1 = out.borrow().clone();
-    let events = std::fs::read_to_string(&logp).unwrap_or_default();
+    let events = read_log(&logp).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(r1.exit_code(), 0, "{}\n{out1}", r1.render());
     assert_eq!(reloads(&systemctl_calls(d.path())), 1);
     assert!(!out1.contains(FLUSH), "{out1}");
@@ -1027,10 +1029,11 @@ fn executor_two_units_then_a_svc_op_reload_once_before_it_and_do_not_flush() {
     let result = out1[svc..].find("-> changed").expect(&out1);
     assert!(reported > svc && reported < svc + result, "{out1}");
     assert!(
-        events.contains("\"ev\":\"daemon_reload\"")
-            && events.contains(&format!("\"reason\":\"{reason}\""))
-            && events.contains("\"op\":2"),
-        "one daemon_reload event\n{events}"
+        events.iter().any(|e| matches!(
+            e,
+            Event::DaemonReload { reason: r, op: Some(2), .. } if r == reason
+        )),
+        "one daemon_reload event\n{events:#?}"
     );
     let changed_ops = r1.hosts[0]
         .ops

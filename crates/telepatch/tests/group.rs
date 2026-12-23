@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
+use telepatch::event::{Event, read_log};
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::facts::os::Os;
 use telepatch::plan::render_host;
@@ -216,8 +217,8 @@ fn go(pb: &Playbook<PathBuf>, d: &Path) -> (Report, String) {
             vars: d.to_path_buf(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();
@@ -317,15 +318,20 @@ fn group_will_create_is_a_json_event() {
         RunOpts {
             log: Some(log_path.clone()),
             stdout: Stdout::Capture(out),
+            ..Default::default()
         },
     );
-    let text = std::fs::read_to_string(&log_path).unwrap();
-    let ev = text
-        .lines()
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
-        .find(|e| e["ev"] == "will_create")
-        .unwrap_or_else(|| panic!("no will_create event:\n{text}"));
-    assert_eq!(ev["kind"], "group");
-    assert_eq!(ev["name"], "docker");
-    assert_eq!(ev["host"], "h1");
+    let evs = read_log(&log_path).unwrap_or_else(|e| panic!("{e}"));
+    let (host, kind, name) = evs
+        .iter()
+        .find_map(|e| match e {
+            Event::WillCreate {
+                host, kind, name, ..
+            } => Some((host.as_str(), kind.as_str(), name.as_str())),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no will_create event:\n{evs:#?}"));
+    assert_eq!(kind, "group");
+    assert_eq!(name, "docker");
+    assert_eq!(host, "h1");
 }

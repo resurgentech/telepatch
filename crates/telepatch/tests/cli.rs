@@ -1119,6 +1119,7 @@ mod cache {
 }
 use cache::*;
 use std::path::Path;
+use telepatch::event::{Event, read_log};
 use telepatch::testing::Sandbox;
 
 #[test]
@@ -1654,17 +1655,14 @@ fn cache_serial_1_takes_one_host_at_a_time_in_order() {
         let stub = Stub::new();
         let (out, code) = go_hosts(&stub, &sbs, &a);
         assert_eq!(code, 0, "{out}");
-        std::fs::read_to_string(&log)
-            .unwrap()
-            .lines()
-            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
-            .filter(|v| v["ev"] == "host_open" || v["ev"] == "host_status")
-            .map(|v| {
-                format!(
-                    "{} {}",
-                    v["ev"].as_str().unwrap(),
-                    v["host"].as_str().unwrap()
-                )
+        read_log(&log)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .iter()
+            .filter_map(|e| match e {
+                Event::HostOpen { host } | Event::HostStatus { host, .. } => {
+                    Some(format!("{} {host}", e.name()))
+                }
+                _ => None,
             })
             .collect()
     };
@@ -1802,4 +1800,549 @@ fn max_fail_alone_is_a_usage_error_before_anything_opens() {
         ],
     );
     assert_eq!(code, 0, "{out}");
+}
+
+// ---- run --json ----
+
+/// A playbook whose one op fails.
+fn broken(h: Host<Vars>) -> PlaybookFuture {
+    Box::pin(async move {
+        sh!(h, "echo about to fail; exit 3");
+        Ok(())
+    })
+}
+
+/// A playbook with one file and no command, so a second run changes nothing.
+fn settled(h: Host<Vars>) -> PlaybookFuture {
+    Box::pin(async move {
+        let f = h.vars.dir.join("greeting").to_str().unwrap().to_string();
+        h.file(&f).content(format!("{}\n", h.vars.greeting));
+        Ok(())
+    })
+}
+
+/// A playbook that panics while it is traced.
+fn panics(h: Host<Vars>) -> PlaybookFuture {
+    Box::pin(async move {
+        if !h.vars.greeting.is_empty() {
+            panic!("the playbook panicked on purpose");
+        }
+        Ok(())
+    })
+}
+
+fn json_pbs() -> Vec<Playbook<Vars>> {
+    vec![
+        Playbook::new("greet", entry),
+        Playbook::new("broken", broken),
+        Playbook::new("settled", settled),
+        Playbook::new("panics", panics),
+    ]
+}
+
+fn go_json(a: &[&str]) -> (String, i32) {
+    let sb = telepatch::testing::sandbox();
+    run_with_args(
+        &args(a),
+        &json_pbs(),
+        || LocalTransport::new().uid(0).sandboxed(&sb),
+        SshTransport::new,
+    )
+}
+
+/// Every line of `out` as an event; there is at least one, and no line is
+/// anything else, blank lines included.
+fn events_of(out: &str) -> Vec<Event> {
+    assert!(out.ends_with('\n'), "stdout does not end a line: {out:?}");
+    out.lines()
+        .map(|l| {
+            serde_json::from_str::<Event>(l)
+                .unwrap_or_else(|e| panic!("not an event: {l:?}: {e}\n{out}"))
+        })
+        .collect()
+}
+
+/// The `exit` of the last object, which must close the output.
+fn last_exit(evs: &[Event]) -> i32 {
+    match evs.last() {
+        Some(Event::Run { exit, .. } | Event::Check { exit, .. } | Event::Error { exit, .. }) => {
+            *exit
+        }
+        other => panic!("the last line is not a closing object: {other:?}"),
+    }
+}
+
+#[test]
+fn run_json_prints_only_events_with_the_run_object_last_and_the_log_gets_the_same() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let log = d.path().join("log.jsonl");
+    let (out, code) = go_json(&[
+        "run",
+        "greet",
+        "--local",
+        "--vars",
+        &v,
+        "--json",
+        "--log",
+        log.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{out}");
+    let evs = events_of(&out);
+    assert_eq!(last_exit(&evs), code, "{out}");
+    assert!(matches!(evs.last(), Some(Event::Run { .. })), "{out}");
+    for name in [
+        "host_open",
+        "op_start",
+        "output",
+        "op_result",
+        "host_status",
+    ] {
+        assert!(evs.iter().any(|e| e.name() == name), "no {name}: {out}");
+    }
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), out);
+    assert_eq!(
+        std::fs::read_to_string(d.path().join("out/greeting")).unwrap(),
+        "hello\n"
+    );
+}
+
+#[test]
+fn run_json_exit_is_the_last_objects_exit_for_a_failed_apply() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let (out, code) = go_json(&["run", "broken", "--local", "--vars", &v, "--json"]);
+    assert_eq!(code, 1, "{out}");
+    let evs = events_of(&out);
+    assert_eq!(last_exit(&evs), 1, "{out}");
+    let Some(Event::Run { hosts, .. }) = evs.last() else {
+        panic!("{out}")
+    };
+    assert_eq!(hosts[0].status.label(), "failed", "{out}");
+}
+
+#[test]
+fn run_json_check_ends_with_the_check_object_with_and_without_diff() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    for extra in [&[][..], &["--diff"][..]] {
+        let mut a = vec!["run", "greet", "--local", "--vars", &v, "--check", "--json"];
+        a.extend_from_slice(extra);
+        let (out, code) = go_json(&a);
+        assert_eq!(code, 2, "{extra:?}: {out}");
+        let evs = events_of(&out);
+        assert_eq!(last_exit(&evs), 2, "{extra:?}: {out}");
+        assert!(matches!(evs.last(), Some(Event::Check { .. })), "{out}");
+        assert!(evs.iter().any(|e| e.name() == "host_check"), "{out}");
+    }
+    assert!(!d.path().join("out/greeting").exists());
+    // Nothing left to change: the check exits 0 and says so last.
+    let (out, code) = go_json(&["run", "settled", "--local", "--vars", &v]);
+    assert_eq!(code, 0, "{out}");
+    let (out, code) = go_json(&[
+        "run", "settled", "--local", "--vars", &v, "--check", "--json",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(last_exit(&events_of(&out)), 0, "{out}");
+}
+
+#[test]
+fn run_json_usage_error_is_one_error_object_with_the_text_faces_message() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let bad = vars_file(&d.path().join("out"), "dir = \n");
+    let cases: [&[&str]; 5] = [
+        &["run", "nosuch", "--local", "--vars", &v],
+        &["run", "greet", "--local", "--vars", &bad],
+        &["run", "greet", "--local", "--vars", &v, "--max-fail", "1"],
+        &["run", "greet", "--local", "--vars", &v, "--only", "nosuch"],
+        &["run", "greet", "--local", "--vars", &v, "--limit", "web"],
+    ];
+    for a in cases {
+        let (text, text_code) = go_json(a);
+        assert_eq!(text_code, 2, "{a:?}: {text}");
+        let mut j = a.to_vec();
+        j.push("--json");
+        let (out, code) = go_json(&j);
+        assert_eq!(code, 2, "{a:?}: {out}");
+        let evs = events_of(&out);
+        assert_eq!(evs.len(), 1, "{a:?}: {out}");
+        assert_eq!(
+            evs[0],
+            Event::Error {
+                exit: 2,
+                message: text.strip_suffix('\n').unwrap().to_string(),
+            },
+            "{a:?}"
+        );
+        assert!(
+            out.starts_with(r#"{"ev":"error","exit":2,"message":"#),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn run_json_a_panicking_playbook_still_ends_with_the_run_object() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let (out, code) = go_json(&["run", "panics", "--local", "--vars", &v, "--json"]);
+    assert_eq!(code, 1, "{out}");
+    let evs = events_of(&out);
+    assert_eq!(last_exit(&evs), 1, "{out}");
+    let Some(Event::Run { hosts, .. }) = evs.last() else {
+        panic!("{out}")
+    };
+    assert_eq!(hosts[0].status.label(), "error", "{out}");
+}
+
+#[test]
+fn without_json_run_prints_the_sentences_and_the_table() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let (out, code) = go_json(&["run", "greet", "--local", "--vars", &v]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("== local [greet]") && out.contains("\nHOST"),
+        "{out}"
+    );
+    assert!(!out.lines().any(|l| l.starts_with('{')), "{out}");
+}
+
+/// The face is the flag's alone: no engine source asks whether stdout is a
+/// terminal.
+#[test]
+fn the_engine_never_asks_whether_stdout_is_a_terminal() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut dirs = vec![src];
+    while let Some(dir) = dirs.pop() {
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                let t = std::fs::read_to_string(&p).unwrap();
+                for word in ["IsTerminal", "is_terminal", "isatty"] {
+                    assert!(!t.contains(word), "{} names {word}", p.display());
+                }
+            }
+        }
+    }
+}
+
+// ---- plan --json ----
+
+const PLAN_HASH: &str = "$6$plan-json-marker$not-a-real-hash";
+
+/// Two roles split by a read of what the first wrote, then an op outside
+/// any role.
+fn two_windows(h: Host<Vars>) -> PlaybookFuture {
+    Box::pin(async move {
+        let f = |n: &str| h.vars.dir.join(n).to_str().unwrap().to_string();
+        {
+            let _r = h.role_enter("first");
+            h.file(&f("one")).content("one\n");
+            sh!(h, "echo one; echo and more");
+        }
+        let _ = h.exists(&f("one")).await;
+        {
+            let _r = h.role_enter("second");
+            h.file(&f("two")).content("two\n");
+        }
+        h.file(&f("three")).content("three\n");
+        Ok(())
+    })
+}
+
+/// A user whose password hash is a secret.
+fn secret_user(h: Host<Vars>) -> PlaybookFuture {
+    Box::pin(async move {
+        h.user("tpdev")
+            .password_hash(&telepatch::Secret::literal(PLAN_HASH));
+        Ok(())
+    })
+}
+
+fn plan_pbs() -> Vec<Playbook<Vars>> {
+    vec![
+        Playbook::new("two_windows", two_windows),
+        Playbook::new("secret_user", secret_user),
+        Playbook::new("panics", panics),
+    ]
+}
+
+fn go_plan(a: &[&str]) -> (String, i32) {
+    let sb = telepatch::testing::sandbox();
+    run_with_args(
+        &args(a),
+        &plan_pbs(),
+        || LocalTransport::new().uid(0).sandboxed(&sb),
+        SshTransport::new,
+    )
+}
+
+/// (window, id) of each op line of a text plan, in order.
+fn text_plan_ops(text: &str) -> Vec<(usize, usize)> {
+    let mut window = 0;
+    let mut v = Vec::new();
+    for l in text.lines() {
+        if let Some(rest) = l.strip_prefix("window ") {
+            window = rest.split(' ').next().unwrap().parse().unwrap();
+        } else if let Some(rest) = l.strip_prefix("  #") {
+            v.push((window, rest.split(' ').next().unwrap().parse().unwrap()));
+        }
+    }
+    v
+}
+
+/// Each op's script in a text plan: its `      | ` lines joined.
+fn text_plan_scripts(text: &str) -> Vec<String> {
+    let mut v: Vec<Vec<&str>> = Vec::new();
+    let mut open = false;
+    for l in text.lines() {
+        match l.strip_prefix("      | ") {
+            Some(s) => {
+                if !open {
+                    v.push(Vec::new());
+                    open = true;
+                }
+                v.last_mut().unwrap().push(s);
+            }
+            None => open = false,
+        }
+    }
+    v.into_iter().map(|s| s.join("\n")).collect()
+}
+
+/// Every string anywhere in a JSON value.
+fn json_strings(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::String(s) => out.push(s.clone()),
+        serde_json::Value::Array(a) => a.iter().for_each(|x| json_strings(x, out)),
+        serde_json::Value::Object(o) => o.iter().for_each(|(k, x)| {
+            out.push(k.clone());
+            json_strings(x, out)
+        }),
+        _ => {}
+    }
+}
+
+#[test]
+fn plan_json_prints_one_plan_op_per_op_and_the_plan_object_last() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let base = ["plan", "two_windows", "--distro", "debian12", "--vars", &v];
+    let (text, code) = go_plan(&base);
+    assert_eq!(code, 0, "{text}");
+    let mut j = base.to_vec();
+    j.push("--json");
+    let (out, code) = go_plan(&j);
+    assert_eq!(code, 0, "{out}");
+    let evs = events_of(&out);
+    let (last, ops) = evs.split_last().unwrap();
+    let mut seen = Vec::new();
+    for e in ops {
+        let Event::PlanOp {
+            host,
+            window,
+            id,
+            role,
+            desc,
+        } = e
+        else {
+            panic!("not a plan_op: {e:?}\n{out}");
+        };
+        assert_eq!(host, "debian12");
+        assert!(!desc.is_empty(), "{e:?}");
+        seen.push((*window, *id, role.clone()));
+    }
+    let ids: Vec<(usize, usize)> = seen.iter().map(|(w, i, _)| (*w, *i)).collect();
+    assert_eq!(ids, text_plan_ops(&text), "{text}\n{out}");
+    assert!(ids.iter().any(|(w, _)| *w > 1), "one window only: {out}");
+    let roles: Vec<&str> = seen.iter().map(|(_, _, r)| r.as_str()).collect();
+    for r in ["first", "second", "(no role)"] {
+        assert!(roles.contains(&r), "no {r}: {out}");
+    }
+    let warnings: Vec<String> = text
+        .lines()
+        .filter(|l| l.starts_with("warning: "))
+        .map(String::from)
+        .collect();
+    assert!(!warnings.is_empty(), "{text}");
+    let header = text.lines().next().unwrap();
+    let blocking: usize = text
+        .lines()
+        .find_map(|l| l.strip_prefix("blocking reads: "))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let Event::Plan {
+        exit,
+        host,
+        os,
+        blocking_reads,
+        local,
+        warnings: got,
+    } = last
+    else {
+        panic!("the last line is not the plan object: {last:?}\n{out}");
+    };
+    assert_eq!(*exit, 0);
+    assert_eq!(header, format!("host {host} (os: {os})"), "{out}");
+    assert_eq!(*blocking_reads, blocking);
+    assert!(!local);
+    assert_eq!(*got, warnings);
+    assert!(
+        out.lines()
+            .last()
+            .unwrap()
+            .starts_with(r#"{"ev":"plan","exit":0,"#),
+        "{out}"
+    );
+}
+
+#[test]
+fn plan_json_ops_are_the_windows_and_op_starts_of_a_run() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let (plan, code) = go_plan(&["plan", "two_windows", "--vars", &v, "--json"]);
+    assert_eq!(code, 0, "{plan}");
+    let evs = events_of(&plan);
+    assert!(
+        matches!(evs.last(), Some(Event::Plan { local: true, .. })),
+        "{plan}"
+    );
+    let planned: Vec<(String, usize, usize, String, String)> = evs
+        .iter()
+        .filter_map(|e| match e {
+            Event::PlanOp {
+                host,
+                window,
+                id,
+                role,
+                desc,
+            } => Some((host.clone(), *window, *id, role.clone(), desc.clone())),
+            _ => None,
+        })
+        .collect();
+    let (run, code) = go_plan(&["run", "two_windows", "--local", "--vars", &v, "--json"]);
+    assert_eq!(code, 0, "{run}");
+    let evs = events_of(&run);
+    let mut ran = Vec::new();
+    for e in &evs {
+        if let Event::Window { host, n, ops, .. } = e {
+            for id in ops {
+                let (role, desc) = evs
+                    .iter()
+                    .find_map(|s| match s {
+                        Event::OpStart {
+                            host: h,
+                            id: i,
+                            role,
+                            desc,
+                        } if h == host && i == id => Some((role.clone(), desc.clone())),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("no op_start for {id}: {run}"));
+                ran.push((host.clone(), *n, *id, role, desc));
+            }
+        }
+    }
+    assert_eq!(planned, ran, "plan:\n{plan}\nrun:\n{run}");
+}
+
+#[test]
+fn plan_json_is_the_same_bytes_twice_and_holds_no_script() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let base = [
+        "plan",
+        "two_windows",
+        "--distro",
+        "ubuntu2404",
+        "--vars",
+        &v,
+    ];
+    let (text, _) = go_plan(&base);
+    let mut j = base.to_vec();
+    j.push("--json");
+    let (a, code) = go_plan(&j);
+    assert_eq!(code, 0, "{a}");
+    let (b, _) = go_plan(&j);
+    assert_eq!(a, b);
+    let scripts = text_plan_scripts(&text);
+    assert!(scripts.len() >= 4, "{text}");
+    for line in a.lines() {
+        let mut strings = Vec::new();
+        json_strings(&serde_json::from_str(line).unwrap(), &mut strings);
+        for s in strings {
+            assert!(!s.contains('\n'), "a multi-line value: {s:?}");
+            for machinery in ["rc=$?", "tp_was", "__tp_hv", "base64"] {
+                assert!(!s.contains(machinery), "{machinery} in {s:?}");
+            }
+            for script in &scripts {
+                assert!(!s.contains(script.as_str()), "a script in {s:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn plan_json_a_secret_is_secret() {
+    let (out, code) = go_plan(&["plan", "secret_user", "--distro", "debian12", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains(r#""desc":"user tpdev <secret>""#), "{out}");
+    assert!(!out.contains(PLAN_HASH), "{out}");
+    assert!(!out.contains("plan-json-marker"), "{out}");
+}
+
+#[test]
+fn plan_json_an_error_is_one_error_object_with_the_text_faces_message() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let bad = vars_file(&d.path().join("out"), "dir = \n");
+    let cases: [&[&str]; 4] = [
+        &["plan", "nosuch", "--distro", "debian12"],
+        &["plan", "two_windows", "--distro", "nosuch"],
+        &[
+            "plan",
+            "two_windows",
+            "--distro",
+            "debian12",
+            "--vars",
+            &bad,
+        ],
+        &["plan", "panics", "--distro", "debian12", "--vars", &v],
+    ];
+    for a in cases {
+        let (text, text_code) = go_plan(a);
+        assert_eq!(text_code, 2, "{a:?}: {text}");
+        let mut j = a.to_vec();
+        j.push("--json");
+        let (out, code) = go_plan(&j);
+        assert_eq!(code, 2, "{a:?}: {out}");
+        let evs = events_of(&out);
+        assert_eq!(
+            evs,
+            vec![Event::Error {
+                exit: 2,
+                message: text.strip_suffix('\n').unwrap().to_string(),
+            }],
+            "{a:?}"
+        );
+    }
+}
+
+#[test]
+fn plan_without_json_prints_no_object() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let (out, code) = go_plan(&["plan", "two_windows", "--vars", &v]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.starts_with("note: local plan; facts assumed absent (no probes)\nhost local "),
+        "{out}"
+    );
+    assert!(out.contains("\n      | "), "{out}");
+    assert!(!out.lines().any(|l| l.starts_with('{')), "{out}");
 }

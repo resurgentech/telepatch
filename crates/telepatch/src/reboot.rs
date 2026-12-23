@@ -358,23 +358,28 @@ impl HostExec {
         }
         let barrier_site = at.site.map(|s| s.to_string());
         let cause = self.cannot_reboot();
-        let items: Vec<serde_json::Value> = pending.iter().map(RebootItem::json).collect();
-        let cause_ev = cause.map(RebootCause::label);
         if cause.is_none() {
             let subjects: Vec<&str> = pending.iter().map(|i| i.subject.as_str()).collect();
             self.rsay(&role, &format!("reboot: pending ({})", subjects.join(", ")));
         }
-        self.sink
-            .event(json!({"ev":"reboot_pending","host":self.name,
-            "at":"barrier","role":role,"barrier_site":barrier_site,"cause":cause_ev,
-            "items":items}));
+        self.sink.event(Ev::RebootPending {
+            host: self.name.clone(),
+            at: crate::event::RebootAt::Barrier,
+            role: Some(role.clone()),
+            barrier_site: barrier_site.clone(),
+            cause,
+            items: pending.clone(),
+        });
         if let Some(cause) = cause {
             // The block of lines is written when the host finishes, once
             // the ops after the barrier are reported not run.
-            self.sink
-                .event(json!({"ev":"reboot_stopped","host":self.name,
-                "role":role,"barrier_site":barrier_site,"cause":cause.label(),
-                "items":items}));
+            self.sink.event(Ev::RebootStopped {
+                host: self.name.clone(),
+                role: role.clone(),
+                barrier_site: barrier_site.clone(),
+                cause,
+                items: pending.clone(),
+            });
             self.halted = true;
             if self.verdict.is_none() {
                 self.verdict = Some(HostStatus::RebootPending(RebootStop {
@@ -446,10 +451,14 @@ impl HostExec {
         for l in reboot_end_lines(&self.name, &pending, cause, !reboots) {
             self.sink.line(&l);
         }
-        self.sink
-            .event(json!({"ev":"reboot_pending","host":self.name,
-            "at":"end","barrier_site":null,"cause":cause.map(RebootCause::label),
-            "items":pending.iter().map(RebootItem::json).collect::<Vec<_>>()}));
+        self.sink.event(Ev::RebootPending {
+            host: self.name.clone(),
+            at: crate::event::RebootAt::End,
+            role: None,
+            barrier_site: None,
+            cause,
+            items: pending.clone(),
+        });
         self.report.reboot_pending = pending.clone();
         self.report.reboot_cause = cause;
         if reboots
@@ -539,8 +548,13 @@ impl HostExec {
                         &format!("down {down}s, boot id changed, shells reopened"),
                     );
                     let subjects: Vec<String> = pending.iter().map(|i| i.subject.clone()).collect();
-                    self.sink.event(json!({"ev":"reboot","host":self.name,
-                        "down_s":down,"old_boot_id":old,"new_boot_id":id,"items":subjects}));
+                    self.sink.event(Ev::Reboot {
+                        host: self.name.clone(),
+                        down_s: down,
+                        old_boot_id: old.clone(),
+                        new_boot_id: id.clone(),
+                        items: subjects.clone(),
+                    });
                     self.report.reboots.push(RebootRecord {
                         window,
                         down_secs: down,

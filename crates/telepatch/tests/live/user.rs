@@ -41,8 +41,8 @@ fn go(ctr: &Container, hash: &str) -> Report {
             vars: hash.to_string(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Inherit,
+            ..Default::default()
         },
     )
 }

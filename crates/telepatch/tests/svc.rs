@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
+use telepatch::event::{Event, read_log};
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::facts::os::Os;
 use telepatch::plan::render_host;
@@ -489,6 +490,7 @@ fn go_log(
         RunOpts {
             log,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();
@@ -624,16 +626,29 @@ fn svc_will_create_is_a_json_event() {
     let log_path = d.path().join("events.jsonl");
     let pb = pb_docker();
     go_log(&pb, d.path(), &bin, true, Some(log_path.clone()));
-    let text = std::fs::read_to_string(&log_path).unwrap();
-    let ev = text
-        .lines()
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
-        .find(|e| e["ev"] == "will_create")
-        .unwrap_or_else(|| panic!("no will_create event:\n{text}"));
-    assert_eq!(ev["kind"], "svc");
-    assert_eq!(ev["name"], "docker.service");
-    assert_eq!(ev["detail"], "will enable, will start");
-    assert_eq!(ev["host"], "h1");
+    let evs = read_log(&log_path).unwrap_or_else(|e| panic!("{e}"));
+    let (host, kind, name, detail) = evs
+        .iter()
+        .find_map(|e| match e {
+            Event::WillCreate {
+                host,
+                kind,
+                name,
+                detail,
+                ..
+            } => Some((
+                host.as_str(),
+                kind.as_str(),
+                name.as_str(),
+                detail.as_deref(),
+            )),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no will_create event:\n{evs:#?}"));
+    assert_eq!(kind, "svc");
+    assert_eq!(name, "docker.service");
+    assert_eq!(detail, Some("will enable, will start"));
+    assert_eq!(host, "h1");
 }
 
 /// No systemctl when prepare looks, but an earlier op of the same window

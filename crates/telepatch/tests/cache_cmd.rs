@@ -79,8 +79,8 @@ fn go(d: &std::path::Path, v: &V) -> (HostStatus, String) {
             vars: v.clone(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = format!("{}\n{}", out.borrow(), r.render());

@@ -1,9 +1,9 @@
 //! The playbook runner: a playbook repo's own binary calls [`main`] with its
-//! playbooks. Subcommands: `list`, `plan <name> [--distro D] [--vars f]`,
+//! playbooks. Subcommands: `list`, `plan <name> [--distro D] [--vars f] [--json]`,
 //! `run <name> (--local | --host <dest>... | --inventory <file> [--limit n,..])
 //! [--ssh-key <path>] [--ssh-option K=V]... [--vars f] [--log f]
 //! [--serial n] [--max-fail n] [--only a,b] [--reboot auto|never]
-//! [--check [--diff]]`.
+//! [--check [--diff]] [--json]`.
 //!
 //! `run` takes exactly one of `--local` (this machine), `--host`
 //! (repeatable; each `<dest>` goes to `ssh` verbatim, `user@host` or
@@ -43,6 +43,24 @@
 //! exit code is then 0 nothing to change, 2 changes pending, 1 a host
 //! blocked. A usage error also exits 2: it prints usage, not a check.
 //!
+//! `--json` changes what `run` prints and nothing else: each event of the
+//! run (the lines `--log` writes, see [`crate::event`]) as it happens,
+//! one JSON object per line, the closing `run` or `check` object last,
+//! and no sentence, table or blank line. The exit code is the last
+//! object's `exit`. A usage error found after the arguments parse prints
+//! one `{"ev":"error","exit":2,"message":".."}` instead of its sentence;
+//! an error of the argument parser itself is printed as without `--json`.
+//! Without `--json` the output is the same to a terminal, a pipe or a file.
+//!
+//! `plan --json` prints the plan as objects instead of text: one
+//! `plan_op` per op (host, window, id, role and the `desc` its
+//! `op_start` would carry) in the order the run sends them, then one
+//! `{"ev":"plan","exit":0,..}` with the host, its OS, the blocking reads
+//! and the closing warnings; without `--distro` its `local` is true
+//! instead of the `note:` line. No object holds a script, a time or a
+//! nonce, so the same input prints the same bytes. A usage error, or a
+//! playbook that panics while it is planned, is one `error` object.
+//!
 //! `cache usage` and `cache purge` take the same targets as `run` (`--local`,
 //! `--host`, `--inventory [--limit]`, `--ssh-key`/`-i`, `--ssh-option`,
 //! `--serial`) and no playbook or vars: they read or empty the fetch caches
@@ -63,8 +81,9 @@ use std::rc::Rc;
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use serde::de::DeserializeOwned;
 
+use crate::event::Event;
 use crate::executor::{
-    CacheAction, CheckOpts, HostSpec, RebootPolicy, RunControls, RunOpts, Stdout, Target,
+    CacheAction, CheckOpts, Face, HostSpec, RebootPolicy, RunControls, RunOpts, Stdout, Target,
     run_cache, run_with,
 };
 use crate::facts::os::Os;
@@ -96,6 +115,10 @@ enum Cmd {
         /// Plan against an embedded os-release fixture instead of this host.
         #[arg(long)]
         distro: Option<String>,
+        /// Print one JSON object per op and a closing `plan` object
+        /// instead of the text; an error is one `error` object.
+        #[arg(long)]
+        json: bool,
     },
     /// Apply the playbook to this machine or to hosts over SSH.
     #[command(group(
@@ -164,6 +187,11 @@ enum Cmd {
         /// barrier. Not with `--check`, which never reboots.
         #[arg(long, value_enum, conflicts_with = "check")]
         reboot: Option<RebootArg>,
+        /// Print each event as one line of JSON as it happens, the closing
+        /// `run` or `check` object last, and nothing else; a usage error
+        /// is one `error` object.
+        #[arg(long)]
+        json: bool,
     },
     /// Report or empty the fetch caches of every host (this machine,
     /// `--host`s or an inventory); no playbook is named.
@@ -333,7 +361,21 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
         Ok(c) => c,
         Err(e) => return (e.render().to_string(), e.exit_code()),
     };
-    let err = |m: String| (format!("{m}\n"), 2);
+    let json = matches!(
+        cli.cmd,
+        Cmd::Run { json: true, .. } | Cmd::Plan { json: true, .. }
+    );
+    let err = |m: String| {
+        if json {
+            let e = Event::Error {
+                exit: 2,
+                message: m,
+            };
+            (format!("{}\n", e.line()), 2)
+        } else {
+            (format!("{m}\n"), 2)
+        }
+    };
     // First, for every command: before any host, inventory or vars file.
     if let Err(m) = crate::role::check_unique_roles() {
         return err(m);
@@ -349,7 +391,12 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
             playbooks.iter().map(|p| format!("{}\n", p.name)).collect(),
             0,
         ),
-        Cmd::Plan { name, vars, distro } => {
+        Cmd::Plan {
+            name,
+            vars,
+            distro,
+            json,
+        } => {
             let pb = match find(&name) {
                 Ok(p) => p,
                 Err(m) => return err(m),
@@ -378,11 +425,24 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
                     Err(m) => return err(m),
                 },
             };
+            let failed = || err(format!("planning `{name}` failed (see the panic above)"));
+            if json {
+                let evs = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    testing::plan_events(pb, &host)
+                }));
+                let Ok(mut evs) = evs else {
+                    return failed();
+                };
+                if let Some(Event::Plan { local, .. }) = evs.last_mut() {
+                    *local = !note.is_empty();
+                }
+                return (evs.iter().map(|e| format!("{}\n", e.line())).collect(), 0);
+            }
             let plan =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| testing::plan(pb, &host)));
             match plan {
                 Ok(p) => (format!("{note}{p}"), 0),
-                Err(_) => err(format!("planning `{name}` failed (see the panic above)")),
+                Err(_) => failed(),
             }
         }
         Cmd::Cache { cmd } => {
@@ -524,7 +584,11 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
                     }
                 })
             }));
-            let opts = RunOpts { log, stdout };
+            let opts = RunOpts {
+                log,
+                stdout,
+                face: if json { Face::Json } else { Face::Text },
+            };
             let controls = RunControls {
                 serial,
                 max_fail,
@@ -543,7 +607,12 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
                 check.then_some(CheckOpts { diff }),
                 controls,
             );
-            (format!("\n{}", report.render()), report.exit_code())
+            let text = if json {
+                String::new()
+            } else {
+                format!("\n{}", report.render())
+            };
+            (text, report.exit_code())
         }
     }
 }

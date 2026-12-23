@@ -1,0 +1,18 @@
+{"ev":"host_open","host":"plain"}
+{"ev":"host_open","host":"marked"}
+{"ev":"window","host":"marked","kind":"final","n":1,"ops":[1]}
+{"ev":"window","host":"plain","kind":"final","n":1,"ops":[1,2,3,4,5]}
+{"detail":"will create","ev":"will_create","host":"marked","kind":"file","name":"$SANDBOX/marked/work/grub","window":1}
+{"diff":"@@ -0,0 +1 @@\n+quiet\n","ev":"file_diff","host":"marked","path":"$SANDBOX/marked/work/grub","window":1}
+{"coverage":["kernel_update: 1 ops, 1 reversible"],"ev":"check","host":"marked","host_marked":[],"may_mark":["file $SANDBOX/marked/work/grub"],"ok_ops":0,"ops":1,"pending":1,"stopped":"check stopped at crates/telepatch/tests/events.rs:209: reboot pending at barrier","unchecked":0,"will_ops":1}
+{"detail":"","ev":"host_status","host":"marked","status":"changed"}
+{"detail":"will create","ev":"will_create","host":"plain","kind":"unit","name":"app.service","window":1}
+{"detail":"at the end of the window, after unit app.service","ev":"will_create","host":"plain","kind":"systemd","name":"daemon-reload","window":1}
+{"detail":"will change","ev":"will_create","host":"plain","kind":"file","name":"$SANDBOX/plain/work/app.conf","window":1}
+{"diff":"@@ -1,2 +1,2 @@\n-port = 80\n+port = 8080\n workers = 4\n","ev":"file_diff","host":"plain","path":"$SANDBOX/plain/work/app.conf","window":1}
+{"detail":"will create","ev":"will_create","host":"plain","kind":"file","name":"$SANDBOX/plain/work/new.conf","window":1}
+{"diff":"@@ -0,0 +1 @@\n+fresh\n","ev":"file_diff","host":"plain","path":"$SANDBOX/plain/work/new.conf","window":1}
+{"detail":"will run","ev":"will_create","host":"plain","kind":"sh","name":"echo always","window":1}
+{"detail":"not checked","ev":"will_create","host":"plain","kind":"sh","name":"touch '$SANDBOX/plain/work/made'","window":1}
+{"coverage":["site: 5 ops, 3 reversible, 2 sh without undo"],"ev":"check","host":"plain","host_marked":null,"may_mark":null,"ok_ops":0,"ops":5,"pending":4,"stopped":null,"unchecked":1,"will_ops":4}
+{"detail":"","ev":"host_status","host":"plain","status":"changed"}

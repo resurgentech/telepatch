@@ -160,8 +160,8 @@ fn a_root_shell_has_the_helpers_and_their_hash() {
             vars: out.display().to_string(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(o.clone()),
+            ..Default::default()
         },
     );
     assert_eq!(r.exit_code(), 0, "{}\n{}", r.render(), o.borrow());

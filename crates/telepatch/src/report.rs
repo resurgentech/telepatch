@@ -3,6 +3,10 @@
 
 use std::fmt::Write;
 
+use serde::{Deserialize, Serialize};
+
+use crate::event::{CheckHost, Event, HostState, RunHost, words};
+
 /// How a host ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostStatus {
@@ -37,8 +41,10 @@ pub enum HostStatus {
 }
 
 /// One thing a pending reboot is for: the op that marked the host. A mark
-/// an earlier run left in the old format has no role and no site.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// an earlier run left in the old format has no role and no site. In an
+/// event it is `{subject, role, site}`, null for what is unknown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RebootItem {
     /// `pkg linux-generic`, `file /etc/default/grub`, `file P (secret)`.
     pub subject: String,
@@ -67,11 +73,6 @@ impl RebootItem {
             (None, None) => "marked by an earlier run; role and site not recorded".to_string(),
         }
     }
-
-    /// The event's shape: `{subject, role, site}`, null for what is unknown.
-    pub fn json(&self) -> serde_json::Value {
-        serde_json::json!({"subject":self.subject,"role":self.role,"site":self.site})
-    }
 }
 
 /// Why a host cannot reboot itself.
@@ -85,16 +86,16 @@ pub enum RebootCause {
     Docker,
 }
 
-impl RebootCause {
+words!(RebootCause,
     /// The event's word.
-    pub fn label(self) -> &'static str {
-        match self {
-            RebootCause::Never => "never",
-            RebootCause::Local => "local",
-            RebootCause::Docker => "docker",
-        }
+    fn label {
+        Never => "never",
+        Local => "local",
+        Docker => "docker",
     }
+);
 
+impl RebootCause {
     fn why(self) -> &'static str {
         match self {
             RebootCause::Never => "--reboot never was given",
@@ -222,16 +223,21 @@ pub fn reboot_end_lines(
 }
 
 impl HostStatus {
-    pub fn label(&self) -> &'static str {
+    /// The status as the event and the table name it.
+    pub fn state(&self) -> HostState {
         match self {
-            HostStatus::Ok => "ok",
-            HostStatus::Changed => "changed",
-            HostStatus::Failed { .. } => "failed",
-            HostStatus::Blocked(_) => "blocked",
-            HostStatus::Error(_) => "error",
-            HostStatus::NotStarted(_) => "skipped",
-            HostStatus::RebootPending(_) => "reboot pending",
+            HostStatus::Ok => HostState::Ok,
+            HostStatus::Changed => HostState::Changed,
+            HostStatus::Failed { .. } => HostState::Failed,
+            HostStatus::Blocked(_) => HostState::Blocked,
+            HostStatus::Error(_) => HostState::Error,
+            HostStatus::NotStarted(_) => HostState::Skipped,
+            HostStatus::RebootPending(_) => HostState::RebootPending,
         }
+    }
+
+    pub fn label(&self) -> &'static str {
+        self.state().label()
     }
 
     pub fn is_success(&self) -> bool {
@@ -239,8 +245,8 @@ impl HostStatus {
     }
 }
 
-/// What happened to one op.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What happened to one op. An event writes the variant's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
     /// Ran, changed nothing (including an `sh!` skipped by `unless` /
     /// `creates`).
@@ -418,16 +424,14 @@ pub enum FetchState {
     Unverified,
 }
 
-impl FetchState {
-    /// The words of the prepare line.
-    pub fn words(self) -> &'static str {
-        match self {
-            FetchState::Cached => "cached",
-            FetchState::Fetched => "fetched, sha256 ok",
-            FetchState::Unverified => "fetched, not verified",
-        }
+words!(FetchState,
+    /// The words of the prepare line and the event.
+    fn words {
+        Cached => "cached",
+        Fetched => "fetched, sha256 ok",
+        Unverified => "fetched, not verified",
     }
-}
+);
 
 /// One download a window's file ops need, from the prepare of
 /// [`crate::ops::fetch`]. A failed one blocks the host instead and is not
@@ -621,17 +625,46 @@ pub struct CheckInfo {
     pub stopped: Option<CheckStop>,
 }
 
-impl CheckInfo {
+/// What one host's `[prepare]` summary line counts, and the closing
+/// `check` event with it: trace ops that will change, trace ops found
+/// settled, and 1 when the host did not succeed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CheckCounts {
+    pub will_change: usize,
+    pub ok: usize,
+    pub blocked: usize,
+}
+
+impl CheckCounts {
+    /// The counts of a host that ended `status` after its check found
+    /// `info`.
+    pub fn of(info: &CheckInfo, status: &HostStatus) -> CheckCounts {
+        CheckCounts {
+            will_change: info.will_ops,
+            ok: info.ok_ops,
+            blocked: usize::from(!status.is_success()),
+        }
+    }
+
     /// `4 will change, 41 ok, 0 blocked`: trace ops, not findings. Ops
     /// decided at run time are in neither count.
-    pub fn summary(&self, blocked: bool) -> String {
+    pub fn summary(&self) -> String {
         format!(
             "{} will change, {} ok, {} blocked",
-            self.will_ops,
-            self.ok_ops,
-            usize::from(blocked)
+            self.will_change, self.ok, self.blocked
         )
     }
+}
+
+/// A host's ops by outcome: the OK, CHANGED, FAILED and NOT RUN columns of
+/// the status table, and the closing `run` event with them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OpCounts {
+    /// Unchanged, allowed to fail, or skipped by a false guard.
+    pub ok: usize,
+    pub changed: usize,
+    pub failed: usize,
+    pub not_run: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -714,6 +747,40 @@ impl HostReport {
     fn count(&self, f: impl Fn(Outcome) -> bool) -> usize {
         self.ops.iter().filter(|o| f(o.outcome)).count()
     }
+
+    /// The table's counts of this host's ops.
+    pub fn op_counts(&self) -> OpCounts {
+        OpCounts {
+            ok: self.count(|o| {
+                matches!(
+                    o,
+                    Outcome::Unchanged | Outcome::AllowedFail | Outcome::Skipped
+                )
+            }),
+            changed: self.count(|o| o == Outcome::Changed),
+            failed: self.count(|o| o == Outcome::Failed),
+            not_run: self.count(|o| o == Outcome::NotRun),
+        }
+    }
+
+    /// The check's counts of this host. A host with no check (one whose
+    /// task ended before it made one) counts no ops, and is blocked as any
+    /// host that did not succeed.
+    pub fn check_counts(&self) -> CheckCounts {
+        let none = CheckInfo::default();
+        CheckCounts::of(self.check.as_ref().unwrap_or(&none), &self.status)
+    }
+
+    /// The detail `host_status` carries: what failed or blocked, whole;
+    /// empty for `ok` and `changed`.
+    pub fn status_detail(&self) -> String {
+        match &self.status {
+            HostStatus::Failed { role, op, rc, .. } => format!("role {role}: {op} (rc {rc})"),
+            HostStatus::Blocked(w) | HostStatus::Error(w) | HostStatus::NotStarted(w) => w.clone(),
+            HostStatus::RebootPending(_) => "reboot pending at barrier".to_string(),
+            _ => String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -764,6 +831,56 @@ impl Report {
                 "these roles"
             }
         )
+    }
+
+    /// The event that ends the log: `check` for a check, else `run`, its
+    /// `exit` [`Report::exit_code`].
+    pub fn closing_event(&self, check: bool) -> Event {
+        let exit = self.exit_code();
+        if check {
+            let hosts: Vec<CheckHost> = self
+                .hosts
+                .iter()
+                .map(|h| {
+                    let c = h.check_counts();
+                    CheckHost {
+                        name: h.name.clone(),
+                        status: h.status.state(),
+                        will_change: c.will_change,
+                        ok: c.ok,
+                        blocked: c.blocked,
+                        detail: h.status_detail(),
+                    }
+                })
+                .collect();
+            Event::Check {
+                exit,
+                will_change: hosts.iter().map(|h| h.will_change).sum(),
+                ok: hosts.iter().map(|h| h.ok).sum(),
+                blocked: hosts.iter().map(|h| h.blocked).sum(),
+                hosts,
+            }
+        } else {
+            Event::Run {
+                exit,
+                hosts: self
+                    .hosts
+                    .iter()
+                    .map(|h| {
+                        let c = h.op_counts();
+                        RunHost {
+                            name: h.name.clone(),
+                            status: h.status.state(),
+                            ok: c.ok,
+                            changed: c.changed,
+                            failed: c.failed,
+                            not_run: c.not_run,
+                            detail: h.status_detail(),
+                        }
+                    })
+                    .collect(),
+            }
+        }
     }
 
     /// Is this the report of a `--check`?
@@ -833,12 +950,7 @@ impl Report {
             "HOST", "STATUS", "OK", "CHANGED", "FAILED", "NOT RUN"
         );
         for h in &self.hosts {
-            let ok = h.count(|o| {
-                matches!(
-                    o,
-                    Outcome::Unchanged | Outcome::AllowedFail | Outcome::Skipped
-                )
-            });
+            let c = h.op_counts();
             let detail = match &h.status {
                 HostStatus::Failed { role, op, rc, .. } => {
                     format!("role {role}: {op} (rc {rc})")
@@ -854,10 +966,10 @@ impl Report {
                 "{:<name_w$}  {:<status_w$} {:>3} {:>7} {:>6} {:>7}  {}",
                 h.name,
                 h.status.label(),
-                ok,
-                h.count(|o| o == Outcome::Changed),
-                h.count(|o| o == Outcome::Failed),
-                h.count(|o| o == Outcome::NotRun),
+                c.ok,
+                c.changed,
+                c.failed,
+                c.not_run,
                 detail
             );
             let _ = writeln!(out, "{}", row.trim_end());

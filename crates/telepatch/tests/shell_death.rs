@@ -37,8 +37,8 @@ fn a_shell_killed_by_its_op_fails_the_host_at_that_op() {
             vars: (),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let host = &report.hosts[0];

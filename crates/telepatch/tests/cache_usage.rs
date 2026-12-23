@@ -196,8 +196,8 @@ if [ -f "$D/www/$n" ]; then cp "$D/www/$n" "$out"; else echo "curl: (22) 404" >&
             &Playbook::new(name, pb),
             self.spec(v, now),
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
             None,
             controls,
@@ -217,8 +217,8 @@ if [ -f "$D/www/$n" ]; then cp "$D/www/$n" "$out"; else echo "curl: (22) 404" >&
             &Playbook::new(name, pb),
             self.spec(v, now),
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
             CheckOpts::default(),
         );

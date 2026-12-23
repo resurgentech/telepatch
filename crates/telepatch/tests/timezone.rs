@@ -530,8 +530,8 @@ fn check_reports_the_unsettled_zone_and_a_settled_one_is_quiet() {
                 vars: (),
             }],
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
             CheckOpts { diff: false },
         );

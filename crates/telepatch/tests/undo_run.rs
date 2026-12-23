@@ -14,6 +14,7 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
 
+use telepatch::event::{Event, read_log};
 use telepatch::executor::{
     CheckOpts, HostSpec, RebootWait, RunControls, RunOpts, Stdout, Target, run_with,
 };
@@ -241,6 +242,7 @@ fn go(
         RunOpts {
             log: log.map(Path::to_path_buf),
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
         check.then(CheckOpts::default),
         ctl,
@@ -259,11 +261,12 @@ fn go1(pb: &Playbook<Vars>, target: Target, d: &Path) -> (Report, String) {
     )
 }
 
-fn events(log: &Path, ev: &str) -> usize {
-    std::fs::read_to_string(log)
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| l.contains(&format!("\"ev\":\"{ev}\"")))
+/// The `undo_prepare` events in the log.
+fn undo_prepares(log: &Path) -> usize {
+    read_log(log)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .iter()
+        .filter(|e| matches!(e, Event::UndoPrepare { .. }))
         .count()
 }
 
@@ -336,7 +339,7 @@ fn the_root_shell_prepares_the_per_filesystem_dirs_before_a_users_run() {
         "{out}"
     );
     // One preparation op per run of that user (the raw op ends a window).
-    assert!(events(&log, "undo_prepare") >= 1, "{out}");
+    assert!(undo_prepares(&log) >= 1, "{out}");
     // The op then captured, and the stage link points at the backup.
     let post = read(d.path(), "post");
     assert_eq!(post.lines().count(), 1, "{post}");
@@ -371,7 +374,7 @@ fn a_user_run_with_no_capturing_op_gets_no_preparation_op() {
         Some(&log),
     );
     assert_eq!(r.exit_code(), 0, "{}\n{out}", r.render());
-    assert_eq!(events(&log, "undo_prepare"), 0, "{out}");
+    assert_eq!(undo_prepares(&log), 0, "{out}");
     assert!(!d.path().join("stage").exists());
 }
 
@@ -406,7 +409,7 @@ fn preparation_is_idempotent_one_root_one_index_line() {
         Some(&log),
     );
     assert_eq!(r.exit_code(), 0, "{}\n{out}", r.render());
-    assert_eq!(events(&log, "undo_prepare"), 2, "{out}");
+    assert_eq!(undo_prepares(&log), 2, "{out}");
     let fsb = d.path().join("fsB").display().to_string();
     assert_eq!(read(d.path(), "roots"), format!("{fsb}\n"));
     nothing_left(d.path());
@@ -486,7 +489,7 @@ fn an_as_user_root_op_and_a_root_op_both_capture_under_the_seam() {
     // The preparation op made `undo/root`, the login user's directory.
     assert!(seen.lines().any(|l| l == "root"), "{seen}");
     assert_eq!(seen.matches("/old").count(), 2, "{seen}");
-    assert_eq!(events(&log, "undo_prepare"), 1, "{out}");
+    assert_eq!(undo_prepares(&log), 1, "{out}");
     for (f, v) in [("f.conf", "new\n"), ("g.conf", "newg\n")] {
         assert_eq!(
             std::fs::read_to_string(d.path().join("fsB/etc").join(f)).unwrap(),

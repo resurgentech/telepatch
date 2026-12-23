@@ -106,8 +106,8 @@ fn go<V: 'static>(name: &'static str, f: fn(Host<V>) -> PlaybookFuture, v: V) ->
             vars: v,
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     (report, out.borrow().clone())

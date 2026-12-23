@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
+use telepatch::event::{Event, read_log};
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::facts::os::Os;
 use telepatch::report::{FetchState, HostStatus, Report};
@@ -352,8 +353,8 @@ if [ -f "$D/www/$n" ]; then cp "$D/www/$n" "$out"; else echo "wget: server retur
                 vars: v.clone(),
             }],
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
         );
         let text = out.borrow().clone();
@@ -983,8 +984,8 @@ fn two_ops_on_one_fetch_download_it_once() {
             vars: v,
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     assert_eq!(r.exit_code(), 0, "{}\n{}", out.borrow(), r.render());
@@ -1144,7 +1145,7 @@ esac
     }
     /// Run `pb_curl` on one local host with `path` as the whole PATH; the
     /// report, the output and the JSON events.
-    fn go_c(&self, v: &C, path: &str) -> (Report, String, Vec<serde_json::Value>) {
+    fn go_c(&self, v: &C, path: &str) -> (Report, String, Vec<Event>) {
         self.clear_log();
         let pb = Playbook::new("curl_fetch", pb_curl);
         let out = Rc::new(RefCell::new(String::new()));
@@ -1168,14 +1169,11 @@ esac
             RunOpts {
                 log: Some(events.clone()),
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
         );
         let text = out.borrow().clone();
-        let evs = std::fs::read_to_string(&events)
-            .unwrap_or_default()
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
+        let evs = read_log(&events).unwrap_or_else(|e| panic!("{e}"));
         (report, text, evs)
     }
     fn c(&self, curl: bool) -> C {
@@ -1192,19 +1190,11 @@ esac
 }
 
 /// `(window number, op ids)` of every `window` event.
-fn windows(evs: &[serde_json::Value]) -> Vec<(u64, Vec<u64>)> {
+fn windows(evs: &[Event]) -> Vec<(usize, Vec<usize>)> {
     evs.iter()
-        .filter(|e| e["ev"] == "window")
-        .map(|e| {
-            (
-                e["n"].as_u64().unwrap(),
-                e["ops"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|i| i.as_u64().unwrap())
-                    .collect(),
-            )
+        .filter_map(|e| match e {
+            Event::Window { n, ops, .. } => Some((*n, ops.clone())),
+            _ => None,
         })
         .collect()
 }
@@ -1249,12 +1239,20 @@ fn a_fetch_after_the_pkg_op_that_installs_curl_runs_after_it() {
     );
     assert_eq!(r.hosts[0].fetches.len(), 1, "{}", r.render());
     assert_eq!(r.hosts[0].fetches[0].window, 2);
-    let s: Vec<&serde_json::Value> = evs.iter().filter(|e| e["ev"] == "window_split").collect();
-    assert_eq!(s.len(), 1, "{evs:#?}");
-    assert_eq!(s[0]["window"], 1);
-    assert_eq!(s[0]["after"], 0);
-    assert_eq!(s[0]["tool"], "curl");
-    assert_eq!(s[0]["consumer"], 1);
+    let s: Vec<(usize, usize, &str, usize)> = evs
+        .iter()
+        .filter_map(|e| match e {
+            Event::WindowSplit {
+                window,
+                after,
+                tool,
+                consumer,
+                ..
+            } => Some((*window, *after, tool.as_str(), *consumer)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(s, [(1, 0, "curl", 1)], "{evs:#?}");
     assert!(
         r.render().contains(
             "\nh1: window 1: neither curl nor wget is on the host; split after #0 (pkg curl): #1 runs in window 2\n"
@@ -1293,9 +1291,14 @@ fn a_fetch_after_the_pkg_op_that_installs_wget_runs_after_it_through_wget() {
         .unwrap_or_else(|| panic!("no fetch line:\n{out}"));
     assert!(split < fetch, "{out}");
     assert_eq!(windows(&evs), [(1, vec![0]), (2, vec![1])], "{evs:#?}");
-    let s: Vec<&serde_json::Value> = evs.iter().filter(|e| e["ev"] == "window_split").collect();
-    assert_eq!(s.len(), 1, "{evs:#?}");
-    assert_eq!(s[0]["tool"], "wget");
+    let s: Vec<&str> = evs
+        .iter()
+        .filter_map(|e| match e {
+            Event::WindowSplit { tool, .. } => Some(tool.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(s, ["wget"], "{evs:#?}");
     e.assert_clean();
 }
 
@@ -1313,7 +1316,10 @@ fn with_curl_on_the_host_the_window_is_not_split() {
     assert!(!out.contains("split"), "{out}");
     assert!(!r.render().contains("split"), "{}", r.render());
     assert_eq!(windows(&evs), [(1, vec![0, 1])], "{evs:#?}");
-    assert!(evs.iter().all(|e| e["ev"] != "window_split"));
+    assert!(
+        !evs.iter().any(|e| matches!(e, Event::WindowSplit { .. })),
+        "{evs:#?}"
+    );
     assert_eq!(r.hosts[0].fetches[0].window, 1);
     assert!(
         out.contains("== h1 [prepare] fetch http://fake/a.txt: fetched, sha256 ok =="),
@@ -1787,8 +1793,8 @@ fn two_fetches_of_one_url_download_once_with_the_longest_timeout() {
             vars: v,
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     assert_eq!(status(&r), &HostStatus::Changed, "{}", r.render());
@@ -2010,8 +2016,8 @@ impl Env {
                 vars: w.clone(),
             }],
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
         );
         let text = out.borrow().clone();

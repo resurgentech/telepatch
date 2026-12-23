@@ -4,6 +4,7 @@
 use std::fmt::Write;
 
 use crate::engine::{Member, Split, Window, WindowKind};
+use crate::event::Event;
 use crate::facts::os::Os;
 use crate::key::Key;
 use crate::trace::{Node, OpNode, Site, Trace, sh_sites};
@@ -106,14 +107,15 @@ fn sh_warnings(out: &mut String, sites: &[Site]) {
     }
 }
 
+/// The host's OS as the plan's header names it: `Debian/Ubuntu 24.04`.
+fn os_label(os: &Os) -> String {
+    format!("{:?}/{:?} {}", os.family, os.distro, os.version)
+}
+
 /// Render one host's trace: header, then per role each node in order.
 pub fn render_host(name: &str, os: &Os, trace: &Trace) -> String {
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "host {name} (os: {:?}/{:?} {})",
-        os.family, os.distro, os.version
-    );
+    let _ = writeln!(out, "host {name} (os: {})", os_label(os));
     let _ = writeln!(out, "blocking reads: {}", trace.blocking_reads());
     helpers_line(
         &mut out,
@@ -223,11 +225,7 @@ pub fn render_windows_with(
     reboots: &[usize],
 ) -> String {
     let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "host {name} (os: {:?}/{:?} {})",
-        os.family, os.distro, os.version
-    );
+    let _ = writeln!(out, "host {name} (os: {})", os_label(os));
     let _ = writeln!(out, "blocking reads: {blocking_reads}");
     helpers_line(
         &mut out,
@@ -276,4 +274,37 @@ pub fn render_windows_with(
         &sh_sites(windows.iter().flat_map(|w| w.ops.iter().map(|o| &o.node))),
     );
     out
+}
+
+/// The plan of [`render_windows`] as events, for `plan --json`: one
+/// [`Event::PlanOp`] per op in the order the windows send them, then one
+/// [`Event::Plan`] with the header's OS and blocking reads and the
+/// closing warnings, `local` false. No script is in them, and a secret is
+/// `<secret>` as in an `op_start`. A reboot barrier and a split candidate
+/// have no object.
+pub fn plan_events(name: &str, os: &Os, blocking_reads: usize, windows: &[Window]) -> Vec<Event> {
+    let mut evs: Vec<Event> = windows
+        .iter()
+        .flat_map(|w| {
+            w.ops.iter().map(|op| Event::PlanOp {
+                host: name.to_string(),
+                window: w.number,
+                id: op.id.0,
+                role: crate::executor::role_label(op),
+                desc: crate::executor::describe(&op.node),
+            })
+        })
+        .collect();
+    evs.push(Event::Plan {
+        exit: 0,
+        host: name.to_string(),
+        os: os_label(os),
+        blocking_reads,
+        local: false,
+        warnings: sh_sites(windows.iter().flat_map(|w| w.ops.iter().map(|o| &o.node)))
+            .iter()
+            .map(sh_warning)
+            .collect(),
+    });
+    evs
 }

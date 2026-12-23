@@ -59,8 +59,8 @@ fn go(ctr: &Container, name: &'static str, f: fn(Host<()>) -> PlaybookFuture) ->
             vars: (),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Inherit,
+            ..Default::default()
         },
     )
 }

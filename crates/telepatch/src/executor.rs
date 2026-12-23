@@ -176,7 +176,9 @@
 //! `host | `, then `-> result`. No timing is printed. With
 //! [`RunOpts::log`] a JSONL file gets the events `host_open`, `window`,
 //! `op_start`, `output` (lossy UTF-8 text per chunk), `op_result`,
-//! `facts`, `host_status`.
+//! `facts`, `host_status` (all of them in [`crate::event`]), and last the
+//! closing `run` or `check`. With [`Face::Json`] stdout gets those same
+//! lines as they happen, and none of the sentences.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -184,12 +186,10 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use serde_json::json;
-
 use crate::engine::{
-    Applied, Crossed, Engine, EngineError, Executor, HostInfo, RebootAt, Split, Window, WindowKind,
-    WindowOp,
+    Applied, Crossed, Engine, EngineError, Executor, HostInfo, RebootAt, Split, Window, WindowOp,
 };
+use crate::event::{Event as Ev, HostState};
 use crate::facts::query::{Fact, FactQuery, check_run_probe, parse_check_run};
 use crate::host::Host;
 use crate::key::Value;
@@ -197,7 +197,8 @@ use crate::ops::pkg::{PkgMode, Wanted};
 use crate::pool::{Event, Shell};
 use crate::prepare;
 use crate::report::{
-    CheckInfo, CheckStop, Coverage, FileDiff, HostReport, HostStatus, OpRecord, Outcome, Report,
+    CheckCounts, CheckInfo, CheckStop, Coverage, FileDiff, HostReport, HostStatus, OpRecord,
+    Outcome, Report,
 };
 use crate::role::Playbook;
 use crate::trace::{Guard, NodeId, OpNode, OpSpec, Principal, RunAs};
@@ -255,6 +256,21 @@ pub struct RunOpts {
     /// Write JSONL events here.
     pub log: Option<PathBuf>,
     pub stdout: Stdout,
+    /// What goes to `stdout`: sentences, or the events.
+    pub face: Face,
+}
+
+/// What a run writes to its [`Stdout`]. The caller picks it (the CLI from
+/// `--json` alone); the engine never looks at the terminal.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Face {
+    /// The sentences: op headers and output, the `[prepare]` lines, the
+    /// warnings.
+    #[default]
+    Text,
+    /// Each event as one line of JSON as it happens, flushed per line, and
+    /// nothing else: the same lines `--log` writes.
+    Json,
 }
 
 /// The run controls of `--serial`, `--max-fail` and `--only` ([`run_with`]).
@@ -319,9 +335,11 @@ async fn gated(
         let mut r = HostReport::new(&name);
         r.check = check.map(|_| CheckInfo::default());
         r.status = HostStatus::NotStarted(format!("max-fail {n} reached"));
-        sink.event(
-            json!({"ev":"host_status","host":name,"status":r.status.label(),"detail":r.status_detail()}),
-        );
+        sink.event(Ev::HostStatus {
+            host: name,
+            status: r.status.state(),
+            detail: r.status_detail(),
+        });
         return r;
     }
     let rep = run.await;
@@ -343,6 +361,7 @@ impl Default for RunOpts {
         RunOpts {
             log: None,
             stdout: Stdout::Inherit,
+            face: Face::Text,
         }
     }
 }
@@ -351,10 +370,19 @@ impl Default for RunOpts {
 struct Sink {
     stdout: Stdout,
     log: Option<RefCell<std::io::BufWriter<std::fs::File>>>,
+    face: Face,
 }
 
 impl Sink {
+    /// A sentence for stdout; none with [`Face::Json`].
     fn line(&self, s: &str) {
+        if self.face == Face::Text {
+            self.out(s);
+        }
+    }
+
+    /// One line to stdout, flushed.
+    fn out(&self, s: &str) {
         match &self.stdout {
             Stdout::Inherit => {
                 let mut o = std::io::stdout().lock();
@@ -370,11 +398,20 @@ impl Sink {
         }
     }
 
-    fn event(&self, v: serde_json::Value) {
+    /// One line of the log, flushed (see [`crate::event`]), and with
+    /// [`Face::Json`] the same line to stdout.
+    fn event(&self, e: Ev) {
+        if self.log.is_none() && self.face == Face::Text {
+            return;
+        }
+        let line = e.line();
         if let Some(log) = &self.log {
             let mut w = log.borrow_mut();
-            let _ = writeln!(w, "{v}");
+            let _ = writeln!(w, "{line}");
             let _ = w.flush();
+        }
+        if self.face == Face::Json {
+            self.out(&line);
         }
     }
 }
@@ -390,7 +427,11 @@ async fn close_shell(sink: &Sink, host: &str, which: &str, sh: Shell) {
             "telepatch: {host}: the {which} shell did not end within {} s of exit; its local {argv0} was killed",
             crate::pool::CLOSE_BOUND.as_secs()
         ));
-        sink.event(json!({"ev":"shell_close_killed","host":host,"shell":which,"argv0":argv0}));
+        sink.event(Ev::ShellCloseKilled {
+            host: host.to_string(),
+            shell: which.to_string(),
+            argv0,
+        });
     }
 }
 
@@ -1234,9 +1275,12 @@ impl prepare::ShellSet for HostShells {
             self.sink.line(&format!(
                 "   login shell {name} reopened: {rule} after #{after}"
             ));
-            self.sink
-                .event(json!({"ev":"login_reopened","host":self.host,
-                "user":name,"rule":rule,"after":after}));
+            self.sink.event(Ev::LoginReopened {
+                host: self.host.clone(),
+                user: name,
+                rule: rule.to_string(),
+                after,
+            });
         }
         Ok(())
     }
@@ -1780,7 +1824,9 @@ fn action_line(
     Some(line)
 }
 
-fn describe(op: &OpNode) -> String {
+/// The sentence an op's stream header and its `op_start` carry; `plan
+/// --json` prints the same one.
+pub(crate) fn describe(op: &OpNode) -> String {
     fn first_line(s: &str) -> String {
         let l = s.lines().next().unwrap_or("").trim();
         if l.chars().count() > 70 {
@@ -1874,6 +1920,12 @@ fn describe(op: &OpNode) -> String {
             format!("file {} {what}", f.path)
         }
     }
+}
+
+/// The roles of `w` as `op_start` names them: joined with `, `, `(no role)`
+/// for a member outside any role.
+pub(crate) fn role_label(w: &WindowOp) -> String {
+    roles_of(w).join(", ")
 }
 
 fn roles_of(w: &WindowOp) -> Vec<String> {
@@ -2174,8 +2226,13 @@ impl HostExec {
         };
         self.sink
             .line(&format!("== {} [prepare] {} ==", self.name, sp.line()));
-        self.sink.event(json!({"ev":"window_split","host":self.name,
-            "window":sp.window,"after":sp.after,"tool":sp.tool,"consumer":sp.consumer}));
+        self.sink.event(Ev::WindowSplit {
+            host: self.name.clone(),
+            window: sp.window,
+            after: sp.after,
+            tool: sp.tool.clone(),
+            consumer: sp.consumer,
+        });
         self.report.splits.push(sp);
     }
 
@@ -2462,15 +2519,23 @@ impl HostExec {
                 detail: Some(detail),
             };
             self.say(c.line());
-            self.sink.event(json!({"ev":"will_create","host":name,
-                "window":c.window,"kind":c.kind,"name":c.name,"detail":c.detail}));
+            self.sink.event(Ev::WillCreate {
+                host: name.clone(),
+                window: c.window,
+                kind: c.kind.clone(),
+                name: c.name.clone(),
+                detail: c.detail.clone(),
+            });
             if let Some(d) = &f.diff {
                 for l in d.lines() {
                     self.sink.line(&format!("{name} | {l}"));
                 }
-                self.sink.event(
-                    json!({"ev":"file_diff","host":name,"window":window.number,"path":f.path,"diff":d}),
-                );
+                self.sink.event(Ev::FileDiff {
+                    host: name.clone(),
+                    window: window.number,
+                    path: f.path.clone(),
+                    diff: d.clone(),
+                });
                 self.report.diffs.push(FileDiff {
                     window: window.number,
                     path: f.path.clone(),
@@ -2517,8 +2582,13 @@ impl HostExec {
                         detail: Some(c.to_string()),
                     };
                     self.say(line.line());
-                    self.sink.event(json!({"ev":"will_create","host":name,
-                        "window":line.window,"kind":line.kind,"name":line.name,"detail":verb}));
+                    self.sink.event(Ev::WillCreate {
+                        host: name.clone(),
+                        window: line.window,
+                        kind: line.kind.clone(),
+                        name: line.name.clone(),
+                        detail: Some(verb.to_string()),
+                    });
                     self.report.will_create.push(line);
                 }
                 _ => {}
@@ -2575,9 +2645,14 @@ impl HostExec {
             self.name,
             wait.as_secs()
         ));
-        self.sink
-            .event(json!({"ev":"op_retry","host":self.name,"id":w.id.0,
-            "attempt":k,"of":of,"why":why,"wait_s":wait.as_secs()}));
+        self.sink.event(Ev::OpRetry {
+            host: self.name.clone(),
+            id: w.id.0,
+            attempt: k,
+            of,
+            why: why.to_string(),
+            wait_s: wait.as_secs(),
+        });
         tokio::time::sleep(wait).await;
         let sh = self
             .shell_for(who)
@@ -2593,17 +2668,23 @@ impl HostExec {
             return;
         }
         live.header = true;
-        let roles = roles_of(w).join(", ");
+        let roles = role_label(w);
         self.sink
             .line(&format!("== {} [{roles}] #{} {desc} ==", self.name, w.id.0));
-        self.sink
-            .event(json!({"ev":"op_start","host":self.name,"id":w.id.0,"role":roles,"desc":desc}));
+        self.sink.event(Ev::OpStart {
+            host: self.name.clone(),
+            id: w.id.0,
+            role: roles,
+            desc: desc.to_string(),
+        });
     }
 
     fn output(&self, live: &mut Live, w: &WindowOp, bytes: &[u8]) {
-        self.sink
-            .event(json!({"ev":"output","host":self.name,"id":w.id.0,
-            "data":String::from_utf8_lossy(bytes)}));
+        self.sink.event(Ev::Output {
+            host: self.name.clone(),
+            id: w.id.0,
+            data: String::from_utf8_lossy(bytes).into_owned(),
+        });
         live.partial.extend_from_slice(bytes);
         while let Some(i) = live.partial.iter().position(|&b| b == b'\n') {
             let line: Vec<u8> = live.partial.drain(..=i).collect();
@@ -2637,14 +2718,13 @@ impl HostExec {
     fn record_daemon_reload(&mut self, window: usize, rc: i32, reason: &str, op: Option<usize>) {
         self.sink
             .line(&format!("   systemd daemon-reload: {reason}"));
-        self.sink.event(json!({
-            "ev": "daemon_reload",
-            "host": self.name,
-            "window": window,
-            "rc": rc,
-            "reason": reason,
-            "op": op,
-        }));
+        self.sink.event(Ev::DaemonReload {
+            host: self.name.clone(),
+            window,
+            rc,
+            reason: reason.to_string(),
+            op,
+        });
         self.report
             .daemon_reloads
             .push(crate::report::DaemonReload {
@@ -2740,9 +2820,13 @@ impl HostExec {
             Outcome::Skipped => format!("skipped (when {})", when.as_deref().unwrap_or("")),
         };
         self.sink.line(&format!("-> {label}"));
-        self.sink
-            .event(json!({"ev":"op_result","host":self.name,"id":w.id.0,
-            "rc":rc,"changed":changed,"outcome":format!("{outcome:?}")}));
+        self.sink.event(Ev::OpResult {
+            host: self.name.clone(),
+            id: w.id.0,
+            rc,
+            changed,
+            outcome,
+        });
         self.report.ops.push(OpRecord {
             id: w.id.0,
             members: w.members.iter().map(|m| (m.id.0, m.role.clone())).collect(),
@@ -3028,8 +3112,11 @@ impl HostExec {
         self.seq += 1;
         let script = crate::ops::undo::prepare_script(&user, &words);
         let (_, out) = prepare::probe(&mut self.shells.root, self.seq, &script).await?;
-        self.sink.event(json!({"ev":"undo_prepare","host":self.name,
-            "user":user,"paths":words.len()}));
+        self.sink.event(Ev::UndoPrepare {
+            host: self.name.clone(),
+            user: user.to_string(),
+            paths: words.len(),
+        });
         for l in out.lines().filter(|l| l.starts_with("telepatch: ")) {
             self.say(l.to_string());
         }
@@ -3104,7 +3191,7 @@ impl HostExec {
         }
         if let Some(info) = check {
             let name = self.name.clone();
-            self.say(info.summary(!rep.status.is_success()));
+            self.say(CheckCounts::of(&info, &rep.status).summary());
             for c in &info.coverage {
                 self.sink
                     .line(&format!("== {name} [coverage] {} ==", c.line()));
@@ -3119,13 +3206,18 @@ impl HostExec {
                     ));
                 }
             }
-            self.sink.event(json!({"ev":"check","host":name,
-                "pending":info.pending,"ops":info.ops,"unchecked":info.unchecked,
-                "will_ops":info.will_ops,"ok_ops":info.ok_ops,
-                "coverage":info.coverage.iter().map(|c| c.line()).collect::<Vec<_>>(),
-                "stopped":info.stopped.as_ref().map(CheckStop::line),
-                "may_mark":info.stopped.as_ref().map(|s| &s.may_mark),
-                "host_marked":info.stopped.as_ref().map(|s| &s.host_marked)}));
+            self.sink.event(Ev::HostCheck {
+                host: name,
+                pending: info.pending,
+                ops: info.ops,
+                unchecked: info.unchecked,
+                will_ops: info.will_ops,
+                ok_ops: info.ok_ops,
+                coverage: info.coverage.iter().map(|c| c.line()).collect(),
+                stopped: info.stopped.as_ref().map(CheckStop::line),
+                may_mark: info.stopped.as_ref().map(|s| s.may_mark.clone()),
+                host_marked: info.stopped.as_ref().map(|s| s.host_marked.clone()),
+            });
             rep.check = Some(info);
         }
         let failed: Vec<String> = match &rep.status {
@@ -3301,9 +3393,16 @@ impl Executor for HostExec {
         while values.len() < queries.len() {
             values.push(default(&queries[values.len()]));
         }
-        self.sink.event(json!({"ev":"facts","host":self.name,"window":window,
-            "probes": probes.len(),
-            "answers": queries.iter().zip(&values).map(|(q, v)| format!("{q} = {v}")).collect::<Vec<_>>()}));
+        self.sink.event(Ev::Facts {
+            host: self.name.clone(),
+            window,
+            probes: probes.len(),
+            answers: queries
+                .iter()
+                .zip(&values)
+                .map(|(q, v)| format!("{q} = {v}"))
+                .collect(),
+        });
         if let Some(e) = sent_err {
             self.block(format!("reading facts: {e}"));
         }
@@ -3337,12 +3436,7 @@ impl Executor for HostExec {
         }
         // A check counts every op once, then drops what it cannot probe.
         self.check_count(&window);
-        let kind = match window.kind {
-            WindowKind::NonMutating => "non-mutating",
-            WindowKind::ImplicitBarrier => "implicit barrier",
-            WindowKind::Final => "final",
-            WindowKind::AtEnd => "at end",
-        };
+        let kind = crate::event::WindowKind::from(window.kind);
         // Prepare first: a window declined for its head (no downloader on
         // the host, and an op of the window installs one) is sent,
         // reported and recorded nowhere, so nothing below runs for it.
@@ -3428,10 +3522,12 @@ impl Executor for HostExec {
             Some(prepared)
         };
         let window = &window;
-        self.sink.event(
-            json!({"ev":"window","host":self.name,"n":window.number,"kind":kind,
-            "ops": window.ops.iter().map(|o| o.id.0).collect::<Vec<_>>()}),
-        );
+        self.sink.event(Ev::Window {
+            host: self.name.clone(),
+            n: window.number,
+            kind,
+            ops: window.ops.iter().map(|o| o.id.0).collect(),
+        });
         for site in crate::trace::sh_sites(window.ops.iter().map(|o| &o.node)) {
             if !self.report.sh_sites.contains(&site) {
                 self.report.sh_sites.push(site);
@@ -3494,15 +3590,21 @@ impl Executor for HostExec {
                         w.manager,
                         w.names.join(" ")
                     ));
-                    self.sink.event(json!({"ev":"will_install","host":self.name,
-                        "window":w.window,"manager":w.manager,"names":w.names}));
+                    self.sink.event(Ev::WillInstall {
+                        host: self.name.clone(),
+                        window: w.window,
+                        manager: w.manager.clone(),
+                        names: w.names.clone(),
+                    });
                     self.report.will_install.push(w);
                 }
                 for w in will.will_remove {
                     self.sink
                         .line(&format!("== {} [prepare] {} ==", self.name, w.line()));
-                    self.sink.event(json!({"ev":"will_remove","host":self.name,
-                        "names":w.names}));
+                    self.sink.event(Ev::WillRemove {
+                        host: self.name.clone(),
+                        names: w.names.clone(),
+                    });
                     self.report.will_remove.push(w);
                 }
                 for n in &will.local_notes {
@@ -3529,9 +3631,13 @@ impl Executor for HostExec {
                 for fl in will.fetches {
                     self.sink
                         .line(&format!("== {} [prepare] {} ==", self.name, fl.line()));
-                    self.sink.event(json!({"ev":"fetch","host":self.name,
-                        "window":fl.window,"url":fl.url,"sha256":fl.sha256,
-                        "state":fl.state.words()}));
+                    self.sink.event(Ev::Fetch {
+                        host: self.name.clone(),
+                        window: fl.window,
+                        url: fl.url.clone(),
+                        sha256: fl.sha256.clone(),
+                        state: fl.state,
+                    });
                     self.report.fetches.push(fl);
                 }
                 for l in crate::report::WillChange::lines(&will.will_change) {
@@ -3543,14 +3649,25 @@ impl Executor for HostExec {
                         .line(&format!("== {} [prepare] {} ==", self.name, c.line()));
                 }
                 for c in will.will_create {
-                    self.sink.event(json!({"ev":"will_create","host":self.name,
-                        "window":c.window,"kind":c.kind,"name":c.name,"detail":c.detail}));
+                    self.sink.event(Ev::WillCreate {
+                        host: self.name.clone(),
+                        window: c.window,
+                        kind: c.kind.clone(),
+                        name: c.name.clone(),
+                        detail: c.detail.clone(),
+                    });
                     self.report.will_create.push(c);
                 }
                 for w in will.will_change {
-                    self.sink.event(json!({"ev":"will_change","host":self.name,
-                        "window":w.window,"source":w.source,"user":w.user,"name":w.name,
-                        "installed":w.installed,"wanted":w.wanted}));
+                    self.sink.event(Ev::WillChange {
+                        host: self.name.clone(),
+                        window: w.window,
+                        source: w.source.clone(),
+                        user: w.user.clone(),
+                        name: w.name.clone(),
+                        installed: w.installed.clone(),
+                        wanted: w.wanted.clone(),
+                    });
                     self.report.will_change.push(w);
                 }
             }
@@ -3926,9 +4043,11 @@ impl Executor for HostExec {
                                         && matches!(p.wanted, Wanted::Absent)
                                         && !names.is_empty()
                                     {
-                                        self.sink
-                                            .event(json!({"ev":"pkg_removed","host":self.name,
-                                            "id":w.id.0,"names":names}));
+                                        self.sink.event(Ev::PkgRemoved {
+                                            host: self.name.clone(),
+                                            id: w.id.0,
+                                            names: names.clone(),
+                                        });
                                         self.report.removed.push(crate::report::Removed {
                                             id: w.id.0,
                                             names: names.clone(),
@@ -4093,14 +4212,16 @@ async fn run_one<V: 'static>(
     reboot: (RebootPolicy, RebootWait),
 ) -> HostReport {
     let name = spec.name.clone();
-    sink.event(json!({"ev":"host_open","host":name}));
+    sink.event(Ev::HostOpen { host: name.clone() });
     let blocked = |why: String| {
         let mut r = HostReport::new(&name);
         r.check = check.map(|_| CheckInfo::default());
         r.status = HostStatus::Blocked(why);
-        sink.event(
-            json!({"ev":"host_status","host":name,"status":"blocked","detail":r.status_detail()}),
-        );
+        sink.event(Ev::HostStatus {
+            host: name.clone(),
+            status: HostState::Blocked,
+            detail: r.status_detail(),
+        });
         r
     };
     let target = Rc::new(spec.target);
@@ -4163,19 +4284,12 @@ async fn run_one<V: 'static>(
     rep.not_selected = probe.not_selected_roles();
     rep.only_untraced = probe.untraced_only_roles();
     shells.close().await;
-    sink.event(json!({"ev":"host_status","host":name,"status":rep.status.label(),"detail":rep.status_detail()}));
+    sink.event(Ev::HostStatus {
+        host: name,
+        status: rep.status.state(),
+        detail: rep.status_detail(),
+    });
     rep
-}
-
-impl HostReport {
-    fn status_detail(&self) -> String {
-        match &self.status {
-            HostStatus::Failed { role, op, rc, .. } => format!("role {role}: {op} (rc {rc})"),
-            HostStatus::Blocked(w) | HostStatus::Error(w) | HostStatus::NotStarted(w) => w.clone(),
-            HostStatus::RebootPending(_) => "reboot pending at barrier".to_string(),
-            _ => String::new(),
-        }
-    }
 }
 
 /// Run `playbook` on every host concurrently and return the report. Builds
@@ -4197,7 +4311,8 @@ pub fn run_check<V: 'static>(
 }
 
 /// [`run`] or [`run_check`] (`check` set) under [`RunControls`]: `--serial`,
-/// `--max-fail` and `--only`.
+/// `--max-fail` and `--only`. The log ends with the report's closing
+/// event ([`Report::closing_event`]).
 pub fn run_with<V: 'static>(
     playbook: &Playbook<V>,
     hosts: Vec<HostSpec<V>>,
@@ -4223,6 +4338,7 @@ pub fn run_with<V: 'static>(
     let sink = Rc::new(Sink {
         stdout: opts.stdout,
         log,
+        face: opts.face,
     });
     let names: Vec<String> = hosts.iter().map(|h| h.name.clone()).collect();
     let (pb_name, pb_run) = (playbook.name, playbook.run);
@@ -4257,7 +4373,9 @@ pub fn run_with<V: 'static>(
         }
         out
     }));
-    Report { hosts: reports }
+    let report = Report { hosts: reports };
+    sink.event(report.closing_event(check.is_some()));
+    report
 }
 
 #[cfg(test)]
@@ -4515,6 +4633,7 @@ mod watchdog_tests {
             log: Some(RefCell::new(std::io::BufWriter::new(
                 std::fs::File::create(&logp).unwrap(),
             ))),
+            face: Face::Text,
         };
         let argv = |script: String| vec!["sh".to_string(), "-c".to_string(), script];
         let mut stuck = Shell::spawn(
@@ -4535,10 +4654,14 @@ mod watchdog_tests {
             out.borrow().as_str(),
             "telepatch: h1: the login bob shell did not end within 10 s of exit; its local sh was killed\n"
         );
-        let log = std::fs::read_to_string(&logp).unwrap();
+        let log = crate::event::read_log(&logp).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            log.trim(),
-            r#"{"argv0":"sh","ev":"shell_close_killed","host":"h1","shell":"login bob"}"#
+            log,
+            [Ev::ShellCloseKilled {
+                host: "h1".into(),
+                shell: "login bob".into(),
+                argv0: "sh".into(),
+            }]
         );
     }
 

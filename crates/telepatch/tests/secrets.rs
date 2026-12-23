@@ -161,8 +161,8 @@ echo "$name" > "$TP_D/created"
             vars,
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     (report, out.borrow().clone())

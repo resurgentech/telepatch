@@ -55,8 +55,8 @@ fn go(ctr: &Container) -> Report {
             vars: (),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Inherit,
+            ..Default::default()
         },
     )
 }

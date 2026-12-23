@@ -170,8 +170,8 @@ impl Rig {
                 vars: self.dir(),
             }],
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
         );
         let text = out.borrow().clone();

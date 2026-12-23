@@ -1,0 +1,27 @@
+{"ev":"host_open","host":"bot@h"}
+{"ev":"host_open","host":"local"}
+{"ev":"window","host":"local","kind":"final","n":1,"ops":[1]}
+{"ev":"window","host":"bot@h","kind":"final","n":1,"ops":[1]}
+{"desc":"file $SANDBOX/local/work/kernel content","ev":"op_start","host":"local","id":1,"role":"kernel_update"}
+{"changed":true,"ev":"op_result","host":"local","id":1,"outcome":"Changed","rc":0}
+{"at":"barrier","barrier_site":"crates/telepatch/tests/events.rs:320","cause":"local","ev":"reboot_pending","host":"local","items":[{"role":"kernel_update","site":"crates/telepatch/tests/events.rs:318","subject":"file $SANDBOX/local/work/kernel"}],"role":"reboot"}
+{"barrier_site":"crates/telepatch/tests/events.rs:320","cause":"local","ev":"reboot_stopped","host":"local","items":[{"role":"kernel_update","site":"crates/telepatch/tests/events.rs:318","subject":"file $SANDBOX/local/work/kernel"}],"role":"reboot"}
+{"ev":"window","host":"local","kind":"final","n":2,"ops":[5,6]}
+{"desc":"file $SANDBOX/local/work/driver content","ev":"op_start","host":"local","id":5,"role":"driver"}
+{"changed":false,"ev":"op_result","host":"local","id":5,"outcome":"NotRun","rc":0}
+{"desc":"sh echo after the barrier","ev":"op_start","host":"local","id":6,"role":"driver"}
+{"changed":false,"ev":"op_result","host":"local","id":6,"outcome":"NotRun","rc":0}
+{"desc":"file $SANDBOX/ssh/work/kernel content","ev":"op_start","host":"bot@h","id":1,"role":"kernel_update"}
+{"changed":true,"ev":"op_result","host":"bot@h","id":1,"outcome":"Changed","rc":0}
+{"at":"barrier","barrier_site":"crates/telepatch/tests/events.rs:320","cause":null,"ev":"reboot_pending","host":"bot@h","items":[{"role":"kernel_update","site":"crates/telepatch/tests/events.rs:318","subject":"file $SANDBOX/ssh/work/kernel"}],"role":"reboot"}
+{"detail":"reboot pending at barrier","ev":"host_status","host":"local","status":"reboot pending"}
+{"down_s":0,"ev":"reboot","host":"bot@h","items":["file $SANDBOX/ssh/work/kernel"],"new_boot_id":"boot-2","old_boot_id":"boot-1"}
+{"ev":"window","host":"bot@h","kind":"final","n":2,"ops":[5,6]}
+{"desc":"file $SANDBOX/ssh/work/driver content","ev":"op_start","host":"bot@h","id":5,"role":"driver"}
+{"changed":true,"ev":"op_result","host":"bot@h","id":5,"outcome":"Changed","rc":0}
+{"desc":"sh echo after the barrier","ev":"op_start","host":"bot@h","id":6,"role":"driver"}
+{"data":"after the barrier","ev":"output","host":"bot@h","id":6}
+{"data":"\n","ev":"output","host":"bot@h","id":6}
+{"changed":true,"ev":"op_result","host":"bot@h","id":6,"outcome":"Changed","rc":0}
+{"at":"end","barrier_site":null,"cause":null,"ev":"reboot_pending","host":"bot@h","items":[{"role":"driver","site":"crates/telepatch/tests/events.rs:323","subject":"file $SANDBOX/ssh/work/driver"}]}
+{"detail":"","ev":"host_status","host":"bot@h","status":"changed"}

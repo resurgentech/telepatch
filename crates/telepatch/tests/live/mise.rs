@@ -49,8 +49,8 @@ fn go(ctr: &Container, mode: Mode) -> Report {
             vars: mode,
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Inherit,
+            ..Default::default()
         },
     )
 }

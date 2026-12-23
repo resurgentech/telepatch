@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
+use telepatch::event::{Event, read_log};
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::facts::os::Os;
 use telepatch::plan::render_host;
@@ -446,6 +447,7 @@ fn go(pb: &Playbook<PathBuf>, d: &Path, log_path: Option<PathBuf>) -> (Report, S
         RunOpts {
             log: log_path,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();
@@ -508,7 +510,11 @@ fn user_executor_prepare_lines_then_changed_0_and_no_hash_leak() {
 
     // The hash is nowhere a reader looks.
     let ev = std::fs::read_to_string(&events).unwrap();
-    assert!(ev.contains("\"will_create\""), "{ev}");
+    let evs = read_log(&events).unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        evs.iter().any(|e| matches!(e, Event::WillCreate { .. })),
+        "{ev}"
+    );
     for (what, text) in [
         ("stdout", &out1),
         ("report", &r1.render()),

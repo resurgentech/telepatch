@@ -1,0 +1,46 @@
+{"ev":"host_open","host":"web1"}
+{"ev":"host_open","host":"web2"}
+{"ev":"window","host":"web2","kind":"final","n":1,"ops":[1,2]}
+{"desc":"sh echo about to fail; exit 4","ev":"op_start","host":"web2","id":1,"role":"broken"}
+{"data":"about to fail","ev":"output","host":"web2","id":1}
+{"data":"\n","ev":"output","host":"web2","id":1}
+{"changed":false,"ev":"op_result","host":"web2","id":1,"outcome":"Failed","rc":4}
+{"desc":"sh echo never runs","ev":"op_start","host":"web2","id":2,"role":"broken"}
+{"changed":false,"ev":"op_result","host":"web2","id":2,"outcome":"NotRun","rc":0}
+{"detail":"role broken: sh echo about to fail; exit 4 (rc 4)","ev":"host_status","host":"web2","status":"failed"}
+{"ev":"window","host":"web1","kind":"implicit barrier","n":1,"ops":[1,2,3,4,7,8,9,10]}
+{"ev":"fetch","host":"web1","sha256":"17f81aae308a091722a78852ac1a4b644dd241a2e1035590a52da3a06494a6ee","state":"fetched, sha256 ok","url":"http://fake/fetched.txt","window":1}
+{"detail":"will create","ev":"will_create","host":"web1","kind":"unit","name":"app.service","window":1}
+{"detail":"will enable, will start","ev":"will_create","host":"web1","kind":"svc","name":"app.service","window":1}
+{"ev":"will_change","host":"web1","installed":"1.0.0","name":"tool","source":"script","user":"root","wanted":"2.0.0","window":1}
+{"desc":"file $SANDBOX/web1/work/motd content","ev":"op_start","host":"web1","id":1,"role":"web"}
+{"changed":true,"ev":"op_result","host":"web1","id":1,"outcome":"Changed","rc":0}
+{"desc":"sh echo building; touch '$SANDBOX/web1/work/made'","ev":"op_start","host":"web1","id":2,"role":"web"}
+{"data":"building","ev":"output","host":"web1","id":2}
+{"data":"\n","ev":"output","host":"web1","id":2}
+{"changed":true,"ev":"op_result","host":"web1","id":2,"outcome":"Changed","rc":0}
+{"desc":"unit app.service content","ev":"op_start","host":"web1","id":3,"role":"web"}
+{"changed":true,"ev":"op_result","host":"web1","id":3,"outcome":"Changed","rc":0}
+{"desc":"svc app","ev":"op_start","host":"web1","id":4,"role":"web"}
+{"data":"inactive","ev":"output","host":"web1","id":4}
+{"data":"\n","ev":"output","host":"web1","id":4}
+{"ev":"daemon_reload","host":"web1","op":4,"rc":0,"reason":"before #4 svc app (unit app.service changed)","window":1}
+{"changed":true,"ev":"op_result","host":"web1","id":4,"outcome":"Changed","rc":0}
+{"desc":"pkg[script] pin 2.0.0 tool","ev":"op_start","host":"web1","id":7,"role":"tools"}
+{"changed":true,"ev":"op_result","host":"web1","id":7,"outcome":"Changed","rc":0}
+{"desc":"file $SANDBOX/web1/work/fetched.txt from http://fake/fetched.txt","ev":"op_start","host":"web1","id":8,"role":"tools"}
+{"changed":true,"ev":"op_result","host":"web1","id":8,"outcome":"Changed","rc":0}
+{"desc":"sh mkdir '$SANDBOX/web1/work/tries' && exit 1; :","ev":"op_start","host":"web1","id":9,"role":"tools"}
+{"attempt":1,"ev":"op_retry","host":"web1","id":9,"of":2,"wait_s":1,"why":"rc 1"}
+{"data":"mkdir: $SANDBOX/web1/work/tries: File exists","ev":"output","host":"web1","id":9}
+{"data":"\n","ev":"output","host":"web1","id":9}
+{"changed":true,"ev":"op_result","host":"web1","id":9,"outcome":"Changed","rc":0}
+{"desc":"sh echo allowed to fail; exit 3","ev":"op_start","host":"web1","id":10,"role":"tools"}
+{"data":"allowed to fail","ev":"output","host":"web1","id":10}
+{"data":"\n","ev":"output","host":"web1","id":10}
+{"changed":false,"ev":"op_result","host":"web1","id":10,"outcome":"AllowedFail","rc":3}
+{"answers":["bin_exists(tp-no-such-bin-zz) as shell:root = Exists(false)"],"ev":"facts","host":"web1","probes":1,"window":1}
+{"ev":"window","host":"web1","kind":"final","n":2,"ops":[13]}
+{"desc":"sh echo 'false' > '$SANDBOX/web1/work/seen'","ev":"op_start","host":"web1","id":13,"role":"(no role)"}
+{"changed":true,"ev":"op_result","host":"web1","id":13,"outcome":"Changed","rc":0}
+{"detail":"","ev":"host_status","host":"web1","status":"changed"}

@@ -60,8 +60,8 @@ fn go(ctr: &Container) -> Report {
             vars: (),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Inherit,
+            ..Default::default()
         },
     )
 }
@@ -129,8 +129,8 @@ fn go_versioned(ctr: &Container, pin: Option<&str>) -> Report {
             },
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Inherit,
+            ..Default::default()
         },
     )
 }
@@ -314,8 +314,8 @@ fn run_pb(pb: &Playbook<()>, hosts: Vec<HostSpec<()>>, out: Rc<RefCell<String>>)
         pb,
         hosts,
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out),
+            ..Default::default()
         },
     )
 }

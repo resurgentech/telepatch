@@ -42,8 +42,8 @@ fn go(name: &'static str, f: fn(Host<PathBuf>) -> PlaybookFuture, dir: &std::pat
                 vars,
             }],
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
         );
         let _ = tx.send((r, out.borrow().clone()));
@@ -391,8 +391,8 @@ fn a_reboot_mark_is_written_by_builtins_and_no_op_text_is_on_a_command_line() {
             vars: work.clone(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     assert_eq!(r.exit_code(), 0, "{}\n{}", r.render(), out.borrow());

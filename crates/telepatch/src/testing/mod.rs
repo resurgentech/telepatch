@@ -85,6 +85,35 @@ pub fn plan<V>(playbook: &Playbook<V>, host: &FixtureHost<V>) -> String {
 
 /// Like [`plan`] with fixture answers for facts.
 pub fn plan_with<V>(playbook: &Playbook<V>, host: &FixtureHost<V>, fake: FakeExecutor) -> String {
+    let (blocking_reads, windows, reboots) = optimized(playbook, host, fake);
+    crate::plan::render_windows_with(&host.name, &host.os, blocking_reads, &windows, &reboots)
+}
+
+/// The plan of [`plan`] as the events `plan --json` prints (see
+/// [`crate::plan::plan_events`]): one `plan_op` per op, the `plan`
+/// object last. The same input gives the same events.
+pub fn plan_events<V>(playbook: &Playbook<V>, host: &FixtureHost<V>) -> Vec<crate::event::Event> {
+    plan_events_with(playbook, host, FakeExecutor::new())
+}
+
+/// Like [`plan_events`] with fixture answers for facts.
+pub fn plan_events_with<V>(
+    playbook: &Playbook<V>,
+    host: &FixtureHost<V>,
+    fake: FakeExecutor,
+) -> Vec<crate::event::Event> {
+    let (blocking_reads, windows, _) = optimized(playbook, host, fake);
+    crate::plan::plan_events(&host.name, &host.os, blocking_reads, &windows)
+}
+
+/// Run `playbook` on one host through the engine with `fake`: the blocking
+/// reads, the windows the executor received, and the reboot barriers
+/// crossed (each the number of the window before it).
+fn optimized<V>(
+    playbook: &Playbook<V>,
+    host: &FixtureHost<V>,
+    fake: FakeExecutor,
+) -> (usize, Vec<crate::engine::Window>, Vec<usize>) {
     let h = Host::new(host.name.clone(), host.os.clone(), host.vars.clone());
     let mut engine = crate::engine::Engine::new(fake);
     block_on(engine.run_host(playbook, h.clone()))
@@ -96,13 +125,7 @@ pub fn plan_with<V>(playbook: &Playbook<V>, host: &FixtureHost<V>, fake: FakeExe
         .map(|(_, w)| w.clone())
         .collect();
     let reboots: Vec<usize> = engine.executor.reboots.iter().map(|(_, n)| *n).collect();
-    crate::plan::render_windows_with(
-        &host.name,
-        &host.os,
-        engine.executor.blocking_reads(),
-        &windows,
-        &reboots,
-    )
+    (engine.executor.blocking_reads(), windows, reboots)
 }
 
 /// [`plan`] for several hosts, separated by a blank line.

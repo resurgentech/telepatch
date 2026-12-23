@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::{cell::RefCell, path::PathBuf};
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
-use telepatch::report::{HostStatus, Report};
+use telepatch::report::{HostStatus, RebootCause, Report};
 use telepatch::transport::local::LocalTransport;
 use telepatch::{Host, Playbook, PlaybookFuture, TraceError, role, sh};
 
@@ -28,8 +28,8 @@ fn go(pb: &Playbook<PathBuf>, hosts: Vec<HostSpec<PathBuf>>) -> (Report, String)
         pb,
         hosts,
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();
@@ -256,6 +256,9 @@ fn blocked_host_does_not_stop_others() {
     assert_eq!(r.exit_code(), 1);
 }
 
+// Below the role bodies, whose line numbers the snapshots pin.
+use telepatch::event::{Event, read_log};
+
 #[test]
 fn jsonl_log_has_events() {
     let d = tempfile::tempdir().unwrap();
@@ -267,24 +270,25 @@ fn jsonl_log_has_events() {
         RunOpts {
             log: Some(log.clone()),
             stdout: Stdout::Quiet,
+            ..Default::default()
         },
     );
     assert_eq!(r.exit_code(), 0);
-    let text = std::fs::read_to_string(&log).unwrap();
-    let evs: Vec<serde_json::Value> = text
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
-    let kinds: Vec<&str> = evs.iter().map(|e| e["ev"].as_str().unwrap()).collect();
-    for want in [
-        "host_open",
-        "window",
-        "op_start",
-        "output",
-        "op_result",
-        "host_status",
+    let evs = read_log(&log).unwrap_or_else(|e| panic!("{e}"));
+    let kinds: Vec<&str> = evs.iter().map(Event::name).collect();
+    let has = |f: fn(&Event) -> bool| evs.iter().any(f);
+    for (want, found) in [
+        ("host_open", has(|e| matches!(e, Event::HostOpen { .. }))),
+        ("window", has(|e| matches!(e, Event::Window { .. }))),
+        ("op_start", has(|e| matches!(e, Event::OpStart { .. }))),
+        ("output", has(|e| matches!(e, Event::Output { .. }))),
+        ("op_result", has(|e| matches!(e, Event::OpResult { .. }))),
+        (
+            "host_status",
+            has(|e| matches!(e, Event::HostStatus { .. })),
+        ),
     ] {
-        assert!(kinds.contains(&want), "{want} in {kinds:?}");
+        assert!(found, "{want} in {kinds:?}");
     }
 }
 
@@ -385,22 +389,27 @@ fn script_will_change_is_a_json_event() {
         RunOpts {
             log: Some(log.clone()),
             stdout: Stdout::Quiet,
+            ..Default::default()
         },
     );
     assert_eq!(r.exit_code(), 0, "{}", r.render());
-    let text = std::fs::read_to_string(&log).unwrap();
-    let ev: serde_json::Value = text
-        .lines()
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
-        .find(|e| e["ev"] == "will_change")
+    let ev = read_log(&log)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .find(|e| matches!(e, Event::WillChange { .. }))
         .expect("a will_change event");
-    assert_eq!(ev["host"], "h1");
-    assert_eq!(ev["window"], 1);
-    assert_eq!(ev["source"], "script");
-    assert_eq!(ev["user"], "root");
-    assert_eq!(ev["name"], "tool");
-    assert_eq!(ev["installed"], "1.0.0");
-    assert_eq!(ev["wanted"], "2.0.0");
+    assert_eq!(
+        ev,
+        Event::WillChange {
+            host: "h1".into(),
+            window: 1,
+            source: "script".into(),
+            user: "root".into(),
+            name: "tool".into(),
+            installed: Some("1.0.0".into()),
+            wanted: "2.0.0".into(),
+        }
+    );
 }
 
 #[test]
@@ -669,20 +678,30 @@ fn cargo_will_change_json_event_is_one_per_name() {
         RunOpts {
             log: Some(log.clone()),
             stdout: Stdout::Quiet,
+            ..Default::default()
         },
     );
     assert_eq!(r.exit_code(), 0, "{}", r.render());
-    let text = std::fs::read_to_string(&log).unwrap();
-    let evs: Vec<serde_json::Value> = text
-        .lines()
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
-        .filter(|e| e["ev"] == "will_change")
+    // (name, source, installed, wanted) of each will_change.
+    let evs: Vec<(String, String, Option<String>, String)> = read_log(&log)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::WillChange {
+                source,
+                name,
+                installed,
+                wanted,
+                ..
+            } => Some((name, source, installed, wanted)),
+            _ => None,
+        })
         .collect();
-    let names: Vec<&str> = evs.iter().map(|e| e["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> = evs.iter().map(|e| e.0.as_str()).collect();
     assert_eq!(names, ["a", "b"]);
-    assert_eq!(evs[0]["source"], "cargo");
-    assert_eq!(evs[0]["installed"], serde_json::Value::Null);
-    assert_eq!(evs[0]["wanted"], "present");
+    assert_eq!(evs[0].1, "cargo");
+    assert_eq!(evs[0].2, None);
+    assert_eq!(evs[0].3, "present");
 }
 
 #[test]
@@ -2525,8 +2544,8 @@ mod retry_and_wait {
                 vars: v,
             }],
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
         );
         let out = out.borrow().clone();
@@ -2557,8 +2576,8 @@ mod retry_and_wait {
             &Playbook::new("c", wait_in_check),
             vec![spec("h1", d.path())],
             RunOpts {
-                log: None,
                 stdout: Stdout::Capture(out.clone()),
+                ..Default::default()
             },
             CheckOpts { diff: false },
         );
@@ -2689,12 +2708,8 @@ fn line_in_self(after: &str, needle: &str) -> usize {
         .unwrap()
 }
 
-fn events(log: &std::path::Path) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(log)
-        .unwrap()
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect()
+fn events(log: &std::path::Path) -> Vec<Event> {
+    read_log(log).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn run_logged(
@@ -2709,6 +2724,7 @@ fn run_logged(
         RunOpts {
             log: Some(log.to_path_buf()),
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();
@@ -2743,25 +2759,43 @@ fn a_local_stop_says_why_where_who_marked_and_how_to_finish() {
     assert!(text.contains("   to finish: reboot this machine yourself"));
     // The events.
     let evs = events(&log);
-    for ev in ["reboot_pending", "reboot_stopped"] {
-        let e = evs.iter().find(|e| e["ev"] == ev).unwrap();
-        assert_eq!(e["cause"], "local", "{e}");
+    let pending = evs.iter().find_map(|e| match e {
+        Event::RebootPending {
+            cause,
+            barrier_site,
+            items,
+            ..
+        } => Some((e, *cause, barrier_site, items)),
+        _ => None,
+    });
+    let stopped = evs.iter().find_map(|e| match e {
+        Event::RebootStopped {
+            cause,
+            barrier_site,
+            items,
+            ..
+        } => Some((e, Some(*cause), barrier_site, items)),
+        _ => None,
+    });
+    for (ev, found) in [("reboot_pending", pending), ("reboot_stopped", stopped)] {
+        let (e, cause, barrier_site, items) = found.unwrap_or_else(|| panic!("no {ev}"));
+        assert_eq!(cause, Some(RebootCause::Local), "{e:?}");
         assert!(
-            e["barrier_site"]
-                .as_str()
+            barrier_site
+                .as_deref()
                 .unwrap()
                 .ends_with(&format!("executor_local.rs:{barrier}")),
-            "{e}"
+            "{e:?}"
         );
-        let item = &e["items"][0];
-        assert_eq!(item["subject"], format!("file {before}"), "{e}");
-        assert_eq!(item["role"], "kernel_update", "{e}");
+        let item = &items[0];
+        assert_eq!(item.subject, format!("file {before}"), "{e:?}");
+        assert_eq!(item.role.as_deref(), Some("kernel_update"), "{e:?}");
         assert!(
-            item["site"]
-                .as_str()
+            item.site
+                .as_deref()
                 .unwrap()
                 .ends_with(&format!("executor_local.rs:{op}")),
-            "{e}"
+            "{e:?}"
         );
     }
 }
@@ -2792,13 +2826,16 @@ fn an_old_format_mark_is_shown_as_an_earlier_runs_and_its_json_fields_are_null()
             && out.contains("  role kernel_update, "),
         "{out}"
     );
-    let e = events(&log)
+    let items = events(&log)
         .into_iter()
-        .find(|e| e["ev"] == "reboot_stopped")
-        .unwrap();
-    assert_eq!(e["items"][0]["subject"], "file /etc/default/grub");
-    assert!(e["items"][0]["role"].is_null() && e["items"][0]["site"].is_null());
-    assert!(e["items"][1]["role"].is_string());
+        .find_map(|e| match e {
+            Event::RebootStopped { items, .. } => Some(items),
+            _ => None,
+        })
+        .expect("a reboot_stopped event");
+    assert_eq!(items[0].subject, "file /etc/default/grub");
+    assert!(items[0].role.is_none() && items[0].site.is_none());
+    assert!(items[1].role.is_some());
 }
 
 #[derive(askama::Template, Clone)]
@@ -2896,11 +2933,14 @@ fn a_docker_stop_says_a_container_cannot_be_rebooted() {
     ] {
         assert!(out.contains(want), "missing {want:?} in\n{out}");
     }
-    let e = events(&log)
+    let cause = events(&log)
         .into_iter()
-        .find(|e| e["ev"] == "reboot_stopped")
-        .unwrap();
-    assert_eq!(e["cause"], "docker");
+        .find_map(|e| match e {
+            Event::RebootStopped { cause, .. } => Some(cause),
+            _ => None,
+        })
+        .expect("a reboot_stopped event");
+    assert_eq!(cause, RebootCause::Docker);
 }
 
 fn marked_end_pb(h: Host<PathBuf>) -> PlaybookFuture {

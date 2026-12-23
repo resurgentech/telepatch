@@ -751,8 +751,8 @@ fn go(e: &E2e) -> (telepatch::report::Report, String) {
             vars: d.to_path_buf(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();
@@ -854,8 +854,8 @@ fn go_check(e: &E2e) -> (telepatch::report::Report, String) {
             vars: d.to_path_buf(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
         CheckOpts::default(),
     );

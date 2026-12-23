@@ -41,8 +41,8 @@ fn go(ctr: &Container, v: &V) -> (Report, String) {
             vars: v.clone(),
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();

@@ -201,6 +201,59 @@ fn every_primitive_row_says_built_or_designed() {
     }
 }
 
+/// The text of every `<code>` element in `html`.
+fn codes(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(i) = rest.find("<code>") {
+        let after = &rest[i + "<code>".len()..];
+        let Some(end) = after.find("</code>") else {
+            break;
+        };
+        out.push(text(&after[..end]).trim().to_string());
+        rest = &after[end..];
+    }
+    out
+}
+
+/// The events table has a row for every variant of `telepatch::event::Event`
+/// that names each of its fields, and no row for an event the type does not
+/// have. The variants come from `Event::SHAPES`, which the type's own
+/// declaration generates.
+#[test]
+fn the_events_table_has_every_event_and_its_fields() {
+    let html = note_html();
+    let r = element_with_id(&html, "events-table").expect("a table with id=\"events-table\"");
+    let table = &html[r];
+    let body = &table[table.find("<tbody>").expect("tbody")..];
+    let mut rows: Vec<(String, Vec<String>)> = Vec::new();
+    for row in body.split("<tr>").skip(1) {
+        let cells: Vec<&str> = row.split("</td>").collect();
+        assert!(cells.len() >= 3, "a row with fewer than three cells: {row}");
+        rows.push((text(cells[0]).trim().to_string(), codes(cells[1])));
+    }
+    let shapes = telepatch::event::Event::SHAPES;
+    for (name, fields) in shapes {
+        let (_, listed) = rows
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("the events table has no row for {name}"));
+        for f in fields.iter().filter(|f| **f != "host") {
+            assert!(
+                listed.iter().any(|c| c == f),
+                "the {name} row does not name its field {f}: {listed:?}"
+            );
+        }
+    }
+    for (n, _) in &rows {
+        assert!(
+            shapes.iter().any(|(name, _)| name == n),
+            "the events table has a row for {n}, which is not an event"
+        );
+    }
+    assert_eq!(rows.len(), shapes.len(), "one row per event");
+}
+
 #[test]
 fn the_unruled_and_held_list_is_in_one_place() {
     let html = note_html();

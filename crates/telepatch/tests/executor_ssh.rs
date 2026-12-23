@@ -17,8 +17,9 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use telepatch::event::{Event, read_log};
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
-use telepatch::report::{HostStatus, Outcome, Report};
+use telepatch::report::{HostStatus, Outcome, RebootCause, Report};
 use telepatch::transport::ssh::SshTransport;
 use telepatch::{Host, Playbook, PlaybookFuture, sh};
 
@@ -318,8 +319,8 @@ fn go(pb: &Playbook<Vars>, stub: &Stub, t: SshTransport) -> (Report, String) {
             },
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
     );
     let text = out.borrow().clone();
@@ -558,8 +559,8 @@ fn local_target_blocks_a_user_window_with_the_transport_limit() {
                 },
             }],
             RunOpts {
-                log: None,
                 stdout: Stdout::Quiet,
+                ..Default::default()
             },
         );
         let HostStatus::Blocked(why) = &r.hosts[0].status else {
@@ -765,8 +766,8 @@ fn go_with(pb: &Playbook<Vars>, stub: &Stub, t: SshTransport, c: RunControls) ->
             },
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
         None,
         c,
@@ -1267,8 +1268,8 @@ fn check_go(pb: &Playbook<Vars>, stub: &Stub) -> (Report, String) {
             },
         }],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
         CheckOpts::default(),
     );
@@ -1448,6 +1449,7 @@ fn reboot_never_stop_says_why_where_who_marked_and_how_to_finish() {
         RunOpts {
             log: Some(log.clone()),
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
         None,
         c,
@@ -1474,21 +1476,30 @@ fn reboot_never_stop_says_why_where_who_marked_and_how_to_finish() {
         r.render()
             .contains("   why:       --reboot never was given")
     );
-    let text = std::fs::read_to_string(&log).unwrap();
-    let e: serde_json::Value = text
-        .lines()
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
-        .find(|e| e["ev"] == "reboot_stopped")
-        .unwrap();
-    assert_eq!(e["cause"], "never");
-    assert_eq!(e["role"], "stops");
+    let (cause, role, barrier_site, items) = read_log(&log)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .find_map(|e| match e {
+            Event::RebootStopped {
+                role,
+                barrier_site,
+                cause,
+                items,
+                ..
+            } => Some((cause, role, barrier_site, items)),
+            _ => None,
+        })
+        .expect("a reboot_stopped event");
+    assert_eq!(cause, RebootCause::Never);
+    assert_eq!(role, "stops");
     assert!(
-        e["barrier_site"]
-            .as_str()
+        barrier_site
+            .as_deref()
             .unwrap()
-            .ends_with(&format!(":{barrier}"))
+            .ends_with(&format!(":{barrier}")),
+        "{barrier_site:?}"
     );
-    assert_eq!(e["items"][0]["role"], "kernel_update");
+    assert_eq!(items[0].role.as_deref(), Some("kernel_update"));
 }
 
 #[test]
@@ -1566,8 +1577,8 @@ fn a_host_that_did_not_come_back_counts_for_max_fail_and_stops_the_next_host() {
             host("bot@b", &b, &[]),
         ],
         RunOpts {
-            log: None,
             stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
         },
         None,
         c,
