@@ -1,4 +1,4 @@
 {
   "project": "telepatch",
-  "gate": "cargo test --workspace"
+  "gate": "just test"
 }

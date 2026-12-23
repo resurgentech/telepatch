@@ -2852,15 +2852,13 @@ fn fake_docker(d: &std::path::Path) -> std::path::PathBuf {
         .map(|(k, v)| format!("export {k}='{v}'\n"))
         .collect();
     let stub = d.join("docker");
-    std::fs::write(
+    write_exe(
         &stub,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}/docker.calls'\n{exports}exec bash\n",
             d.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     stub
 }
 

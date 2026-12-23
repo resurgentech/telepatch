@@ -41,7 +41,7 @@ the small-change lane in the orch plugin's `docs/ROLES.md`.
    `ROADMAP.md` and `docs/reports/`: a record kept on the workstation,
    never committed.
 3. **The gate stays green** for packages you touch before a commit.
-   Default gate: `cargo test --workspace` (`.orch.json`).
+   Default gate: `just test` (`.orch.json`).
 4. **Every built step leaves a report** in `docs/reports/`, with its
    assumptions: context, question, decision, alternatives, confidence.
 5. **Notes go in reports.** Reasons, findings, the user's words and
@@ -51,7 +51,22 @@ the small-change lane in the orch plugin's `docs/ROLES.md`.
 6. **Secrets** never go in the repo, the roadmap, the reports or the
    log.
 7. **Project rules.**
-   - The gate is `cargo test --workspace`.
+   - The gate is `just test`: `cargo test --workspace` with `.env`
+     loaded, so the private-word check in
+     `crates/tp/tests/public_tree.rs` runs.
+   - `just lint` is green before every commit.
+   - `just check-sandbox` when a change touches a path the engine
+     writes on a host.
+   - `just harness-selftest` when `scripts/harness/` changes.
+   - `just skill-check` when the `ansible-port` skill or
+     `tp check-understanding` changes.
+   - The `test-live-*` recipes need a docker endpoint and are not
+     gates.
+   - A new primitive gets its row and its decided-API entry in
+     `docs/execution-model.html` first. `crates/telepatch/tests/note.rs`
+     checks the note.
+   - Local tests go through `telepatch::testing::sandbox()`.
+     `.cargo/config.toml` makes every test process refuse a real path.
    - `docs/LOG.md`, `ROADMAP.md`, and `docs/reports/` stay on this
      workstation and are never committed.
    - A secret value does not go in the repo, the roadmap, a report, or
