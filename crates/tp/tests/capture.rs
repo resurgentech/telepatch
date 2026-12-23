@@ -53,8 +53,7 @@ fn stub() -> Stub {
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&calls).unwrap();
     let ssh = bin.join("ssh");
-    std::fs::write(&ssh, STUB).unwrap();
-    chmod_x(&ssh);
+    write_exe(&ssh, STUB);
     let out = tmp.path().join("captures").join("one");
     Stub {
         _tmp: tmp,
@@ -64,9 +63,31 @@ fn stub() -> Stub {
     }
 }
 
-fn chmod_x(p: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+/// Writes the program `text` to `p` with mode 755 through a child `sh`, so
+/// this process never holds the file open for writing. A file that is open
+/// for writing anywhere cannot be run, and a sibling test thread that starts
+/// a child while it is open hands the child a copy that blocks the run.
+fn write_exe(p: &Path, text: &str) {
+    use std::io::Write;
+    let mut child = std::process::Command::new("sh")
+        .arg("-c")
+        .arg("cat > \"$1\" && chmod 755 \"$1\"")
+        .arg("sh")
+        .arg(p)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("write_exe: {}: starting sh: {e}", p.display()));
+    let sent = child
+        .stdin
+        .take()
+        .expect("write_exe: stdin is piped")
+        .write_all(text.as_bytes());
+    let status = child.wait().unwrap();
+    assert!(
+        status.success() && sent.is_ok(),
+        "write_exe: {}: the child sh failed ({status}; writing the text: {sent:?})",
+        p.display()
+    );
 }
 
 impl Stub {
@@ -447,12 +468,10 @@ fn the_script_prints_its_seven_sections_in_order_each_sorted() {
     )
     .unwrap();
     let sshd = t.path().join("sshd-stub");
-    std::fs::write(
+    write_exe(
         &sshd,
         "#!/bin/sh\nprintf '%s\\n' 'port 22' 'permitrootlogin yes' 'passwordauthentication no' 'pubkeyauthentication yes'\n",
-    )
-    .unwrap();
-    chmod_x(&sshd);
+    );
     std::fs::write(
         etc.join("sudoers"),
         "Defaults\tenv_reset\nDefaults\tsecure_path=\"/usr/local/sbin:/usr/bin\"\n@includedir /etc/sudoers.d\nroot ALL=(ALL) ALL\n",

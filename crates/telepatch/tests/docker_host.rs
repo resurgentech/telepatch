@@ -14,15 +14,13 @@ async fn docker_host_reaches_the_docker_exec_of_the_transport() {
     let d = tempfile::tempdir().unwrap();
     let seen = d.path().join("seen");
     let stub = d.path().join("docker");
-    std::fs::write(
+    telepatch::testing::write_exe(
         &stub,
-        format!(
+        &format!(
             "#!/bin/sh\nprintf '%s\\n' \"${{DOCKER_HOST-<unset>}}\" \"$*\" > '{}'\nexec bash\n",
             seen.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     // SAFETY: the only test in this binary; nothing else reads the
     // environment concurrently.
     unsafe { std::env::set_var("DOCKER_HOST", "unix:///run/tp-docker-vm.test/docker.sock") };

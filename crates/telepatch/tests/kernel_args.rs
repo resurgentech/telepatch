@@ -350,8 +350,7 @@ fn fake(stub: bool, cmdline: Option<&str>) -> Fake {
     if stub {
         let body = format!("#!/bin/sh\necho \"update-grub\" >> '{}'\n", log.display());
         let p = bin.join("update-grub");
-        std::fs::write(&p, body).unwrap();
-        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        telepatch::testing::write_exe(&p, &body);
     }
     Fake { sb, root, bin, log }
 }
@@ -540,7 +539,7 @@ fn a_failing_update_grub_fails_the_op_and_puts_the_file_back() {
     // Left in place, the new file would read as settled on the next run, and
     // update-grub would never run again: grub.cfg would stay stale.
     let f = fake(true, Some(BOOTED));
-    std::fs::write(f.bin.join("update-grub"), "#!/bin/sh\nexit 3\n").unwrap();
+    telepatch::testing::write_exe(&f.bin.join("update-grub"), "#!/bin/sh\nexit 3\n");
     let (h, id) = efi();
     let (r, _) = apply(&f, &h, id);
     assert_eq!(r.rc, 1);
@@ -553,7 +552,7 @@ fn a_failing_update_grub_fails_the_op_and_puts_the_file_back() {
     assert_eq!(r.rc, 1);
     assert_eq!(f.written().as_deref(), Some("# old\n"));
     // update-grub works again: the next run writes and regenerates.
-    std::fs::write(f.bin.join("update-grub"), "#!/bin/sh\nexit 0\n").unwrap();
+    telepatch::testing::write_exe(&f.bin.join("update-grub"), "#!/bin/sh\nexit 0\n");
     let (r, _) = apply(&f, &h, id);
     assert_eq!(r.rc, 0);
     assert!(r.changed);
@@ -692,29 +691,20 @@ fn e2e(cmdline: &str) -> E2e {
     let bin = d.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let real_cat = which("cat").unwrap();
-    std::fs::write(
-        bin.join("cat"),
-        format!(
+    telepatch::testing::write_exe(
+        &bin.join("cat"),
+        &format!(
             "#!/bin/sh\nif [ \"$1\" = /etc/os-release ]; then printf 'ID=ubuntu\\nVERSION_ID=24.04\\n'; exit 0; fi\nexec {} \"$@\"\n",
             real_cat.display()
         ),
-    )
-    .unwrap();
-    std::fs::write(
-        bin.join("update-grub"),
-        format!(
+    );
+    telepatch::testing::write_exe(
+        &bin.join("update-grub"),
+        &format!(
             "#!/bin/sh\necho update-grub >> '{}'\n",
             d.path().join("grub.log").display()
         ),
-    )
-    .unwrap();
-    for t in ["cat", "update-grub"] {
-        std::fs::set_permissions(
-            bin.join(t),
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
-    }
+    );
     E2e { d }
 }
 

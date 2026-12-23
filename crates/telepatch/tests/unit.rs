@@ -179,8 +179,7 @@ fn restart_on_takes_a_unit_handle() {
 // --- the template, by bash ---
 
 fn write_exe(p: &Path, body: &str) {
-    std::fs::write(p, format!("#!/bin/bash\n{body}\n")).unwrap();
-    std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    telepatch::testing::write_exe(p, &format!("#!/bin/bash\n{body}\n"));
 }
 
 /// A `bin` dir with a stub `systemd-analyze`: logs each `verify` call and

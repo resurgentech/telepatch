@@ -132,17 +132,12 @@ while [ $# -gt 0 ]; do
 done
 echo "$name" > "$TP_D/created"
 "#;
-    std::fs::write(bin.join("getent"), getent).unwrap();
-    std::fs::write(bin.join("useradd"), useradd).unwrap();
-    std::fs::write(
-        bin.join("chpasswd"),
+    telepatch::testing::write_exe(&bin.join("getent"), getent);
+    telepatch::testing::write_exe(&bin.join("useradd"), useradd);
+    telepatch::testing::write_exe(
+        &bin.join("chpasswd"),
         "#!/bin/bash\necho chpasswd >> \"$TP_D/log\"\ncat >> \"$TP_D/shadow\"\n",
-    )
-    .unwrap();
-    for n in ["getent", "useradd", "chpasswd"] {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(bin.join(n), std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let out = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
     let pb = Playbook::new("secrets", entry);

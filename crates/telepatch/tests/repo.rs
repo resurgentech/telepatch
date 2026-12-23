@@ -82,8 +82,7 @@ fn stubs(d: &Path) -> PathBuf {
     let w = |name: &str, body: &str| {
         let p = bin.join(name);
         let body = body.replace("@D@", &d.display().to_string());
-        std::fs::write(&p, format!("#!/bin/bash\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        telepatch::testing::write_exe(&p, &format!("#!/bin/bash\n{body}\n"));
     };
     w("curl", CURL);
     w("dpkg", DPKG);
@@ -309,7 +308,10 @@ fn repo_without_curl_errors_clearly_and_installs_nothing() {
             .unwrap_or_else(|| panic!("{t} on PATH"));
         std::os::unix::fs::symlink(found, tools.join(t)).unwrap();
     }
-    std::fs::copy(d.path().join("bin/dpkg"), tools.join("dpkg")).unwrap();
+    telepatch::testing::write_exe(
+        &tools.join("dpkg"),
+        &std::fs::read_to_string(d.path().join("bin/dpkg")).unwrap(),
+    );
     let path = format!("{}", tools.display());
     let h = host(ubuntu());
     let id = h.repo("docker").apt(docker_apt(&h)).id();
@@ -634,7 +636,7 @@ fn repo_probe_dnf() {
 fn repo_probe_with_a_failing_dpkg_reports_nothing() {
     let d = tempfile::tempdir().unwrap();
     let bin = stubs(d.path());
-    std::fs::write(bin.join("dpkg"), "#!/bin/bash\nexit 1\n").unwrap();
+    telepatch::testing::write_exe(&bin.join("dpkg"), "#!/bin/bash\nexit 1\n");
     let h = host(ubuntu());
     let id = h.repo("docker").apt(docker_apt(&h)).id();
     let spec = spec_of(&h, id);

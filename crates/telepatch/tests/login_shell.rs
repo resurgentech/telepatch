@@ -21,9 +21,7 @@ use telepatch::transport::local::LocalTransport;
 use telepatch::{Host, Playbook, PlaybookFuture};
 
 fn write_exe(p: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(p, format!("#!/bin/bash\n{body}\n")).unwrap();
-    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    telepatch::testing::write_exe(p, &format!("#!/bin/bash\n{body}\n"));
 }
 
 /// A temp tree: the fake HOME with its profile, a PATH directory with a

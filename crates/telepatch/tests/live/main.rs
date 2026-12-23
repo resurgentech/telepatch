@@ -144,12 +144,10 @@ async fn missing_container_is_a_limit_not_a_panic() {
     // so this (not ignored) test never reaches a daemon.
     let d = tempfile::tempdir().unwrap();
     let stub = d.path().join("docker");
-    std::fs::write(
+    telepatch::testing::write_exe(
         &stub,
         "#!/bin/sh\necho 'Error response from daemon: No such container: tp-test-no-such-container' >&2\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&stub, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     let s = DockerTransport::new()
         .docker(stub.to_str().unwrap())
         .open("tp-test-no-such-container", &Principal::Root, 1)

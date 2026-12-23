@@ -25,10 +25,10 @@ use telepatch::transport::local::LocalTransport;
 use telepatch::transport::{Limit, Transport};
 use telepatch::{Host, Playbook, PlaybookFuture};
 
+/// A bash stub at `p`, written by the shared writer so this process never
+/// has the file open for writing.
 fn write_exe(p: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(p, format!("#!/bin/bash\n{body}\n")).unwrap();
-    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    telepatch::testing::write_exe(p, &format!("#!/bin/bash\n{body}\n"));
 }
 
 /// The calling user, as `id -un` says.
@@ -533,7 +533,7 @@ async fn another_user_is_sudo_n_iu_u_bash() {
         .env("PATH", &rig.path())
         .sudo(&d.join("bin/sudo-ok").display().to_string());
     let s = t.open("local", &Principal::User("bob".into()), 1).await;
-    assert!(s.limit.is_none(), "{:?}", s.limit);
+    assert!(s.limit.is_none(), "{:?}: {:?}", s.limit, t.message());
     assert_eq!(s.got.len(), 1);
     assert_eq!(s.got[0].user(), "bob");
     assert_eq!(rig.read("sudo_args"), "-n -iu bob bash\n");
@@ -557,7 +557,7 @@ async fn the_root_caller_reaches_another_user_through_sudo_too() {
         .env("PATH", &rig.path())
         .sudo(&d.join("bin/sudo-ok").display().to_string());
     let s = t.open("local", &Principal::User("bob".into()), 1).await;
-    assert!(s.limit.is_none(), "{:?}", s.limit);
+    assert!(s.limit.is_none(), "{:?}: {:?}", s.limit, t.message());
     assert_eq!(rig.read("sudo_args"), "-n -iu bob bash\n");
 }
 

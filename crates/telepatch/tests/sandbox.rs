@@ -94,23 +94,12 @@ if [ -n "$master" ]; then echo $$ > "$cp.pid"; : > "$cp"; exec sleep 100000; fi
 [ -e "$cp" ] || exit 255
 exec bash -c "exec $*"
 "#;
-    std::fs::write(&p, body).unwrap();
-    let ok = Command::new("chmod").arg("755").arg(&p).status().unwrap();
-    assert!(ok.success());
+    telepatch::testing::write_exe(&p, body);
     // `sudo -n -H bash` of a root channel: run it as the current user.
     let sudo = dir.join("sudo");
-    std::fs::write(
+    telepatch::testing::write_exe(
         &sudo,
         "#!/bin/sh\n[ \"$1\" = -n ] && shift; [ \"$1\" = -H ] && shift; exec \"$@\"\n",
-    )
-    .unwrap();
-    assert!(
-        Command::new("chmod")
-            .arg("755")
-            .arg(&sudo)
-            .status()
-            .unwrap()
-            .success()
     );
     p.display().to_string()
 }

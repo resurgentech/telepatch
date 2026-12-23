@@ -479,8 +479,7 @@ if [ "$out" = - ]; then cat "$D/www/$n"; else cp "$D/www/$n" "$out"; fi"#
 }
 
 fn exe(p: &Path, body: &str) {
-    std::fs::write(p, body).unwrap();
-    std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    telepatch::testing::write_exe(p, body);
 }
 
 fn ls(d: &Path) -> Vec<String> {
@@ -1298,7 +1297,10 @@ fn a_binary_release_after_the_pkg_op_that_installs_wget_runs_after_it_through_wg
 fn a_binary_release_with_curl_on_the_host_is_not_split() {
     let e = Env::new();
     let path = e.pm_path();
-    std::fs::copy(e.p("curl.pkg"), e.p("inst/curl")).unwrap();
+    telepatch::testing::write_exe(
+        &e.p("inst/curl"),
+        &std::fs::read_to_string(e.p("curl.pkg")).unwrap(),
+    );
     let v = VC {
         v: e.go_served(Want::Latest),
         curl: true,

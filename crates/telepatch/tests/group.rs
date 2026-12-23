@@ -41,8 +41,7 @@ fn stubs(d: &Path) -> PathBuf {
     std::fs::create_dir_all(&bin).unwrap();
     let w = |name: &str, body: &str| {
         let p = bin.join(name);
-        std::fs::write(&p, format!("#!/bin/bash\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        telepatch::testing::write_exe(&p, &format!("#!/bin/bash\n{body}\n"));
     };
     let g = d.join("groups");
     let l = d.join("log");
@@ -126,11 +125,10 @@ fn group_system_passes_dash_r_and_failure_is_rc() {
     assert_eq!(log(d.path()), "groupadd -r -- docker\n");
     // groupadd failing: rc is its status, nothing created.
     std::fs::remove_file(d.path().join("groups")).unwrap();
-    std::fs::write(
-        d.path().join("bin/groupadd"),
+    telepatch::testing::write_exe(
+        &d.path().join("bin/groupadd"),
         "#!/bin/bash\necho nope >&2\nexit 9\n",
-    )
-    .unwrap();
+    );
     let (_, r) = run_script(&wrapped(&h, id), d.path(), &bin);
     assert_eq!((r.rc, r.changed, r.created), (9, false, false));
 }

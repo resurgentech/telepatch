@@ -179,8 +179,7 @@ mod tests {
         let bin = d.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let f = bin.join("systemctl");
-        std::fs::write(&f, format!("#!/bin/sh\nexit {rc}\n")).unwrap();
-        std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        crate::testing::write_exe(&f, &format!("#!/bin/sh\nexit {rc}\n"));
         format!("{}:/usr/bin:/bin", bin.display())
     }
 

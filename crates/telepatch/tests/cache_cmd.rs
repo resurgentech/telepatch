@@ -100,12 +100,7 @@ fn a_purge_between_prepare_and_the_op_fails_the_op_and_a_rerun_passes() {
          echo \"curl $url\" >> {d}/log\ncp {d}/www/${{url#http://fake/}} \"$out\"\n",
         d = p.display()
     );
-    std::fs::write(p.join("bin/curl"), curl).unwrap();
-    std::fs::set_permissions(
-        p.join("bin/curl"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
+    telepatch::testing::write_exe(&p.join("bin/curl"), &curl);
     let sum = sha256(FILE.as_bytes());
     let target: PathBuf = p.join("out/a.txt");
     let mut v = V {

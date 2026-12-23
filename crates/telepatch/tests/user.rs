@@ -107,8 +107,7 @@ fn stubs(d: &Path) -> PathBuf {
     let w = |name: &str, body: &str| {
         let p = bin.join(name);
         let body = body.replace("@D@", &d.display().to_string());
-        std::fs::write(&p, format!("#!/bin/bash\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        telepatch::testing::write_exe(&p, &format!("#!/bin/bash\n{body}\n"));
     };
     w("getent", GETENT);
     w("id", ID);
@@ -553,15 +552,13 @@ fn user_after_group_op_in_one_run_works() {
     let d = tempfile::tempdir().unwrap();
     let bin = stubs(d.path());
     let p = bin.join("groupadd");
-    std::fs::write(
+    telepatch::testing::write_exe(
         &p,
-        format!(
+        &format!(
             "#!/bin/bash\necho \"${{@: -1}}\" >> {}/groups\n",
             d.path().display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     let (r, out) = go(&pb_for(run_), d.path(), None);
     assert_eq!(
         r.hosts[0].status,

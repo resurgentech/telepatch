@@ -127,8 +127,7 @@ if [ -f "$D/www/$n" ]; then cp "$D/www/$n" "$out"; else echo "curl: (22) 404" >&
 "#
         );
         let p = self.p("bin/curl");
-        std::fs::write(&p, body).unwrap();
-        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        telepatch::testing::write_exe(&p, &body);
     }
     fn cache(&self) -> PathBuf {
         self.p("cache")

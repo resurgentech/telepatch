@@ -39,8 +39,7 @@ fn wrapped(h: &Host<()>, id: NodeId) -> String {
 }
 
 fn write_exe(p: &Path, body: &str) {
-    std::fs::write(p, format!("#!/bin/bash\n{body}\n")).unwrap();
-    std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    telepatch::testing::write_exe(p, &format!("#!/bin/bash\n{body}\n"));
 }
 
 /// A `bin` dir with a fake `systemctl`. State files in `d`: `state` (the

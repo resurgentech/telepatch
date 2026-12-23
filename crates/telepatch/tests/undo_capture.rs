@@ -887,12 +887,7 @@ fn a_mode_only_change_records_the_old_mode_and_saves_no_bytes() {
 fn stub_bin(d: &Path) -> String {
     let bin = d.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("systemd-analyze"), "#!/bin/sh\nexit 0\n").unwrap();
-    std::fs::set_permissions(
-        bin.join("systemd-analyze"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    telepatch::testing::write_exe(&bin.join("systemd-analyze"), "#!/bin/sh\nexit 0\n");
     format!("{}:/usr/bin:/bin", bin.display())
 }
 

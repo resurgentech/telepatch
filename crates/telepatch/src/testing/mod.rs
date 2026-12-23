@@ -172,3 +172,73 @@ pub fn plan_for_playbook<V: serde::de::DeserializeOwned + Default>(
     let vars = crate::vars::load_file_for(playbook, vars_file).unwrap_or_else(|e| panic!("{e}"));
     plan_for(distro, playbook, vars)
 }
+
+/// Write `text` to `path` as a program (mode 755) a test can start at once,
+/// through a child `sh` that has ended before this returns. Panics naming
+/// `path` when the child fails.
+///
+/// Linux will not run a file that any process holds open for writing ("Text
+/// file busy"), and a child that another thread of the test process starts
+/// while the file is open keeps its copy of the open file until its own exec.
+/// So this process never opens `path` for writing: only the child does.
+pub fn write_exe(path: &std::path::Path, text: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg("cat > \"$1\" && chmod 755 \"$1\"")
+        .arg("sh")
+        .arg(path)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("write_exe: {}: starting sh: {e}", path.display()));
+    // The pipe closes at the end of this statement, which ends `cat`. A
+    // child that failed before reading shows as a write error here; its exit
+    // status and its words say why, so the panic waits for them.
+    let sent = child
+        .stdin
+        .take()
+        .expect("write_exe: stdin is piped")
+        .write_all(text.as_bytes());
+    let out = child
+        .wait_with_output()
+        .unwrap_or_else(|e| panic!("write_exe: {}: waiting for sh: {e}", path.display()));
+    assert!(
+        out.status.success() && sent.is_ok(),
+        "write_exe: {}: the child sh failed ({}; writing the text: {sent:?}): {}",
+        path.display(),
+        out.status,
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn write_exe_leaves_a_program_that_runs_when_started_at_once() {
+        let sb = super::sandbox();
+        let path = sb.path().join("greet");
+        let text = "#!/bin/sh\necho \"hello $1\"\n";
+        super::write_exe(&path, text);
+        // Started straight after the write, with nothing in between.
+        let out = std::process::Command::new(&path)
+            .arg("there")
+            .output()
+            .unwrap_or_else(|e| panic!("starting {}: {e}", path.display()));
+        assert!(out.status.success(), "{:?}", out.status);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "hello there\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o755, "{mode:o}");
+    }
+
+    #[test]
+    #[should_panic(expected = "no-such-dir/stub")]
+    fn write_exe_panics_naming_the_path_when_the_child_fails() {
+        let sb = super::sandbox();
+        super::write_exe(&sb.path().join("no-such-dir/stub"), "#!/bin/sh\n");
+    }
+}

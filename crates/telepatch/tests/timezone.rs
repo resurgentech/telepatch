@@ -189,8 +189,7 @@ fn fake(stub: bool) -> Fake {
             log.display()
         );
         let p = bin.join("timedatectl");
-        std::fs::write(&p, body).unwrap();
-        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        telepatch::testing::write_exe(&p, &body);
     }
     Fake { sb, root, bin, log }
 }
@@ -404,7 +403,7 @@ fn a_directory_is_not_a_zone() {
 #[test]
 fn a_failing_timedatectl_fails_the_op() {
     let f = fake(true);
-    std::fs::write(f.bin.join("timedatectl"), "#!/bin/sh\nexit 1\n").unwrap();
+    telepatch::testing::write_exe(&f.bin.join("timedatectl"), "#!/bin/sh\nexit 1\n");
     let h = host("debian");
     let id = h.timezone("Asia/Tokyo").id();
     let (r, _) = run(&f, &h, id, &f.systemd(true));

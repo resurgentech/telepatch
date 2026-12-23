@@ -305,9 +305,7 @@ if [ -f "$D/www/$n" ]; then cp "$D/www/$n" "$out"; else echo "wget: server retur
                 ),
             };
             let p = bin.join(t);
-            std::fs::write(&p, format!("#!/bin/bash\n{body}\n")).unwrap();
-            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .unwrap();
+            telepatch::testing::write_exe(&p, &format!("#!/bin/bash\n{body}\n"));
         }
         bin
     }
@@ -1133,9 +1131,7 @@ esac
         );
         for t in ["dpkg-query", "apt-get", "rpm", "dnf", "yum", "pacman"] {
             let p = pm.join(t);
-            std::fs::write(&p, &body).unwrap();
-            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .unwrap();
+            telepatch::testing::write_exe(&p, &body);
         }
         let farm = self.farm_without(&["curl", "wget"]);
         format!("{}:{}:{}", pm.display(), inst.display(), farm.display())
@@ -1307,7 +1303,10 @@ fn with_curl_on_the_host_the_window_is_not_split() {
     let e = Env::new();
     let path = e.pm_path();
     // curl is already installed (the package and the tool)
-    std::fs::copy(e.p("bin/curl"), e.p("inst/curl")).unwrap();
+    telepatch::testing::write_exe(
+        &e.p("inst/curl"),
+        &std::fs::read_to_string(e.p("bin/curl")).unwrap(),
+    );
     let v = e.c(true);
     let (r, out, evs) = e.go_c(&v, &path);
     assert_eq!(status(&r), &HostStatus::Changed, "{out}\n{}", r.render());
@@ -1562,8 +1561,7 @@ if [ "$n" -le {fail_first} ]; then echo "curl: (7) Failed to connect" >&2; exit 
 cp "$D/www/${{url#http://fake/}}" "$out""#
         );
         let f = bin.join("curl");
-        std::fs::write(&f, format!("#!/bin/bash\n{body}\n")).unwrap();
-        std::fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        telepatch::testing::write_exe(&f, &format!("#!/bin/bash\n{body}\n"));
         format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
     }
 }
@@ -1679,15 +1677,13 @@ fn a_wget_timeout_blocks_as_a_timed_out_download() {
     std::fs::create_dir_all(&bin).unwrap();
     let wget = bin.join("wget");
     // wget's `--timeout=n` bounds a stall; on one it exits 4.
-    std::fs::write(
+    telepatch::testing::write_exe(
         &wget,
-        format!(
+        &format!(
             "#!/bin/bash\necho \"wget $*\" >> {}/log\necho 'failed: Connection timed out.' >&2\nexit 4\n",
             e.d.path().display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&wget, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     let farm = e.farm_without(&["curl", "wget"]);
     let (r, out) = e.go(&v, &format!("{}:{}", bin.display(), farm.display()));
     let HostStatus::Blocked(why) = status(&r) else {
@@ -1946,9 +1942,7 @@ impl Env {
             ),
         ] {
             let p = wrap.join(n);
-            std::fs::write(&p, format!("#!/bin/bash\n{body}\n")).unwrap();
-            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .unwrap();
+            telepatch::testing::write_exe(&p, &format!("#!/bin/bash\n{body}\n"));
         }
         wrap
     }
@@ -1979,16 +1973,13 @@ impl Env {
             std::fs::create_dir_all(&b).unwrap();
             std::fs::create_dir_all(&home).unwrap();
             let g = b.join("getent");
-            std::fs::write(
+            telepatch::testing::write_exe(
                 &g,
-                format!(
+                &format!(
                     "#!/bin/bash\n[ \"$1 $2\" = \"passwd root\" ] || exit 2\necho 'root:x:0:0::{}:/bin/bash'\n",
                     home.display()
                 ),
-            )
-            .unwrap();
-            std::fs::set_permissions(&g, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .unwrap();
+            );
             path = format!("{}:{path}", b.display());
         }
         t = t
@@ -2471,20 +2462,15 @@ exit 0
         );
         for t in ["dpkg-query", "apt-get"] {
             let p = pm.join(t);
-            std::fs::write(&p, &body).unwrap();
-            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .unwrap();
+            telepatch::testing::write_exe(&p, &body);
         }
         // the host reads its os with `cat /etc/os-release`: make it Debian
         {
             let p = pm.join("cat");
-            std::fs::write(
+            telepatch::testing::write_exe(
                 &p,
                 "#!/bin/bash\nif [ \"$1\" = /etc/os-release ]; then printf 'ID=debian\\nVERSION_ID=12\\n'; exit 0; fi\nexec /usr/bin/cat \"$@\"\n",
-            )
-            .unwrap();
-            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-                .unwrap();
+            );
         }
     }
     fn pkgpath(&self) -> Vec<String> {
