@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use tp::check_understanding;
 use tp::classify::{Options, classify_playbook};
-use tp::import;
+use tp::{capture, compare, import};
 
 /// telepatch tooling: understand and port Ansible roles.
 #[derive(Parser)]
@@ -81,12 +81,103 @@ enum Command {
         #[arg(long = "skip-role", value_name = "ROLE", requires = "playbook")]
         skip_roles: Vec<String>,
     },
+    /// Capture what a machine holds, over the person's own ssh: the script
+    /// `tp` carries runs on the machine as root (`sudo -n sh -s`), once for
+    /// the state and once for the versions. Writes `<out>/<side>.state` and
+    /// `<out>/<side>.versions` only when both worked; a failed capture exits
+    /// 1, a bad argument exits 2.
+    Capture {
+        /// The ssh destination (`[user@]host` or an alias of the ssh config).
+        #[arg(long, value_name = "DEST")]
+        host: String,
+        /// An ssh option, `Key=Value`, handed to ssh as `-o`. Repeatable, in
+        /// order; `tp` adds none of its own.
+        #[arg(long = "ssh-option", value_name = "K=V")]
+        ssh_options: Vec<String>,
+        /// Users whose account sections the state capture adds.
+        #[arg(long, value_name = "A,B", value_delimiter = ',')]
+        users: Vec<String>,
+        /// Which machine of the proof this is; it names the files.
+        #[arg(long, value_parser = ["ansible", "telepatch"])]
+        side: String,
+        /// The capture directory (made when missing).
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+    },
+    /// Say whether two captures are the same: `same` or
+    /// `same_except_declared` exit 0, `not_same` or
+    /// `differences_do_not_fit` exit 1, a bad input exits 2. Writes no file.
+    Compare {
+        /// Directory holding ansible.state and telepatch.state, and
+        /// optionally ansible.versions and telepatch.versions.
+        dir: PathBuf,
+        /// The written-down differences: a JSON array of entries, each with
+        /// `why`, optional `distros`, and `adds` and `lacks` lists of
+        /// `{section, line}`.
+        #[arg(long, value_name = "FILE.json")]
+        differences: Option<PathBuf>,
+        /// Distro id of the captured machines; an entry scoped to distros
+        /// applies only when this is one of them.
+        #[arg(long, value_name = "ID")]
+        distro: Option<String>,
+        /// Print the report as one JSON object.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         None => ExitCode::SUCCESS,
+        Some(Command::Capture {
+            host,
+            ssh_options,
+            users,
+            side,
+            out,
+        }) => {
+            let side = side.parse().expect("clap admits only the two sides");
+            match capture::capture(&capture::CaptureRequest {
+                host,
+                ssh_options,
+                users,
+                side,
+                out,
+            }) {
+                Ok(report) => {
+                    print!("{}", report.to_text());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("tp capture: {e}");
+                    ExitCode::from(e.exit_code())
+                }
+            }
+        }
+        Some(Command::Compare {
+            dir,
+            differences,
+            distro,
+            json,
+        }) => match compare::compare(&compare::CompareRequest {
+            dir,
+            differences,
+            distro,
+        }) {
+            Ok(report) => {
+                if json {
+                    println!("{}", report.to_json());
+                } else {
+                    print!("{}", report.to_text());
+                }
+                ExitCode::from(report.exit_code())
+            }
+            Err(e) => {
+                eprintln!("tp compare: {e}");
+                ExitCode::from(2)
+            }
+        },
         Some(Command::CheckUnderstanding {
             doc,
             require_feedback,

@@ -207,6 +207,30 @@ import-diff:
     done
     exit 0
 
+# Not a gate. Compares every saved capture pair under <captures> both ways,
+# the Rust comparison and the shell one (on a temporary copy), and fails if
+# any pair gets two answers; one line per pair, then the totals. A pair is a
+# directory holding ansible.state and telepatch.state; its case is its name
+# without a trailing -<distro>, and its differences text is <case>.txt in the
+# first <differences> directory that has one. With no pair under <captures>
+# it fails naming the directory. The translated JSON files are left under
+# target/compare-proof/. Paths are taken from where just was run.
+[positional-arguments]
+compare-proof captures *differences:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{quote(invocation_directory())}}
+    abs() { case $1 in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac; }
+    captures=$(abs "$1")
+    shift
+    differences=""
+    for d in "$@"; do differences+="$(abs "$d")"$'\n'; done
+    cd {{quote(justfile_directory())}}
+    TP_COMPARE_PROOF_CAPTURES=$captures \
+    TP_COMPARE_PROOF_DIFFERENCES=$differences \
+    TP_COMPARE_PROOF_OUT=$PWD/target/compare-proof \
+        cargo test -q -p tp --test compare_bash -- --ignored --exact compare_proof --nocapture
+
 # T124: record the real stage, cache, run dir and every mount point's
 # `.telepatch` before and after `cargo test --workspace` here and `cargo
 # test --workspace` in ../tp_roles and `cargo test` in ../tp_basic; fail on any difference. Read-only.

@@ -146,6 +146,7 @@ nav.toc a:hover { text-decoration: underline; }
     <li><a href="#transactions">Roles as transactions</a></li>
     <li><a href="#errors">Error handling</a></li>
     <li><a href="#semantics">Semantics to pin down</a></li>
+    <li><a href="#compare">Proving a port: tp compare</a></li>
     <li><a href="#later">Later: speculation</a></li>
     <li><a href="#prototype">What to prototype first</a></li>
   </ol>
@@ -1758,6 +1759,51 @@ h.assert(info.exists, format!(<span class="w">"zsh: {u} has no account"</span>))
   <div><h4>Explicit barriers stay</h4><p><code>barrier()</code> is an edge from everything before to everything after on that host. It is the escape hatch when effects are too coarse to express an ordering, and it is also what "don't merge these two apt calls" looks like.</p></div>
   <div><h4>Within-host order is trace order</h4><p>Version one reorders nothing on a host except merge-hoisting. Hosts run fully in parallel. Reordering unrelated ops on one host comes later, once declared effects have earned trust.</p></div>
 </div>
+</section>
+
+<section class="prose" id="compare">
+<h2>Proving a port: <code>tp compare</code></h2>
+<p>A port is proved by running Ansible on one machine and the port on another, capturing what each machine holds, and comparing the two captures. <code>tp compare</code> is the comparison. It needs no machine: it reads files and answers.</p>
+<p class="status">Status: <strong>built</strong>: <code>tp::compare</code>, <code>tp compare</code>. The comparison under <code>scripts/harness/</code> stays for its callers; this one keeps its rules.</p>
+<pre><code>$ tp compare &lt;dir&gt; [--differences &lt;file.json&gt;] [--distro &lt;id&gt;] [--json]</code></pre>
+<p><code>&lt;dir&gt;</code> holds <code>ansible.state</code> and <code>telepatch.state</code>, and may hold <code>ansible.versions</code> and <code>telepatch.versions</code>. The command writes no file. It is one function, <code>tp::compare::compare(&amp;CompareRequest) -&gt; Result&lt;CompareReport, CompareError&gt;</code>, that prints nothing and reads no terminal; the CLI parses its arguments into the request and prints the report. Request and report convert to and from JSON.</p>
+<h3>The capture</h3>
+<p>A capture is sections. A header line <code>== &lt;name&gt; ==</code> starts a section, and its lines run to the next header. Lines before the first header belong to no section and are kept. Most sections are in C (byte) order. The apt sources section is in file order: <code>-- &lt;path&gt;</code> header lines in C order of path, each followed by that file's lines. The versions captures have the same shape with versions in the lines. Two captures are the same when their bytes are equal.</p>
+<h3>Taking a capture: <code>tp capture</code></h3>
+<p class="status">Status: <strong>built</strong>: <code>tp::capture</code>, <code>tp capture</code>. The script's copy under <code>scripts/harness/</code> stays for its callers; a test keeps the two byte-identical.</p>
+<pre><code>$ tp capture --host &lt;dest&gt; [--ssh-option K=V]... [--users a,b] --side ansible|telepatch --out &lt;dir&gt;</code></pre>
+<p>The capture is a POSIX sh script, <code>image-state.sh</code>, that runs on the captured machine as root. <code>tp</code> carries it, embedded at build time, and sends it on the stdin of the person's own <code>ssh</code>; nothing is installed on the machine, and the machine needs <code>sh</code> and <code>sudo -n</code> for the ssh user. It runs ssh twice, the state then the versions:</p>
+<pre><code>ssh -T -o &lt;option&gt;... &lt;dest&gt; 'sudo -n sh -s -- --users a,b'   # the state; no arguments without --users
+ssh -T -o &lt;option&gt;... &lt;dest&gt; 'sudo -n sh -s -- --versions'    # the versions, never with --users</code></pre>
+<p><code>tp</code> adds no ssh option of its own: each <code>--ssh-option</code> becomes one <code>-o</code>, in order. Only when both runs exit 0 and both outputs have a <code>== packages ==</code> line does it write <code>&lt;dir&gt;/&lt;side&gt;.state</code> and <code>&lt;dir&gt;/&lt;side&gt;.versions</code>, the layout <code>tp compare</code> reads, each to a temporary name and then renamed; <code>&lt;dir&gt;</code> is made when missing. A failed ssh or an output that is not a capture exits 1 and writes no file, so an earlier capture in <code>&lt;dir&gt;</code> stays as it was. A <code>--ssh-option</code> that is not <code>Key=Value</code>, a user name that is not a plain name (<code>[A-Za-z0-9._-]</code>, not starting with <code>-</code>; it goes into the remote command), or a destination that starts with <code>-</code> exits 2 before ssh runs. It is one function, <code>tp::capture::capture(&amp;CaptureRequest) -&gt; Result&lt;CaptureReport, CaptureError&gt;</code>, that prints nothing; the CLI prints one <code>captured &lt;path&gt; (N lines)</code> line per file. Request and report convert to and from JSON.</p>
+<h3>Written-down differences</h3>
+<p>A difference someone agreed to is written down with its reason, in a JSON array:</p>
+<pre><code>[
+  {
+    "why": "telepatch installs awk, which the Ansible role leaves to the image",
+    "distros": ["rockylinux9", "rockylinux10"],
+    "adds": [{"section": "packages", "line": "awk amd64"}],
+    "lacks": [{"section": "packages", "line": "zsh amd64"}]
+  }
+]</code></pre>
+<ul>
+  <li><code>why</code> is required and not empty. <code>adds</code> lists lines the telepatch machine has and the Ansible machine does not; <code>lacks</code>, lines it lacks. An entry has at least one of the two.</li>
+  <li><code>distros</code> is optional: not empty, each member <code>[a-z0-9]+</code>. A scoped entry applies only when <code>--distro</code> is one of its distros. On another distro, or with no <code>--distro</code>, it is skipped and not checked.</li>
+  <li>An unknown key, a missing or empty <code>why</code>, a bad <code>distros</code>, or an entry with neither <code>adds</code> nor <code>lacks</code> is refused, naming the entry by its place from 1 and its <code>why</code>. A refusal exits 2, whatever the distro.</li>
+</ul>
+<p>Every line of every entry that applies is applied to the Ansible capture before the comparison, one line at a time. A line whose section the Ansible capture does not have does not fit. Nor does a <code>lacks</code> line that is not in its section; that check reads from the section's header to the next line that starts with <code>== </code>, and counts no occurrences. Every line that does not fit is reported, and the lines that fit are still applied. In each section the removals come first: a <code>lacks</code> line removes one occurrence. Then, if the section is sorted, the added lines are merged in C order. If it is not, each added <code>-- &lt;path&gt;</code> block is placed by its header (an existing block first on a tie), the section's lines before any header stay first, and added lines before any added header go at its end. The applied capture is rebuilt line by line, so every line ends with a newline. When no line applied and none failed to fit, the Ansible capture is compared as it is. A difference nobody wrote down still fails.</p>
+<h3>Verdicts and exit codes</h3>
+<table>
+  <thead><tr><th>verdict</th><th>exit</th><th>the text face</th></tr></thead>
+  <tbody>
+    <tr><td><code>same</code></td><td>0</td><td><code>Same.</code></td></tr>
+    <tr><td><code>same_except_declared</code></td><td>0</td><td><code>Same, except N difference(s) already written down.</code>, then each <code>why</code> with its lines. N counts the entries that applied; <code>applied_lines</code> in the report counts their lines.</td></tr>
+    <tr><td><code>not_same</code></td><td>1</td><td><code>Not the same.</code>, then a unified diff of the Ansible side, differences applied, against <code>telepatch.state</code>.</td></tr>
+    <tr><td><code>differences_do_not_fit</code></td><td>1</td><td><code>Not the same.</code>, then every line of the file that does not fit. No diff is made.</td></tr>
+    <tr><td>a usage error, an unreadable or malformed input</td><td>2</td><td>one message on stderr</td></tr>
+  </tbody>
+</table>
+<p>When both versions captures are there they are diffed and reported apart. They never change the verdict. <code>--json</code> prints the report as one object: <code>verdict</code>, <code>applied</code> (each entry that applied: its place, its <code>why</code> and its lines that applied), <code>applied_lines</code>, <code>problems</code>, <code>intended_state</code> (the Ansible capture with the differences applied, when a file was given), <code>diff</code> and <code>versions</code>.</p>
 </section>
 
 <section class="prose" id="later">

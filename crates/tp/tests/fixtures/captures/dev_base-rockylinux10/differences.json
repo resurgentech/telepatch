@@ -1,0 +1,53 @@
+[
+  {
+    "why": "dev_common installs mise system-wide and just through it; the Ansible original has neither (2026-11-03).",
+    "adds": [
+      {
+        "section": "/usr/local/bin",
+        "line": "mise"
+      },
+      {
+        "section": "mise",
+        "line": "shim just"
+      },
+      {
+        "section": "mise",
+        "line": "tool just"
+      },
+      {
+        "section": "mise",
+        "line": "config [tools]"
+      },
+      {
+        "section": "mise",
+        "line": "config just = \"latest\""
+      },
+      {
+        "section": "mise",
+        "line": "profile.d mise.sh"
+      }
+    ]
+  },
+  {
+    "why": "A bug fixed in the port (2026-11-04): on the RedHat family and Amazon the YAML asked pip for pyaml (a YAML pretty-printer, not PyYAML); the port asks for PyYAML as the Debian and Arch branches do. PyYAML is on both sides, so only pyaml and its /usr/local/bin/pyaml script are missing.",
+    "distros": [
+      "fedora43",
+      "fedora44",
+      "rockylinux9",
+      "rockylinux10",
+      "almalinux9",
+      "almalinux10",
+      "amazonlinux2023"
+    ],
+    "lacks": [
+      {
+        "section": "pip",
+        "line": "pyaml"
+      },
+      {
+        "section": "/usr/local/bin",
+        "line": "pyaml"
+      }
+    ]
+  }
+]
