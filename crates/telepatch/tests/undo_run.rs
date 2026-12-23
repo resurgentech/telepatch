@@ -82,8 +82,9 @@ export TP_STUB_CHAN=$$
 log="$d/chan-$$.in"
 printf '# remote: %s\n' "$*" > "$log"
 mkfifo "$log.fifo"
-tee -a "$log" <&0 >"$log.fifo" 2>/dev/null &
-exec bash -c "exec $*" <"$log.fifo"
+exec 3<&0
+tee -a "$log" <&3 >"$log.fifo" 2>/dev/null &
+exec bash -c "exec $*" <"$log.fifo" 3<&-
 "#;
 
 /// The first `id -u` of a channel (the transport's, to decide on sudo)

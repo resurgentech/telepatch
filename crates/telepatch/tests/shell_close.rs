@@ -77,7 +77,7 @@ async fn a_shell_that_ignores_stdin_hits_the_bound_and_is_killed() {
     let argv: Vec<String> = vec![
         "sh".into(),
         "-c".into(),
-        format!("trap '' TERM HUP; {{ cat; exec sleep {nap}; }} | bash & wait"),
+        format!("trap '' TERM HUP; exec 3<&0; {{ cat <&3; exec sleep {nap}; }} | bash & wait"),
     ];
     let mut sh = Shell::spawn(&argv, &[], "root").await.unwrap();
     assert_eq!(sh.argv0(), "sh");

@@ -4519,7 +4519,7 @@ mod watchdog_tests {
         let argv = |script: String| vec!["sh".to_string(), "-c".to_string(), script];
         let mut stuck = Shell::spawn(
             &argv(format!(
-                "trap '' TERM HUP; {{ cat; exec sleep {nap}; }} | bash & wait"
+                "trap '' TERM HUP; exec 3<&0; {{ cat <&3; exec sleep {nap}; }} | bash & wait"
             )),
             &[],
             "root",
