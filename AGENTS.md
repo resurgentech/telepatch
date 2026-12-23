@@ -67,6 +67,9 @@ the small-change lane in the orch plugin's `docs/ROLES.md`.
      checks the note.
    - Local tests go through `telepatch::testing::sandbox()`.
      `.cargo/config.toml` makes every test process refuse a real path.
+   - A test that writes a program it will run writes it with
+     `telepatch::testing::write_exe`, never from the test process. A file
+     that is open for writing anywhere cannot be run.
    - `docs/LOG.md`, `ROADMAP.md`, and `docs/reports/` stay on this
      workstation and are never committed.
    - A secret value does not go in the repo, the roadmap, a report, or
