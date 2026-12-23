@@ -5,16 +5,15 @@
 - `docs/execution-model.html`: the design note. Read it before changing
   anything; it is the contract for the engine, the primitives and the
   shell transport.
-- `crates/` (to come): `telepatch` (engine: trace, resolver, optimizer,
-  executor, shell pool, transports, primitives), `telepatch-macros`
-  (`sh!`, `#[role]`), `tp` (CLI and the conversion tool).
-- `.claude/skills/` (to come): the `ansible-port` skill.
-- Shared roles live in the sibling repo `../tp_roles` (the library
-  `tp-roles-base`, with its test companion); sites and their playbooks
-  live in `../tp_basic`, and private sites live in their own repos; each
-  depends on the library and on these crates. This
-  repo never holds a real playbook; test playbooks live under the
-  crates' tests.
+- `docs/user-experience.html`: the end state a person and an agent see.
+  It is not a build queue.
+- `crates/`: `telepatch` (engine: trace, resolver, optimizer, executor,
+  shell pool, transports, primitives), `telepatch-macros` (`sh!`,
+  `#[role]`), `telepatch-openbao`, `tp` (CLI and the conversion tool).
+- `.claude/skills/ansible-port/`: the `ansible-port` skill.
+- This repo holds the engine and `tp`. It holds no real playbook and no
+  inventory with real addresses. A committed example uses placeholders.
+  Test playbooks live under the crates' tests.
 - Everyday tooling: `cargo test --workspace`; `just` recipes as they
   appear.
 
@@ -51,8 +50,14 @@ the small-change lane in the orch plugin's `docs/ROLES.md`.
    works.
 6. **Secrets** never go in the repo, the roadmap, the reports or the
    log.
-7. Project rules: add this project's own here (contracts, style,
-   deploy).
+7. **Project rules.**
+   - The gate is `cargo test --workspace`.
+   - `docs/LOG.md`, `ROADMAP.md`, and `docs/reports/` stay on this
+     workstation and are never committed.
+   - A secret value does not go in the repo, the roadmap, a report, or
+     the log.
+   - Rules about other repositories, machines, or the lab do not go in
+     this repo.
 
 ## Where to look
 

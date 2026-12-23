@@ -1479,10 +1479,10 @@ h.file("/etc/sudoers")
 <p>Decided against, for now or for good.</p>
 <ul>
   <li>Held: per-user systemd services. <code>s.svc(..)</code> on an <code>as_user</code> scope stays a trace error.</li>
-  <li>Out: the Concourse roles are not ported.</li>
+  <li>Out for now: a page that watches a run. The terminal is the product.</li>
   <li>Container builds keep their upgrade and cleanup lines in the Dockerfile.</li>
 </ul>
-<p>Not decided, and not planned: six proposals the review did not rule on. Nothing in the engine builds them and no entry above depends on them. A role that needs one today uses an author-defined resource, or the warned <code>sh!</code> under its <code>HACK(..)</code> comment.</p>
+<p>Not built yet. A port adds one of these when it needs it. Until then a role uses an author-defined resource, or the warned <code>sh!</code> under its <code>HACK(..)</code> comment.</p>
 <ul>
   <li>mounts and filesystems</li>
   <li>firewall</li>

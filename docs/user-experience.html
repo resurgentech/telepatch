@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The telepatch a person feels</title>
+<meta name="description" content="The end state of telepatch: one command, a file you can read aloud, a plan in sentences, a live view of the hosts that are still working, and the same run as data for an agent.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #f3f5f4;
+  --panel: #ffffff;
+  --ink: #17211f;
+  --muted: #5d6b68;
+  --rule: #d3dbd8;
+  --accent: #0e6a5b;
+  --accent-wash: #dcefe9;
+  --priv: #96500f;
+  --priv-wash: #f6e9d8;
+  --code-bg: #eef2f1;
+  --term: #101614;
+  --term-ink: #d7e4e0;
+  --term-dim: #7f948e;
+  --term-ok: #8fd9c4;
+  --term-chg: #e3a45c;
+  --term-bad: #f0a8a0;
+  --display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111716; --panel: #19211f; --ink: #e4ebe9; --muted: #96a5a1; --rule: #2d3936;
+    --accent: #5cc9b3; --accent-wash: #173630; --priv: #e3a45c; --priv-wash: #3a2a17;
+    --code-bg: #141b1a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: var(--body); font-size: 17px; line-height: 1.55;
+}
+main { max-width: 820px; margin: 0 auto; padding: 48px 22px 96px; display: flex; flex-direction: column; gap: 52px; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: 42px; letter-spacing: -0.015em; }
+h2 { font-size: 28px; }
+h3 { font-size: 19px; }
+p { margin: 0; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, pre, .mono { font-family: var(--mono); }
+code { background: var(--code-bg); padding: 1px 5px; border-radius: 3px; font-size: 0.86em; }
+pre code { background: none; padding: 0; font-size: 1em; }
+section { display: flex; flex-direction: column; gap: 16px; }
+header { display: flex; flex-direction: column; gap: 14px; }
+.lede { font-size: 19px; color: var(--muted); }
+.status {
+  display: inline-flex; align-self: flex-start; align-items: center;
+  font-family: var(--mono); font-size: 12.5px; letter-spacing: 0.01em;
+  border: 1px solid var(--accent); color: var(--accent); background: var(--accent-wash);
+  padding: 4px 10px; border-radius: 3px;
+}
+nav { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; padding-top: 8px; border-top: 1px solid var(--rule); }
+.principles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.principle { background: var(--panel); border: 1px solid var(--rule); border-top: 3px solid var(--accent); padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.principle b { font-family: var(--display); font-size: 17px; font-weight: 600; }
+.principle span { color: var(--muted); font-size: 14.5px; }
+.note {
+  background: var(--panel); border: 1px solid var(--rule); border-left: 3px solid var(--priv);
+  padding: 12px 16px; color: var(--ink); font-size: 15.5px;
+}
+.note b { font-family: var(--display); font-weight: 600; }
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+figcaption { color: var(--muted); font-size: 14px; }
+.term {
+  background: var(--term); color: var(--term-ink); border-radius: 6px;
+  padding: 14px 16px; overflow-x: auto; font-family: var(--mono); font-size: 13px;
+  line-height: 1.55; white-space: pre;
+}
+.term .dim { color: var(--term-dim); }
+.term .ok { color: var(--term-ok); }
+.term .chg { color: var(--term-chg); }
+.term .bad { color: var(--term-bad); }
+.src {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.5;
+}
+.src code { background: none; padding: 0; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pair figure { min-width: 0; }
+.steps { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.steps li { background: var(--panel); border: 1px solid var(--rule); padding: 12px 16px; display: flex; flex-direction: column; gap: 4px; }
+.steps b { font-family: var(--display); font-size: 17px; font-weight: 600; }
+.steps span { color: var(--muted); font-size: 15px; }
+.term.live { white-space: normal; display: flex; flex-direction: column; min-height: 24em; }
+.term.live div { white-space: pre; min-height: 1.55em; }
+@media (max-width: 720px) {
+  h1 { font-size: 32px; }
+  .principles, .pair { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <span class="status">The end state · not a build queue</span>
+  <h1>The telepatch a person feels</h1>
+  <p class="lede">Someone writes a short description of a machine. The tool shows them the change in their own words, before it touches anything. They apply it. They run it again, and the second run is empty. They believe the empty run.</p>
+  <nav aria-label="Sections">
+    <a href="#standard">The standard</a>
+    <a href="#tp">One tp</a>
+    <a href="#file">The file</a>
+    <a href="#moments">Three moments</a>
+    <a href="#live">Live output</a>
+    <a href="#fail">When it fails</a>
+    <a href="#again">The second run</a>
+    <a href="#match">Match</a>
+    <a href="#agent">For an agent</a>
+  </nav>
+</header>
+
+<section id="standard">
+  <h2>The standard</h2>
+  <p>The bar is a Hashimoto tool. Vagrant is a file and <code>vagrant up</code>. Terraform is a file, a plan you can read, and an apply that does that plan. Ghostty ships defaults so right that the config file can stay empty. Telepatch is that feeling, pointed at machines.</p>
+  <div class="principles">
+    <div class="principle"><b>The file is the product.</b><span>A person reads it aloud and knows the machine. The verbs are few. The machinery does not appear in the lines they type.</span></div>
+    <div class="principle"><b>The preview is the apply.</b><span>What they were shown is what happens. The preview needs no machine when the question is “what does this ask for,” and it needs the machine when the question is “what would change here.”</span></div>
+    <div class="principle"><b>The empty second run is the promise.</b><span>Converged means idle. The table is zeros. Silence is the success message.</span></div>
+    <div class="principle"><b>A failure teaches.</b><span>It names the host, the role, the thing it was doing, and where the host stopped. The person knows the next command.</span></div>
+    <div class="principle"><b>Defaults are the product.</b><span>Packages from five roles become one install. One SSH connection. Secrets never printed. The person does not configure any of that.</span></div>
+    <div class="principle"><b>One door, then the power.</b><span>The first file is a dozen lines. Inventory, serial, reboots, and per-user work show up in the same language when the machine needs them.</span></div>
+  </div>
+</section>
+
+<section id="tp">
+  <h2>One tp</h2>
+  <p>The command is <code>tp</code>. It finds the site you are in, builds it when the source is newer than the binary, and runs it. <code>tp plan</code> in a development site and <code>tp plan</code> in the lab site are the same command. A person does not type <code>cargo</code>, and does not type the site binary’s name, to see a result.</p>
+  <p>A first project is two commands and a plan, with no machine in the room.</p>
+  <figure>
+    <div class="term"><span class="dim">$</span> tp new hello
+<span class="dim">$</span> cd hello
+<span class="dim">$</span> tp plan hello --distro ubuntu2404
+
+ubuntu 24.04
+  <span class="chg">hello</span>   pkg tmux   <span class="chg">install</span>
+
+1 package install. No host contacted.</div>
+    <figcaption><code>tp new</code> writes a small crate: one role, one playbook, a dependency on telepatch. The first plan is a debug build, so the sitting is not a release compile.</figcaption>
+  </figure>
+  <p>An existing site is the same command. <code>tp</code> walks up from the current directory for a project that depends on telepatch. <code>-C</code> starts that walk in another directory. The arguments after <code>plan</code> or <code>run</code> pass straight through.</p>
+  <div class="pair">
+    <figure>
+      <div class="term"><span class="dim">$</span> cd tp_basic
+<span class="dim">$</span> tp plan dev_desktop --distro rockylinux10</div>
+      <figcaption>Builds that site’s binary if the source changed, then runs its plan.</figcaption>
+    </figure>
+    <figure>
+      <div class="term"><span class="dim">$</span> tp -C tp_labtwo run labtwo \
+    --inventory inventories/labtwo.local.toml \
+    --vars vars/labtwo.toml</div>
+      <figcaption>The same <code>tp</code>, pointed at the lab.</figcaption>
+    </figure>
+  </div>
+  <p><code>tp import</code> and <code>tp classify</code> are commands of this same program. One install is the porter and the thing that builds and runs a site. <code>tp build</code> is the separate step that produces the static binary you copy onto a machine or into an image. Day to day, <code>tp plan</code> and <code>tp run</code> use a debug build.</p>
+  <p>A person changing a machine depends on telepatch the way any other crate does. A patch that points a site at a local engine checkout is for changing the engine. <code>tp new</code> does not write one. The roles library is a dependency in the same file.</p>
+  <div class="note"><b>On the machine.</b> The binary you copy over is the site’s binary. The machine does not have <code>tp</code> installed. Nothing else is installed on it either. SSH is the person’s own <code>ssh</code>.</div>
+</section>
+
+<section id="file">
+  <h2>The file</h2>
+  <p>A role reads as what the machine should be. The trace, the future, and the result type do not appear in the file. A role with settings takes them as an argument. The example on the front page is a role that runs.</p>
+  <figure>
+    <pre class="src"><code>#[role]
+fn tmux(h: &amp;Host) {
+    match h.os.family {
+        Debian | Arch =&gt; h.pkg(["tmux", "tmuxp"]),
+        _ =&gt; h.pkg(["tmux"]),
+    }
+}</code></pre>
+    <figcaption>The whole role. The file starts here. Notes about where it came from live beside it, in the port record.</figcaption>
+  </figure>
+  <p>A playbook is those calls, in order. Vars are a TOML section the role owns. An inventory is groups of <code>user@host</code>. A secret is a reference in that file, and every view prints it as <code>&lt;secret&gt;</code>: the plan, the diff, the live lines, the JSON, and the log.</p>
+  <div class="pair">
+    <figure>
+      <pre class="src"><code>[admin_users]
+names = ["bot", "tpdev"]
+
+[docker]
+users = ["bot"]</code></pre>
+      <figcaption>Vars. One section, the role’s own.</figcaption>
+    </figure>
+    <figure>
+      <pre class="src"><code>[groups.servers]
+hosts = ["ubuntu@web-01", "ubuntu@web-02"]
+
+[groups.gpu_servers]
+hosts = ["ubuntu@gpu-01"]</code></pre>
+      <figcaption>Inventory.</figcaption>
+    </figure>
+  </div>
+  <p>Rust stays the language. A wrong package name, two ops that want different things of one file, and a role called with the wrong vars are errors before a host is opened. When the file changes shape, it changes. The compiler is how callers move.</p>
+</section>
+
+<section id="moments">
+  <h2>The three moments</h2>
+  <p>A person learns three questions. <code>plan</code> needs no machine. <code>run --check</code> contacts the host and changes nothing. <code>run</code> does it. The answer to each is sentences. The shell that will be sent is there when someone asks for it.</p>
+  <h3>What does this ask for?</h3>
+  <figure>
+    <div class="term"><span class="dim">$</span> tp plan dev_desktop --distro ubuntu2404
+
+ubuntu 24.04
+  <span class="chg">tmux</span>   pkg tmux, tmuxp   <span class="chg">install</span>
+
+1 package install. No host contacted.</div>
+    <figcaption>After the merges. Five roles that install packages are one package line. The order is stable, so a second plan diffs cleanly against the first.</figcaption>
+  </figure>
+  <h3>What would change on this host?</h3>
+  <figure>
+    <div class="term"><span class="dim">web1</span>  file /etc/sudoers.d/90-admin   <span class="chg">will create</span>
+<span class="dim">web1</span>  pkg tmux, tmuxp                    <span class="chg">will install</span>
+<span class="dim">web1</span>  svc docker.service                 <span class="ok">ok</span>
+
+<span class="dim">[prepare]</span> 2 will change, 14 ok
+<span class="dim">exit 2</span></div>
+    <figcaption>Exit 0, nothing to do. Exit 2, something would change. Exit 1, the host was not touched. <code>--diff</code> adds a unified diff, and none for a secret file.</figcaption>
+  </figure>
+  <h3>Do it.</h3>
+  <p>Apply uses the same words as the check. At the end, the table.</p>
+  <figure>
+    <div class="term">HOST  STATUS   OK CHANGED FAILED
+web1  <span class="chg">changed</span>   14       2      0</div>
+  </figure>
+</section>
+
+<section id="live">
+  <h2>Live output</h2>
+  <p>While a run is going, you watch the hosts that are still working. Each of those has a heading and a few lines under it: one line per finished step, and the running step left open, with a clock and the last of its output. The clock climbs for as long as the work is moving. A host that finishes gives those lines back and sits on one line. The slow host keeps its place, so you can see that it is still going after the others have folded. A step that sits still is a stuck step.</p>
+  <figure>
+    <div class="term live" id="demo-live" aria-hidden="true"></div>
+    <figcaption>Three hosts. The first to finish folds to one line. The next folds. The one on the slower download keeps its heading, its finished steps, and the clock. When it finishes, the run is three lines. The box stays the same height, so the space given back is visible.</figcaption>
+  </figure>
+  <p>The lines during the run and the table at the end use the same words: host, role, subject, changed or ok, and how long. Several hosts do not mix their output together.</p>
+</section>
+
+<section id="fail">
+  <h2>When it fails</h2>
+  <p>A host that cannot finish is never started. The report names the step that would have failed. The status is blocked.</p>
+  <p>A host that was touched, and then a step failed, stops there. The line names the role, the subject, the exit code, and the tail. Earlier steps on that host are applied. Later ones did not run. The next run probes and continues, and the report says so.</p>
+  <figure>
+    <div class="term"><span class="dim">web1</span>  rust_build  pkg cargo-deb   <span class="bad">FAILED rc=100</span>   12s
+<span class="dim">web1 |</span> error: could not compile
+
+web1 stopped in rust_build. Earlier steps on web1 are applied.
+The next run probes and continues.
+
+HOST  STATUS  OK CHANGED FAILED  DETAIL
+web1  <span class="bad">failed</span>   4       2      1  role rust_build: pkg cargo-deb (rc 100)</div>
+  </figure>
+  <p>A failure includes the next command. A reboot the tool will not do says to reboot the machine and run again. There is no question on stdin. A destructive command prints what it would do, and does it only with a flag.</p>
+</section>
+
+<section id="again">
+  <h2>The second run</h2>
+  <p>The same command again. Each step probes. Nothing is sent that the host already has. The table is the result.</p>
+  <figure>
+    <div class="term">HOST  STATUS  OK CHANGED FAILED
+web1  <span class="ok">ok</span>      16       0      0</div>
+    <figcaption>Zero in the changed column is the product. A person sees it on their own host, in the first hour, on a playbook of one role.</figcaption>
+  </figure>
+</section>
+
+<section id="match">
+  <h2>Match</h2>
+  <p><code>tp match</code> builds a fresh machine both ways and answers in one of three shapes. Same. Same, except for a difference already written down. Not the same. The written-down differences are said in words.</p>
+  <div class="pair">
+    <figure>
+      <div class="term"><span class="dim">$</span> tp match tmux --distro ubuntu2404
+
+tmux on Ubuntu 24.04
+Fresh machine, built both ways.
+
+  ansible      tmux, tmuxp
+  telepatch    tmux, tmuxp
+
+<span class="ok">Same.</span></div>
+    </figure>
+    <figure>
+      <div class="term"><span class="dim">$</span> tp match cuda --distro ubuntu2404
+
+cuda on Ubuntu 24.04
+Fresh machine, built both ways.
+
+<span class="ok">Same, except 1 difference already written down.</span>
+  apt source, nvidia container toolkit
+    ansible     nvidia-container-toolkit.list
+    telepatch   nvidia-container-toolkit.sources
+    same repository, written as a sources file
+
+Nothing else differs.</div>
+    </figure>
+  </div>
+  <figure>
+    <div class="term"><span class="dim">$</span> tp match tmux --distro rockylinux9
+
+tmux on Rocky Linux 9
+
+<span class="bad">Not the same.</span> This difference is not written down.
+
+  ansible      failed: apt-get: command not found
+  telepatch    installed tmux
+
+tmuxp is not packaged on Rocky. Ansible calls apt anyway and the
+host fails. The port installs tmux alone. If that is still what
+you want, write it down with the other agreed differences.</div>
+    <figcaption>A difference that was never written down does not pass. The command says what you would be agreeing to.</figcaption>
+  </figure>
+</section>
+
+<section id="agent">
+  <h2>For an agent</h2>
+  <p>An agent uses the same commands. On a terminal, the run is the live view. When stdout is a pipe, the run is one JSON object per line, and the cursor does not move. <code>--json</code> forces the data face even on a terminal. The last object is the whole result.</p>
+  <figure>
+    <div class="term"><span class="dim">$</span> tp run dev_desktop --host ubuntu@web1 --check --json
+{"ev":"will_change","host":"web1","role":"tmux","op":"pkg tmux, tmuxp"}
+{"ev":"will_change","host":"web1","role":"admin_users","op":"file /etc/sudoers.d/90-admin"}
+{"ev":"check","exit":2,"will_change":2,"ok":14,"blocked":0}</div>
+    <figcaption>The exit code and the last line agree. A secret is <code>&lt;secret&gt;</code> here too, with no diff.</figcaption>
+  </figure>
+  <p>The agent’s loop is the three moments, in data. <code>tp plan --json</code> returns the sentences, in a stable order, with no timestamps and no shell script. <code>tp run --check --json</code> is exit 0, 2, or 1. After an apply, the last line is the table. A second run whose last line says <code>"changed": 0</code> is the empty run.</p>
+  <figure>
+    <div class="term">{"ev":"run","exit":0,"hosts":[
+  {"name":"web1","status":"ok","ok":16,"changed":0,"failed":0}
+]}</div>
+  </figure>
+  <p>Each command is one function. It takes one struct and returns one struct. Both convert to and from JSON, and the request prints the JSON Schema of its fields. The CLI parses arguments into the request and prints the report. A wrapper deserializes a tool’s arguments into the same request, calls the same function, and returns the same report. That is what makes the library fit MCP. <code>tp</code> does not speak the protocol.</p>
+  <figure>
+    <pre class="src"><code>fn check(req: CheckRequest) -&gt; Result&lt;CheckReport, ReportError&gt;
+
+// the CLI parses argv into CheckRequest and prints CheckReport
+// a wrapper deserializes the tool arguments into CheckRequest,
+// calls check, and returns CheckReport</code></pre>
+  </figure>
+  <ol class="steps">
+    <li><b>The function never touches the terminal.</b><span>It does not read stdin, ask a question, or look at whether stdout is a terminal. The CLI does.</span></li>
+    <li><b>The return value is the whole result.</b><span>Events during a run are a callback. The CLI prints them as the live view, or as JSON lines. A wrapper can forward them as progress, or ignore them. The tool’s result is the final report.</span></li>
+    <li><b>A failure is a value.</b><span>It carries the reason and the next step. The CLI turns it into an exit code and a line. The wrapper returns it as the tool’s error.</span></li>
+    <li><b>The names are the commands.</b><span><code>plan</code>, <code>run</code>, <code>match</code>. A check is <code>run --check</code>. <code>tp schema</code> lists them and their JSON Schema, so a wrapper does not keep a second copy of the arguments.</span></li>
+  </ol>
+  <p>A person never has to learn the graph or the shells. They learn a role, a playbook, vars, an inventory, a host, and these commands. The terminal is the product.</p>
+</section>
+
+</main>
+<script>
+(function () {
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var spin = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+  var live = document.getElementById("demo-live");
+
+  function every(ms, fn) {
+    if (reduce) { fn(-1); return; }
+    fn(0);
+    setInterval(function () { fn((fn.n = (fn.n || 0) + 1)); }, ms);
+  }
+  function line(cls, text) {
+    return '<div class="' + cls + '">' + text + "</div>";
+  }
+  function pad(s, n) {
+    s = String(s);
+    while (s.length < n) s += " ";
+    return s;
+  }
+  function secs(n) {
+    n = String(n);
+    return (n.length < 2 ? " " + n : n) + "s";
+  }
+  function heading(name, words, sec, cls) {
+    return line(cls, pad(name, 6) + pad(words, 34) + secs(sec));
+  }
+  function doneStep(role, what, sec) {
+    return line("ok", "  changed  " + pad(role, 14) + pad(what, 20) + secs(sec));
+  }
+  function runStep(spinner, role, what, sec, outputs) {
+    var html = line("chg", "  " + spinner + "        " + pad(role, 14) + pad(what, 20) + secs(sec));
+    for (var i = 0; i < outputs.length; i++) html += line("dim", "             | " + outputs[i]);
+    return html;
+  }
+  function last(list, n, t) {
+    var i = Math.min(list.length - 1, Math.floor(t / 3));
+    return list.slice(Math.max(0, i - n + 1), i + 1);
+  }
+  var devOut = [
+    "Reading package lists...",
+    "Get:1 http://archive.ubuntu.com noble InRelease",
+    "Fetched 42 MB in 9s (4,600 kB/s)"
+  ];
+  var dockerOut = [
+    "Hit:1 https://download.docker.com noble InRelease",
+    "Get:4 https://download.docker.com noble/stable Packages"
+  ];
+  every(800, function (n) {
+    var t = n < 0 ? 8 : n % 24;
+    var s = spin[t % spin.length];
+    var still = (t < 16 ? 1 : 0) + (t < 12 ? 1 : 0) + (t < 5 ? 1 : 0);
+    var html = line("dim", pad("dev_desktop", 40) + (still ? still + " still running" : "done"));
+    if (t >= 16) html += heading("web1", "changed   3 roles", 16, "ok");
+    else {
+      html += heading("web1", "running", t, "chg");
+      html += doneStep("admin_users", "1 file", 1);
+      if (t < 10) html += runStep(s, "dev_common", "37 packages", t, last(devOut, 2, t));
+      else {
+        html += doneStep("dev_common", "37 packages", 10);
+        html += runStep(s, "docker", "docker-ce", t - 10, last(dockerOut, 2, t - 10));
+      }
+    }
+    if (t < 16) html += line("dim", "");
+    if (t >= 12) html += heading("web2", "changed   3 roles", 12, "ok");
+    else {
+      html += heading("web2", "running", t, "chg");
+      html += doneStep("admin_users", "1 file", 1);
+      if (t < 6) html += runStep(s, "dev_common", "37 packages", t, last(devOut, 1, t));
+      else {
+        html += doneStep("dev_common", "37 packages", 6);
+        html += runStep(s, "docker", "docker-ce", t - 6, last(dockerOut, 1, t - 6));
+      }
+    }
+    if (t < 12) html += line("dim", "");
+    if (t >= 5) html += heading("gpu1", "changed   cuda, nvtop", 5, "ok");
+    else {
+      html += heading("gpu1", "running", t, "chg");
+      html += runStep(s, "cuda", "nvtop", t, ["Get:1 https://developer.download.nvidia.com"]);
+    }
+    live.innerHTML = html;
+  });
+})();
+</script>
+</body>
+</html>

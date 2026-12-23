@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telepatch test split</title>
+<meta name="claude:search" content="A proposal page showing how five telepatch repositories would look after machine tests are separated from lab tooling and the test harness is rewritten from bash to Rust. It has a repo map, the two provider commands a test gets its machine and its Docker daemon from, the JSON data files, an annotated file tree and write-up for each repo, a diagram of one test run, and an inventory of every non-Rust language. A reader uses it to decide the open rulings listed at the end. Also called a repo layout proposal or architecture decision note.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one reading column; each repo is a two-part block, prose left, annotated tree right. */
+:root {
+  --bg: #f3f5f4;
+  --panel: #ffffff;
+  --ink: #17211f;
+  --muted: #5d6b68;
+  --rule: #d3dbd8;
+  --accent: #0e6a5b;        /* the new thing, and what arrives */
+  --accent-wash: #dcefe9;
+  --priv: #96500f;          /* private, and what leaves */
+  --priv-wash: #f6e9d8;
+  --pub-wash: #e7eeec;
+  --code-bg: #eef2f1;
+  --display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111716; --panel: #19211f; --ink: #e4ebe9; --muted: #96a5a1; --rule: #2d3936;
+    --accent: #5cc9b3; --accent-wash: #173630; --priv: #e3a45c; --priv-wash: #3a2a17;
+    --pub-wash: #1c2725; --code-bg: #141b1a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #111716; --panel: #19211f; --ink: #e4ebe9; --muted: #96a5a1; --rule: #2d3936;
+  --accent: #5cc9b3; --accent-wash: #173630; --priv: #e3a45c; --priv-wash: #3a2a17;
+  --pub-wash: #1c2725; --code-bg: #141b1a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: var(--body); font-size: 16px; line-height: 1.55;
+}
+main { max-width: 1040px; margin: 0 auto; padding: 40px 20px 80px; display: flex; flex-direction: column; gap: 56px; }
+h1, h2, h3 { font-family: var(--display); font-weight: 600; text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: 40px; letter-spacing: -0.01em; }
+h2 { font-size: 27px; }
+h3 { font-size: 19px; }
+p { margin: 0; max-width: 68ch; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, pre, .mono { font-family: var(--mono); font-size: 0.86em; }
+code { background: var(--code-bg); padding: 1px 5px; border-radius: 3px; }
+section { display: flex; flex-direction: column; gap: 18px; }
+.lede { font-size: 18px; color: var(--muted); }
+
+.status { display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 13px;
+  border: 1px solid var(--priv); color: var(--priv); background: var(--priv-wash); padding: 4px 10px; border-radius: 3px; align-self: flex-start; }
+header { display: flex; flex-direction: column; gap: 14px; }
+nav { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; padding-top: 6px; border-top: 1px solid var(--rule); }
+
+.kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.kind { background: var(--panel); border: 1px solid var(--rule); border-top: 3px solid var(--ink); padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+.kind.k-feat { border-top-color: var(--muted); }
+.kind.k-test { border-top-color: var(--accent); }
+.kind.k-lab { border-top-color: var(--priv); }
+.kind b { font-family: var(--display); font-size: 18px; font-weight: 600; }
+.kind span { color: var(--muted); font-size: 14.5px; }
+
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.fig { background: var(--panel); border: 1px solid var(--rule); padding: 12px; overflow-x: auto; }
+.fig svg { display: block; width: 100%; min-width: 660px; height: auto; color: var(--ink); }
+figcaption { color: var(--muted); font-size: 14.5px; max-width: 78ch; }
+.d-box { fill: var(--panel); stroke: currentColor; stroke-width: 1.4; }
+.d-new { fill: var(--accent-wash); stroke: var(--accent); stroke-width: 2; }
+.d-ext { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-dasharray: 4 4; }
+.d-pub { fill: var(--pub-wash); }
+.d-priv { fill: var(--priv-wash); }
+.d-name { font-family: var(--mono); font-size: 15px; font-weight: 600; fill: currentColor; }
+.d-sub { font-family: var(--body); font-size: 12px; fill: var(--muted); }
+.d-lab { font-family: var(--body); font-size: 12px; fill: currentColor; }
+.d-band { font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em; fill: var(--muted); }
+.d-line { fill: none; stroke: currentColor; stroke-width: 1.4; }
+.d-dash { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 6 4; }
+
+.repo { background: var(--panel); border: 1px solid var(--rule); padding: 22px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px; }
+.repo.is-new { border-color: var(--accent); border-width: 2px; }
+.repo-text { display: flex; flex-direction: column; gap: 12px; }
+.repo-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.repo-head h3 { font-family: var(--mono); font-size: 22px; }
+.pill { font-family: var(--mono); font-size: 12px; padding: 2px 8px; border-radius: 3px; border: 1px solid currentColor; white-space: nowrap; }
+.pill.pub { color: var(--muted); }
+.pill.priv { color: var(--priv); background: var(--priv-wash); }
+.pill.new { color: var(--accent); background: var(--accent-wash); }
+.intent { font-family: var(--display); font-size: 19px; font-weight: 500; line-height: 1.3; }
+.repo-text p { font-size: 15px; }
+dl.moves { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; font-size: 14.5px; }
+dl.moves dt { font-family: var(--mono); font-size: 12px; padding-top: 3px; }
+dl.moves dd { margin: 0; }
+dt.in { color: var(--accent); } dt.out { color: var(--priv); }
+pre { margin: 0; background: var(--code-bg); border: 1px solid var(--rule); padding: 14px 16px; overflow-x: auto; line-height: 1.5; font-size: 13px; }
+pre .c { color: var(--muted); }
+pre .in { color: var(--accent); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--muted); }
+.legend b { font-family: var(--mono); font-size: 12px; font-weight: 600; }
+.legend .in { color: var(--accent); } .legend .out { color: var(--priv); }
+
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.option { background: var(--panel); border: 1px solid var(--rule); padding: 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.option h3 { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; }
+.option p { font-size: 15px; }
+.cap { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+
+.tablewrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--rule); }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; min-width: 680px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 14px; border-bottom: 1px solid var(--rule); }
+tr:last-child td { border-bottom: 0; }
+th { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--muted); background: var(--code-bg); }
+td:first-child { font-weight: 500; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+th.num { text-align: right; }
+.fate { font-family: var(--mono); font-size: 11.5px; padding: 1px 7px; border-radius: 3px; border: 1px solid currentColor; white-space: nowrap; }
+.fate.rust { color: var(--accent); background: var(--accent-wash); }
+.fate.stay { color: var(--muted); }
+.fate.ask, .fate.gone { color: var(--priv); background: var(--priv-wash); }
+
+.rule-box { border-left: 4px solid var(--accent); background: var(--accent-wash); padding: 16px 20px; display: flex; flex-direction: column; gap: 8px; }
+.rule-box b.h { font-family: var(--display); font-size: 20px; font-weight: 600; }
+ol.rulings, ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: r; display: flex; flex-direction: column; gap: 10px; }
+ol.rulings li, ol.steps li { counter-increment: r; background: var(--panel); border: 1px solid var(--rule); padding: 14px 16px 14px 54px; position: relative; display: flex; flex-direction: column; gap: 4px; }
+ol.rulings li::before, ol.steps li::before { content: counter(r); position: absolute; left: 16px; top: 12px; font-family: var(--display); font-size: 24px; font-weight: 600; color: var(--accent); }
+ol.rulings .q, ol.steps .q { font-weight: 500; }
+ol.rulings .rec, ol.steps .rec { color: var(--muted); font-size: 14.5px; }
+ul.plain { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; max-width: 72ch; }
+
+@media (max-width: 820px) {
+  h1 { font-size: 31px; }
+  .kinds, .two, .repo { grid-template-columns: minmax(0, 1fr); }
+  .repo { padding: 16px; }
+}
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <span class="status">Proposal, third revision · Goal 13 still on hold · nothing built · 11 Dec 2026</span>
+  <h1>Telepatch repos after the test split</h1>
+  <p class="lede">What each of the five repos holds once machine tests are separated from the lab tooling that makes machines, the harness is rewritten in Rust, and a test gets its machine or its Docker daemon from a command the harness names.</p>
+  <nav aria-label="Sections">
+    <a href="#idea">The idea</a>
+    <a href="#map">Repo map</a>
+    <a href="#harness">The harness in Rust</a>
+    <a href="#provider">The providers</a>
+    <a href="#data">Data files</a>
+    <a href="#repos">Each repo</a>
+    <a href="#run">One test run</a>
+    <a href="#languages">Other languages</a>
+    <a href="#order">Order of work</a>
+    <a href="#rulings">Rulings</a>
+  </nav>
+</header>
+
+<section id="idea">
+  <h2>The idea</h2>
+  <p>Four kinds of thing are mixed together in today's scripts. The proposal sorts them and gives each one home.</p>
+  <div class="kinds">
+    <div class="kind"><b>The product</b><span>telepatch does the job Ansible did, and does it better: roles written in Rust, traced into a plan for each host and run over ssh. It is the engine and <code>tp</code> in telepatch, the shared roles in tp_roles, and the sites built from them.</span></div>
+    <div class="kind k-feat"><b>Conversion, a feature</b><span>A way to bring an existing Ansible setup over: import it, port it, and prove the port matches by running Ansible on one machine and the port on another and comparing the two. It ships in <code>tp</code>. It is one feature of the product, not the product.</span></div>
+    <div class="kind k-test"><b>Tests</b><span>The checks that the product and the conversion work, and the harness that runs them. Some need a machine or Docker. Each test lives in the repo whose code it tests, under a directory named <code>tests</code>.</span></div>
+    <div class="kind k-lab"><b>Lab</b><span>Everything that makes a machine with vmtool. It lives in private <code>tp_tests</code> and nowhere else.</span></div>
+  </div>
+  <p>The tests sort the same way. Most check the product: a run on a real machine reboots once, manages services, undoes what it did, and changes nothing the second time. The comparison cases check the conversion: a ported role leaves a machine as the Ansible original does.</p>
+  <p>The join between tests and lab is two commands, one for machines and one for a Docker daemon. The harness names them, fixes where they are looked for and fixes how they are called. A test asks for what it needs and hands it back when it ends. Whoever starts the run puts the commands in place.</p>
+  <p>You run tests. You never type a command that directs a machine: getting one is the test's job.</p>
+</section>
+
+<section id="map">
+  <h2>Repo map</h2>
+  <figure>
+    <div class="fig">
+      <svg viewBox="0 0 880 420" role="img" aria-label="Three public repos, telepatch, tp_roles and tp_basic, and two private repos, tp_labtwo and tp_tests. tp_tests runs the tests of the other four and is the only repo that talks to vmtool.">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+        </defs>
+        <rect class="d-pub" x="10" y="14" width="860" height="160"/>
+        <rect class="d-priv" x="10" y="246" width="860" height="160"/>
+        <text class="d-band" x="24" y="34">PUBLIC</text>
+        <text class="d-band" x="24" y="266">PRIVATE</text>
+
+        <rect class="d-box" x="40" y="60" width="220" height="90"/>
+        <text class="d-name" x="56" y="90">telepatch</text>
+        <text class="d-sub" x="56" y="110">engine, tp, the harness,</text>
+        <text class="d-sub" x="56" y="126">engine tests</text>
+
+        <rect class="d-box" x="330" y="60" width="220" height="90"/>
+        <text class="d-name" x="346" y="90">tp_roles</text>
+        <text class="d-sub" x="346" y="110">shared roles, each with its</text>
+        <text class="d-sub" x="346" y="126">comparison case</text>
+
+        <rect class="d-box" x="620" y="60" width="220" height="90"/>
+        <text class="d-name" x="636" y="90">tp_basic</text>
+        <text class="d-sub" x="636" y="110">a basic site: five playbooks,</text>
+        <text class="d-sub" x="636" y="126">nothing else</text>
+
+        <rect class="d-new" x="40" y="286" width="220" height="90"/>
+        <text class="d-name" x="56" y="316">tp_tests</text>
+        <text class="d-sub" x="56" y="336">makes machines, runs every</text>
+        <text class="d-sub" x="56" y="352">repo's tests, keeps the record</text>
+
+        <rect class="d-ext" x="330" y="286" width="220" height="90"/>
+        <text class="d-name" x="346" y="316">vmtool</text>
+        <text class="d-sub" x="346" y="336">not a repo of ours: the lab's</text>
+        <text class="d-sub" x="346" y="352">VM tool and its host</text>
+
+        <rect class="d-box" x="620" y="286" width="220" height="90"/>
+        <text class="d-name" x="636" y="316">tp_labtwo</text>
+        <text class="d-sub" x="636" y="336">the lab's own site: playbooks,</text>
+        <text class="d-sub" x="636" y="352">roles, vars</text>
+
+        <line class="d-line" x1="330" y1="92" x2="262" y2="92" marker-end="url(#ah)"/>
+        <line class="d-line" x1="620" y1="92" x2="552" y2="92" marker-end="url(#ah)"/>
+        <text class="d-lab" x="296" y="84" text-anchor="middle">uses</text>
+        <text class="d-lab" x="586" y="84" text-anchor="middle">uses</text>
+        <polyline class="d-line" points="790,286 790,226 500,226 500,152" marker-end="url(#ah)"/>
+        <text class="d-lab" x="640" y="220" text-anchor="middle">uses</text>
+
+        <g style="color: var(--accent)">
+          <polyline class="d-dash" points="150,286 150,152" marker-end="url(#ah)"/>
+          <polyline class="d-dash" points="150,200 400,200 400,152" marker-end="url(#ah)"/>
+          <polyline class="d-dash" points="400,200 700,200 700,152" marker-end="url(#ah)"/>
+          <polyline class="d-dash" points="700,200 700,284" marker-end="url(#ah)"/>
+        </g>
+        <text class="d-lab" x="162" y="192">runs the tests of</text>
+
+        <line class="d-line" x1="260" y1="331" x2="328" y2="331" marker-end="url(#ah)"/>
+        <text class="d-lab" x="294" y="323" text-anchor="middle">calls</text>
+      </svg>
+    </div>
+    <figcaption>Solid arrows are Cargo dependencies: both sites use tp_roles, and all three use telepatch directly. Dashed arrows are test runs. tp_tests also uses one crate, the harness in telepatch, and nothing depends on tp_tests, so there is no build cycle. It is the only repo that knows vmtool exists.</figcaption>
+  </figure>
+</section>
+
+<section id="harness">
+  <h2>The harness in Rust</h2>
+  <p>Today the harness is about 7,700 lines of shell across four repos, and roughly a third of that is shell testing the shell with stub programs. It becomes one Rust crate in telepatch, plus the cases written as Rust functions in the repos they test.</p>
+  <div class="two">
+    <div class="option">
+      <h3>The harness crate</h3>
+      <p>Test machinery, used by every repo's tests. It holds:</p>
+      <ul class="plain">
+        <li>the runner: choose tests by name, run each, report pass or fail</li>
+        <li>the machine handle: login, ssh options, run a command on it</li>
+        <li>the two provider calls and the cleanup on every exit</li>
+        <li>the Ansible side: export the commit, write the inventory, run it</li>
+        <li>a typed reader for the engine's run log, in place of grep and jq</li>
+      </ul>
+      <p>The state capture and the comparison with declared differences are the conversion feature's code, not test machinery. The harness calls them; see ruling 4.</p>
+      <p>Its own tests are ordinary unit tests under <code>cargo test</code>. The bash self-tests and their stubs go away.</p>
+    </div>
+    <div class="option">
+      <h3>What a person runs</h3>
+      <p><b>A test, or the tests whose name matches.</b> The test gets its own machine or Docker daemon through the harness. Runs can start from any repo where it makes sense, tp_tests included.</p>
+      <p><b>The comparison is part of <code>tp</code>.</b> Capture a machine's state, compare two captures, or run both sides on two machines and report. Subcommand names are to be settled.</p>
+      <p><b>Cases are data plus code.</b> A comparison case is a JSON entry. A machine check is a Rust function, one per case, where tp_basic's are one 700-line bash function today.</p>
+    </div>
+  </div>
+  <figure>
+<pre><span class="c">// a machine case, as a sketch: names are illustrative, not the final API</span>
+pub fn reboot_vm(site: &amp;Site, m: &amp;Machine) -&gt; Result&lt;()&gt; {
+    let first = site.run("reboot_vm", m)?;         <span class="c">// the run log, parsed into the engine's own types</span>
+    ensure!(first.reboots() == 1, "run 1 must reboot once");
+
+    let second = site.run("reboot_vm", m)?;
+    ensure!(second.changed == 0 &amp;&amp; second.reboots() == 0, "run 2 must change nothing");
+    Ok(())
+}</pre>
+    <figcaption>Today the same check counts events with <code>grep -c '"ev":"reboot"'</code>. If the engine renames the event, a "must be zero" check still passes. Read through the engine's types, a rename stops the build.</figcaption>
+  </figure>
+  <h3>The runner is ours, and it is not <code>cargo test</code></h3>
+  <ul class="plain">
+    <li><b>The built-in test runner does not fit.</b> It cannot hand a test a machine or take cases from a data file, and a test that returns early because something is missing is reported as passed.</li>
+    <li><b>A test passes or fails. There is no third result.</b> A test that cannot get what it needs fails, with one line saying why. A skip reported as a pass is not acceptable.</li>
+    <li><b>The runner is a small part of the harness crate.</b> It reads the case files, selects by name, calls <code>up</code>, runs the case, calls <code>down</code> and records the result. A <code>just</code> recipe starts it, so the directory it was started in is known without being passed along.</li>
+    <li><b>It starts plain.</b> One test at a time, which also keeps the lab to one VM at a time. No retries, no parallel runs, no report formats until a real need shows up.</li>
+    <li><b><code>cargo test --workspace</code> keeps its job</b> for unit tests, including the harness's own, and never touches a machine.</li>
+  </ul>
+  <h3>What stays shell</h3>
+  <ul class="plain">
+    <li><b>The state capture script and the preseed scripts.</b> They run on the target, which has no Rust. The capture script is embedded beside the capture code and sent over ssh.</li>
+    <li><b>Ansible and the site binary under test</b> are still started as processes. The binary is what ships, so it is tested as shipped.</li>
+  </ul>
+</section>
+
+<section id="provider">
+  <h2>The providers</h2>
+  <div class="rule-box">
+    <b class="h">The harness dictates the contract</b>
+    <p>One name, one place, one command structure, one answer format for each. They are chosen to be clear and to suit the harness. How much work that leaves the person writing a provider is not a design input.</p>
+  </div>
+  <div class="two">
+    <div class="option">
+      <h3>Names and place</h3>
+<pre>tests/machine-provider
+tests/docker-provider</pre>
+      <p>Relative to the directory the top-level test command was started from. They are not in that directory's root, and the path is not relative to the repo under test.</p>
+      <p>The harness resolves both once at startup and hands the absolute paths to anything it starts.</p>
+      <p>The <code>tests/</code> directory and the two names are proposed. tp_roles, tp_basic and tp_labtwo already have a root <code>tests/</code>; telepatch would gain one only when someone puts a provider there, ignored by git.</p>
+    </div>
+    <div class="option">
+      <h3>When a file is missing</h3>
+      <p><b>No <code>machine-provider</code>:</b> a test that needs a machine fails, with one line naming the path looked at.</p>
+      <p><b>No <code>docker-provider</code>:</b> the test uses local Docker, and the run says so in one line at the start.</p>
+      <p><b>A provider that is there but fails:</b> the test fails. A Docker test does not fall back to local Docker in that case, so a lab outage cannot put containers on the workstation. This last rule is proposed.</p>
+    </div>
+  </div>
+  <div class="two">
+    <div class="option">
+      <h3>Machine provider</h3>
+<pre>tests/machine-provider check
+tests/machine-provider up   --name &lt;name&gt;
+                            --memory-gib &lt;n&gt;
+                            [--disk-gb &lt;n&gt;]
+                            --out &lt;dir&gt;
+tests/machine-provider down --name &lt;name&gt;</pre>
+      <p><code>up</code> prints one JSON object on stdout and nothing else.</p>
+<pre>{
+  "dest": "bot@192.0.2.10",
+  "ssh_options": [
+    "IdentityFile=/home/me/.ssh/tp_test",
+    "IdentitiesOnly=yes"
+  ]
+}</pre>
+    </div>
+    <div class="option">
+      <h3>Docker provider</h3>
+<pre>tests/docker-provider check
+tests/docker-provider up   --name &lt;name&gt; --out &lt;dir&gt;
+tests/docker-provider down --name &lt;name&gt;</pre>
+      <p><code>up</code> returns what the Docker tests read from the environment today.</p>
+<pre>{
+  "docker_host": "unix:///run/tp/docker.sock",
+  "publish_addr": "127.0.0.1",
+  "connect_addr": "127.0.0.1",
+  "ports": { "first": 42201, "last": 42208 }
+}</pre>
+      <p>It is modelled on the machine provider and may call it. The lab's one does: it asks for a machine, installs Docker and opens the tunnel. The harness never learns how the daemon got there.</p>
+    </div>
+  </div>
+  <div class="two">
+    <div class="option">
+      <h3>Rules both follow</h3>
+      <ul class="plain">
+        <li>Exit 0 is success; anything else fails the test.</li>
+        <li>What a provider writes to stderr goes into the run's log.</li>
+        <li><code>down</code> is called on every exit for every name <code>up</code> was called with, so it must succeed when nothing is left.</li>
+        <li>The harness reads the answer into a typed struct and refuses unknown fields, a missing field, or any other output.</li>
+      </ul>
+    </div>
+    <div class="option">
+      <h3>The committed example</h3>
+      <p>A machine provider for one machine you made yourself. Keeping it fresh between tests is yours to do.</p>
+<pre>#!/bin/sh
+case $1 in
+check) exit 0 ;;
+up)    cat &lt;&lt;'JSON'
+{"dest": "bot@192.0.2.10",
+ "ssh_options": ["IdentityFile=/home/me/.ssh/tp_test",
+                 "IdentitiesOnly=yes"]}
+JSON
+       ;;
+down)  exit 0 ;;
+esac</pre>
+    </div>
+  </div>
+  <p>These replace three things in the bash: the sourced file named by <code>TP_MACHINES</code> with its <code>machine_up</code> and <code>machine_down</code> functions, the lab's wrapper that made a Docker VM around a recipe, and the Docker variables set by hand.</p>
+</section>
+
+<section id="data">
+  <h2>Data files</h2>
+  <p>Case tables and declared differences become JSON. Today the first is pipe-delimited text and the second is a text format of its own with the reason in comments. Field names below are a sketch.</p>
+  <div class="option">
+    <h3>A case table</h3>
+    <p class="cap">tp_roles/tests/oracle/cases.json</p>
+<pre>[
+  {
+    "name": "systemd_time",
+    "ansible_playbook": "playbooks/tp_roles_systemd_time.yml",
+    "run": "systemd_time",
+    "vars": "vars/systemd_time.toml",
+    "extra_vars": { "iana_tz": "America/Los_Angeles" },
+    "roles": ["systemd_time"]
+  },
+  {
+    "name": "cuda",
+    "ansible_playbook": "playbooks/tp_roles_cuda.yml",
+    "run": "cuda",
+    "vars": "vars/cuda.toml",
+    "extra_vars": { "nvidia_driver_packages": [], "cuda_packages": ["nvtop"] },
+    "roles": ["cuda"],
+    "preseed": "tests/oracle/preseed/cuda.sh"
+  }
+]</pre>
+    <p>The extra vars are real JSON, where today they are a JSON string inside a pipe-delimited line. The vars files stay TOML: they are the site's own format, not the harness's.</p>
+  </div>
+  <div class="option">
+    <h3>Declared differences</h3>
+    <p class="cap">tests/oracle/intended/dev_base.json</p>
+<pre>[
+  {
+    "why": "dev_common installs mise system-wide and just through it; the Ansible original has neither.",
+    "adds": [
+      { "section": "/usr/local/bin", "line": "mise" },
+      { "section": "mise", "line": "shim just" }
+    ]
+  },
+  {
+    "why": "Bug in the YAML: it asked pip for pyaml, not PyYAML, on the RedHat family. The port asks for PyYAML.",
+    "distros": ["fedora43", "fedora44", "rockylinux9"],
+    "lacks": [
+      { "section": "pip", "line": "pyaml" }
+    ]
+  }
+]</pre>
+    <p><code>why</code> is required, so a difference cannot be declared without its reason. <code>adds</code> lists lines only the telepatch side has, <code>lacks</code> lists lines only the Ansible side has, and <code>distros</code> limits an entry to the distros named.</p>
+  </div>
+</section>
+
+<section id="repos">
+  <h2>Each repo</h2>
+  <div class="legend">
+    <span><b class="in">+ green</b> arrives or is new in this repo</span>
+    <span><b class="out">Leaves</b> listed beside each tree</span>
+    <span>Everything else is there today and stays</span>
+  </div>
+
+  <article class="repo">
+    <div class="repo-text">
+      <div class="repo-head"><h3>telepatch</h3><span class="pill pub">public</span></div>
+      <p class="intent">The tool that does the job Ansible did: the engine and <code>tp</code>.</p>
+      <p>A person comes here for the library and for <code>tp</code>. Conversion from Ansible is one of its features, and the comparison is how a conversion is proved, so both are here. The harness is here because every repo's tests are built on it.</p>
+      <p>The engine's own machine tests arrive from tp_basic, where they never belonged. Nothing in this repo makes a machine.</p>
+      <dl class="moves">
+        <dt class="in">ARRIVES</dt><dd>The harness crate. The capture, the comparison and the conversion check as <code>tp</code> subcommands. Seven fixture playbooks that use engine primitives only, with their roles, vars and cases, from tp_basic. One of them, <code>edge</code>, is renamed <code>distro_quirks</code> as it moves.</dd>
+        <dt class="out">LEAVES</dt><dd><code>scripts/harness/</code>, all 2,227 lines. It is rewritten, not moved. The cross-repo half of <code>check-sandbox.sh</code> goes to tp_tests.</dd>
+      </dl>
+    </div>
+<pre>telepatch/
+├── crates/
+│   ├── telepatch/               <span class="c">the engine</span>
+│   │   └── tests/               <span class="c">unit, snapshot, adversarial</span>
+│   │       ├── live/            <span class="c">Docker tests: get a daemon
+│   │       │                    through the harness</span>
+│   │       └── <span class="in">+ machine/</span>        <span class="c">engine cases that need a machine</span>
+│   │           ├── src/         <span class="c">fixtures distro_quirks,
+│   │           │                reboot_vm, reboot_vm_clean,
+│   │           │                services_vm, local_user,
+│   │           │                local_user_nologin, undo_fs;
+│   │           │                one function per case</span>
+│   │           ├── cases.json   <span class="c">name, vars, memory, disk</span>
+│   │           ├── vars/        <span class="c">four vars files</span>
+│   │           └── ansible/     <span class="c">the Ansible side of
+│   │                            distro_quirks</span>
+│   ├── <span class="in">+ telepatch-harness/</span>     <span class="c">the harness, in Rust</span>
+│   │   ├── src/                 <span class="c">runner, machine, providers,
+│   │   │                        ansible, run log</span>
+│   │   └── machine-provider.example
+│   ├── telepatch-macros/        <span class="c">sh!, #[role]</span>
+│   ├── telepatch-openbao/       <span class="c">secrets backend</span>
+│   └── tp/                      <span class="c">classify, import,
+│                                check-understanding</span>
+│                                <span class="in">+ capture, compare, verify,
+│                                  check-conversion</span>
+│                                <span class="c">image-state.sh: the capture
+│                                script, runs on the target</span>
+├── .claude/skills/ansible-port/ <span class="c">the porting skill</span>
+├── docs/execution-model.html    <span class="c">the design note</span>
+├── scripts/check-sandbox.sh     <span class="c">this workspace only</span>
+└── justfile                     <span class="c">test, lint, and a recipe that
+                                 runs the tests needing a
+                                 machine or Docker</span></pre>
+  </article>
+
+  <article class="repo">
+    <div class="repo-text">
+      <div class="repo-head"><h3>tp_roles</h3><span class="pill pub">public</span></div>
+      <p class="intent">Shared roles as a library. Those that came from Ansible keep the case that proves they match it.</p>
+      <p>A person comes here to use a role or to add one. The comparison cases stay beside the roles, because they show how a port is checked. That drops T198.</p>
+      <p>For a role already converted and in use, running its case again is ordinary testing. The case table becomes a JSON file the harness reads.</p>
+      <dl class="moves">
+        <dt class="in">ARRIVES</dt><dd><code>dev_desktop_kept</code> (admin_users, tmux) and <code>desktop_services</code> (docker, vm_server) with their cases and declared differences, from tp_basic.</dd>
+        <dt class="out">LEAVES</dt><dd><code>scripts/site/</code>: the pipe table becomes JSON and the checks become Rust. <code>check-conversion.sh</code> becomes a <code>tp</code> subcommand.</dd>
+      </dl>
+    </div>
+<pre>tp_roles/
+├── crates/
+│   ├── tp-roles-base/           <span class="c">the library: 15 roles,
+│   │                            admin_users … vm_server</span>
+│   └── tp-roles-base-test/      <span class="c">test companion</span>
+│       ├── src/                 <span class="c">one playbook per role</span>
+│       │                        <span class="in">+ dev_desktop_kept</span>
+│       │                        <span class="in">+ desktop_services</span>
+│       │                        <span class="in">+ their cases, in Rust</span>
+│       ├── vars/                <span class="c">vars for the cases</span>
+│       └── tests/               <span class="c">plans and 195 snapshots</span>
+├── conversion/SOURCE            <span class="c">the Ansible commit ported</span>
+├── tests/oracle/
+│   ├── <span class="in">+ cases.json</span>             <span class="c">one comparison case per role</span>
+│   ├── intended/                <span class="c">declared differences per role,
+│   │                            JSON, each with its reason</span>
+│   └── preseed/                 <span class="c">shell: setup both machines need</span>
+└── justfile                     <span class="c">test, lint, musl,
+                                 check-conversion (calls tp),
+                                 and a recipe for the comparisons</span></pre>
+  </article>
+
+  <article class="repo">
+    <div class="repo-text">
+      <div class="repo-head"><h3>tp_basic</h3><span class="pill pub">public</span></div>
+      <p class="intent">A site a newcomer reads in ten minutes and copies.</p>
+      <p>Five real playbooks, their vars, plan snapshots and a way to build the binary. No test roles, no fixture playbooks, no machine tests, and a short README.</p>
+      <p>Its own machine cases (<code>dev_base</code> and <code>dev_desktop</code> on a VM, the <code>dev_base</code> comparison, the container idempotency check) would live in tp_tests, since no newcomer needs them.</p>
+      <dl class="moves">
+        <dt class="in">ARRIVES</dt><dd>Nothing.</dd>
+        <dt class="out">LEAVES</dt><dd><code>src/roles/</code>; playbooks <code>edge</code>, <code>local_user</code>, <code>reboot</code>, <code>undo</code> and three fixtures in <code>desktop.rs</code>; four vars files; <code>playbooks/edge/</code>; every script but <code>dist.sh</code> (about 3,100 lines); <code>tests/oracle/</code>; 91 fixture snapshots. <code>check-edge-playbook.sh</code> is deleted, not moved.</dd>
+      </dl>
+    </div>
+<pre>tp_basic/
+├── src/
+│   ├── main.rs  lib.rs  vars.rs
+│   └── playbooks/
+│       ├── container.rs         <span class="c">dev_base, rust, kernel_build,
+│       │                        latest_kernel_build</span>
+│       └── desktop.rs           <span class="c">dev_desktop</span>
+├── vars/                        <span class="c">container.toml, desktop.toml</span>
+├── tests/                       <span class="c">plans and 65 snapshots, vars,
+│                                roles_registered</span>
+├── scripts/dist.sh              <span class="c">what docker_images consumes</span>
+├── justfile                     <span class="c">test, lint, musl, dist</span>
+└── README.md                    <span class="c">for a newcomer</span></pre>
+  </article>
+
+  <article class="repo">
+    <div class="repo-text">
+      <div class="repo-head"><h3>tp_labtwo</h3><span class="pill priv">private</span></div>
+      <p class="intent">The lab's own site, and only that.</p>
+      <p>The labtwo playbook, the three roles no one else needs, the real vars and inventory. It keeps its own cases, because they test its own playbooks and nobody outside sees them.</p>
+      <p>It stops being the place where lab tooling lives. Goal 12 put the vmtool provider here because it was the only private repo; tp_tests is the better home.</p>
+      <dl class="moves">
+        <dt class="in">ARRIVES</dt><dd>Nothing.</dd>
+        <dt class="out">LEAVES</dt><dd><code>scripts/lab/</code> (1,129 lines) to tp_tests. <code>scripts/site/</code>: tables become JSON and checks become Rust.</dd>
+      </dl>
+    </div>
+<pre>tp_labtwo/
+├── src/
+│   ├── playbooks/labtwo.rs
+│   └── roles/                   <span class="c">h11ssl_reboot_fix, maasfix,
+│                                legacy_src_sources</span>
+├── vars/                        <span class="c">labtwo, labtwo_vm, labtwo_gpu_vm</span>
+├── inventories/
+├── tests/
+│   ├── plans.rs …               <span class="c">plans, vars</span>
+│   ├── <span class="in">+ machine/</span>                <span class="c">its own cases, in Rust</span>
+│   └── oracle/                  <span class="c">cases.json, intended/, preseed/</span>
+└── justfile                     <span class="c">test, lint, musl, and a recipe
+                                 for its machine tests</span></pre>
+  </article>
+
+  <article class="repo is-new">
+    <div class="repo-text">
+      <div class="repo-head"><h3>tp_tests</h3><span class="pill priv">private</span><span class="pill new">new</span></div>
+      <p class="intent">The lab's test runner: it makes the machines, runs every repo's tests and keeps the record.</p>
+      <p>This is where vmtool is known. When vmtool changes, this repo changes and no other. Its two providers sit at the dictated paths, so any run started from this directory uses them, whichever repo's tests the run covers.</p>
+      <p>You run tests from here; you do not direct machines from here. It lists the repos whose tests it runs and files the results. The only tests it holds are tp_basic's own cases.</p>
+      <dl class="moves">
+        <dt class="in">ARRIVES</dt><dd>The vmtool integration from tp_labtwo's <code>scripts/lab/</code>, rewritten as the two providers against vmtool as it is now. tp_basic's own cases and declared differences. The cross-repo half of <code>check-sandbox.sh</code>.</dd>
+        <dt class="out">LEAVES</dt><dd>Nothing: it is new.</dd>
+      </dl>
+    </div>
+<pre>tp_tests/
+├── tests/
+│   ├── <span class="in">+ machine-provider</span>       <span class="c">check, up, down: fresh VMs
+│   │                            through vmtool</span>
+│   ├── <span class="in">+ docker-provider</span>        <span class="c">check, up, down: calls
+│   │                            machine-provider, installs
+│   │                            Docker, opens the tunnel</span>
+│   └── <span class="in">+ tp_basic/</span>              <span class="c">tp_basic's own cases: dev_base,
+│                                dev_desktop, idempotency;
+│                                cases.json, intended/</span>
+├── <span class="in">+ repos.json</span>                 <span class="c">the repos whose tests it runs,
+│                                and where they are</span>
+├── <span class="in">+ src/</span>                       <span class="c">the run across repos, and the
+│                                check that the workstation is
+│                                left as it was found</span>
+├── runs/                        <span class="c">gitignored: logs, states,
+│                                diffs and result per run</span>
+├── Cargo.toml                   <span class="c">depends on the harness crate</span>
+├── justfile                     <span class="c">recipes that name tests,
+│                                never a machine</span>
+└── README.md</pre>
+  </article>
+  <p class="cap">Names marked + are proposed. The architect settles exact paths; the placement is what needs your ruling.</p>
+</section>
+
+<section id="run">
+  <h2>One test run</h2>
+  <figure>
+    <div class="fig">
+      <svg viewBox="0 0 880 330" role="img" aria-label="A test run started in a directory runs the harness. The harness calls tests/machine-provider under that same directory with up, receives the login and ssh options as JSON, tests the machine over ssh, then calls down and reports pass or fail.">
+        <defs>
+          <marker id="bh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+        </defs>
+        <rect class="d-ext" x="20" y="24" width="270" height="286"/>
+        <text class="d-band" x="32" y="44">THE DIRECTORY YOU STARTED IN</text>
+
+        <rect class="d-box" x="40" y="60" width="230" height="74"/>
+        <text class="d-name" x="54" y="88">a test run</text>
+        <text class="d-sub" x="54" y="108">the tests you named</text>
+
+        <rect class="d-new" x="40" y="212" width="230" height="74"/>
+        <text class="d-name" x="54" y="240">tests/machine-provider</text>
+        <text class="d-sub" x="54" y="260">check, up, down</text>
+
+        <rect class="d-box" x="380" y="60" width="190" height="74"/>
+        <text class="d-name" x="394" y="88">harness</text>
+        <text class="d-sub" x="394" y="108">Rust, from telepatch</text>
+
+        <rect class="d-ext" x="680" y="60" width="180" height="74"/>
+        <text class="d-name" x="694" y="88">fresh machine</text>
+        <text class="d-sub" x="694" y="108">made for this test</text>
+
+        <line class="d-line" x1="270" y1="82" x2="378" y2="82" marker-end="url(#bh)"/>
+        <text class="d-lab" x="325" y="74" text-anchor="middle">1 starts</text>
+        <line class="d-line" x1="380" y1="112" x2="272" y2="112" marker-end="url(#bh)"/>
+        <text class="d-lab" x="334" y="128" text-anchor="middle">6 pass or fail</text>
+
+        <polyline class="d-line" points="430,134 430,226 272,226" marker-end="url(#bh)"/>
+        <text class="d-lab" x="350" y="218" text-anchor="middle">2 up, later 5 down</text>
+
+        <polyline class="d-line" points="270,248 480,248 480,136" marker-end="url(#bh)"/>
+        <text class="d-lab" x="490" y="196">3 JSON: login, ssh options</text>
+
+        <polyline class="d-line" points="270,272 770,272 770,136" marker-end="url(#bh)"/>
+        <text class="d-lab" x="620" y="264" text-anchor="middle">makes it, later deletes it</text>
+
+        <line class="d-line" x1="570" y1="97" x2="678" y2="97" marker-end="url(#bh)"/>
+        <text class="d-lab" x="624" y="89" text-anchor="middle">4 ssh: run, check</text>
+      </svg>
+    </div>
+    <figcaption>The harness is the same for everyone. Which provider it calls depends only on where the run was started. A Docker test follows the same six steps through <code>tests/docker-provider</code>, and step 3 returns a Docker endpoint.</figcaption>
+  </figure>
+  <div class="two">
+    <div class="option">
+      <h3>Started from tp_tests</h3>
+<pre>cd tp_tests
+just &lt;recipe&gt;            <span class="c"># every test this run covers</span>
+just &lt;recipe&gt; reboot     <span class="c"># the tests whose name matches</span></pre>
+      <p>The providers found are the vmtool ones, for every repo whose tests the run covers. Nothing is linked or copied into the other repos. A comparison asks for its two machines one after the other, so the one VM at a time rule holds.</p>
+      <p>Recipe names are not settled. What is settled is that the command names tests and never a machine.</p>
+    </div>
+    <div class="option">
+      <h3>Started from another repo</h3>
+<pre>cd telepatch
+mkdir -p tests           <span class="c"># gitignored here</span>
+cp crates/telepatch-harness/machine-provider.example \
+   tests/machine-provider
+$EDITOR tests/machine-provider  <span class="c"># your address and key</span>
+just &lt;recipe&gt; reboot</pre>
+      <p>This is what a newcomer does: no lab, no vmtool, no tp_tests. With no <code>tests/docker-provider</code>, Docker tests use local Docker and say so. With no <code>tests/machine-provider</code>, a test that needs a machine fails and names the path.</p>
+    </div>
+  </div>
+</section>
+
+<section id="languages">
+  <h2>Other languages</h2>
+  <p>Everything in the four repos that is not Rust, and what happens to it. Line counts are tracked files today.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>What</th><th>Where</th><th class="num">Lines</th><th>After</th></tr></thead>
+      <tbody>
+        <tr><td>Harness runners and libraries, bash</td><td>telepatch <code>scripts/harness/</code></td><td class="num">2,050</td><td><span class="fate rust">Rust</span> the harness crate and <code>tp</code> subcommands</td></tr>
+        <tr><td>Site checks and Docker test scripts, bash</td><td>tp_basic <code>scripts/</code></td><td class="num">2,930</td><td><span class="fate rust">Rust</span> cases, split between telepatch, tp_roles and tp_tests</td></tr>
+        <tr><td>Site checks, bash</td><td>tp_roles and tp_labtwo <code>scripts/site/</code></td><td class="num">680</td><td><span class="fate rust">Rust</span> cases in each repo</td></tr>
+        <tr><td>Lab tooling, bash</td><td>tp_labtwo <code>scripts/lab/</code></td><td class="num">1,130</td><td><span class="fate rust">rewritten</span> as tp_tests' two providers, against vmtool as it is now</td></tr>
+        <tr><td>Case tables, pipe-delimited text</td><td><code>*.cases</code>, <code>guard.targets</code> in all four</td><td class="num">80</td><td><span class="fate rust">JSON</span> read by the harness</td></tr>
+        <tr><td>Conversion record check, bash</td><td>tp_roles <code>check-conversion.sh</code></td><td class="num">192</td><td><span class="fate rust">Rust</span> a <code>tp</code> subcommand</td></tr>
+        <tr><td>Static review of one Ansible playbook, bash</td><td>tp_basic <code>check-edge-playbook.sh</code></td><td class="num">206</td><td><span class="fate gone">deleted</span> see below</td></tr>
+        <tr><td>Gate run and workstation check, bash</td><td>telepatch <code>check-sandbox.sh</code></td><td class="num">117</td><td><span class="fate rust">split</span> see below</td></tr>
+        <tr><td>Build for docker_images, bash</td><td>tp_basic <code>dist.sh</code></td><td class="num">134</td><td><span class="fate stay">stays</span> as it is</td></tr>
+        <tr><td>State capture, POSIX sh</td><td>telepatch <code>image-state.sh</code></td><td class="num">221</td><td><span class="fate stay">stays</span> runs on the target</td></tr>
+        <tr><td>Preseed scripts, sh</td><td>tp_roles, tp_labtwo</td><td class="num">61</td><td><span class="fate stay">stays</span> runs on the target</td></tr>
+        <tr><td>Declared differences, text</td><td><code>tests/oracle/intended/</code>, 9 files</td><td class="num">165</td><td><span class="fate rust">JSON</span> each difference carries its reason</td></tr>
+        <tr><td>justfiles</td><td>all four, and <code>ui-prototype</code></td><td class="num">490</td><td><span class="fate stay">stays</span> shorter: harness recipes become one line each</td></tr>
+        <tr><td>Ansible YAML</td><td>tp_basic <code>playbooks/edge/</code> (178 lines); telepatch <code>crates/tp/tests/</code> (54 files)</td><td class="num"></td><td><span class="fate stay">stays</span> it is the Ansible side of a comparison and the converter's test input; edge moves to telepatch as <code>distro_quirks</code></td></tr>
+        <tr><td>Python</td><td>telepatch <code>docs/hero.py</code></td><td class="num">173</td><td><span class="fate stay">stays</span> draws the README image; no build or test uses it</td></tr>
+        <tr><td>HTML and CSS</td><td><code>docs/execution-model.html</code>; <code>ui-prototype</code> stylesheet</td><td class="num">1,871</td><td><span class="fate stay">stays</span> the design note and a prototype's styles</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Two things look like shell and are not in the table. The shell the engine sends to hosts is generated by the Rust and is the product itself. The files a role installs, such as <code>cuda_profile.sh</code>, are payload.</p>
+  <h3>The four other scripts</h3>
+  <ul class="plain">
+    <li><b><code>check-conversion.sh</code></b> verifies the record of what was ported. It becomes a <code>tp</code> subcommand, beside the rest of the conversion tooling.</li>
+    <li><b><code>check-edge-playbook.sh</code></b> reads one Ansible playbook against a list of required and forbidden words. It is custom code reviewing Ansible, and the comparison on real machines already proves what it guards. It is deleted.</li>
+    <li><b><code>check-sandbox.sh</code></b> runs the gate in each repo and checks the workstation is left as it was found. The check for telepatch's own workspace stays in telepatch. The run across repos moves to tp_tests, in Rust.</li>
+    <li><b><code>dist.sh</code></b> builds what docker_images consumes. It is left as it is.</li>
+  </ul>
+  <h3>What "edge" was</h3>
+  <p>Edge meant edge cases: a small Ansible playbook and its telepatch port, written to exercise the things that differ between distros, in place of the full acceptance runs that were retired. The word says none of that, so the fixture is renamed <code>distro_quirks</code> when it moves.</p>
+</section>
+
+<section id="order">
+  <h2>Order of work</h2>
+  <ol class="steps">
+    <li><span class="q">Capture and compare, in <code>tp</code>.</span><span class="rec">Pure logic. The new comparison is checked against the bash one on saved captures. No machine is needed.</span></li>
+    <li><span class="q">The runner, the machine handle and the two provider calls.</span><span class="rec">The example machine provider ships here. One live run per path shows the plumbing works: a machine case, a comparison, a Docker case.</span></li>
+    <li><span class="q">The cases, each rewritten as it moves.</span><span class="rec">The engine fixtures go to telepatch and the role-built ones to tp_roles, already in Rust, with their tables as JSON. Moving 1,778 lines of bash into telepatch only to delete them is avoided.</span></li>
+    <li><span class="q">tp_tests.</span><span class="rec">The two providers against vmtool as it is now, tp_basic's own cases, the recipes. tp_labtwo's cases follow.</span></li>
+    <li><span class="q">The bash is deleted from each repo when its last caller is gone.</span><span class="rec">Checks that could pass by asserting too little are guarded by unit tests fed a bad log or a bad capture, as the bash self-tests do today. Running a case again on a machine is ordinary testing.</span></li>
+  </ol>
+</section>
+
+<section id="rulings">
+  <h2>Rulings</h2>
+  <h3>Settled in discussion</h3>
+  <ul class="plain">
+    <li>tp_tests is private. It is the orchestrator and holds the vmtool integration.</li>
+    <li>A provider is a command. The harness dictates its name, its path and its command structure, with no concessions to the integrator.</li>
+    <li>Providers answer in JSON.</li>
+    <li>The provider path is relative to the directory the top-level test command was started from, and is not that directory's root.</li>
+    <li>Tests run from any repo where it makes sense, tp_tests included.</li>
+    <li>You run tests. The test manages its machines. No command directs a machine.</li>
+    <li>Docker gets a second command, <code>docker-provider</code>, modelled on the machine one and free to call it. With none in place, tests use local Docker.</li>
+    <li>Machine and Docker tests are run by our harness, not by <code>cargo test</code>.</li>
+    <li>A skipped test reported as a pass is unacceptable.</li>
+    <li>Case tables and declared differences are JSON.</li>
+    <li><code>edge</code> is renamed <code>distro_quirks</code> when it moves.</li>
+    <li><code>check-conversion.sh</code> becomes a <code>tp</code> subcommand, <code>check-sandbox.sh</code> is split between telepatch and tp_tests, and <code>dist.sh</code> is left alone.</li>
+    <li>Running an already converted role's case again is ordinary testing, not a cost of the rewrite.</li>
+  </ul>
+  <h3>Still needed</h3>
+  <p>Goal 13 stays on hold until you lift it. These are the points a re-plan would be built on.</p>
+  <ol class="rulings">
+    <li><span class="q">Is the harness rewritten in Rust?</span><span class="rec">Everything on this page assumes yes. You raised it as a thought and it has not been ruled in so many words.</span></li>
+    <li><span class="q">Are the providers at <code>tests/machine-provider</code> and <code>tests/docker-provider</code>, with <code>check</code>, <code>up</code> and <code>down</code> as written above?</span><span class="rec">Recommended as written. The directory, the names and the flag spellings are the parts most worth changing now, since every provider is written against them.</span></li>
+    <li><span class="q">Do we write the runner ourselves?</span><span class="rec">Recommended: yes. It is 200 to 300 lines; the Rust frameworks are built around <code>cargo test</code>, and the machine-testing ones bring another language and their own way of making machines.</span></li>
+    <li><span class="q">Do the capture and the comparison live with <code>tp</code>, outside the harness crate?</span><span class="rec">Recommended: yes. They are the conversion feature and ship to users. The runner, the machine handle and the provider calls are test machinery and should not be inside the shipped <code>tp</code>. The harness depends on the feature, not the other way round.</span></li>
+    <li><span class="q">Does the local Docker fallback replace today's guard?</span><span class="rec">Today <code>docker-guard.sh</code> refuses local Docker outright. With the fallback it has no job left. Recommended: the guard goes, the run says which Docker it used, and a provider that is present but fails never falls back.</span></li>
+    <li><span class="q">Is <code>check-edge-playbook.sh</code> deleted?</span><span class="rec">I read your "agreed" as covering this. Say so if it did not.</span></li>
+    <li><span class="q">Do the engine's machine fixtures and cases go under <code>crates/telepatch/tests/machine/</code>?</span><span class="rec">Recommended: yes, as a workspace member that is never published, the way <code>crates/tp/tests/emitted</code> already is.</span></li>
+    <li><span class="q">Do the comparison cases stay with the roles in tp_roles?</span><span class="rec">Recommended: yes. T198 is dropped, and the two role-built fixtures join them.</span></li>
+    <li><span class="q">Do tp_basic's own machine cases live in tp_tests?</span><span class="rec">Recommended: yes, under its <code>tests/</code> directory.</span></li>
+  </ol>
+</section>
+
+</main>
+</body>
+</html>
