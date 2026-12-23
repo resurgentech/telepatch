@@ -62,7 +62,9 @@ if [ -n "$ctl" ]; then
   rm -f "$cp" "$cp.pid"
   exit 0
 fi
-echo $$ >> "$d/pids"
+# TP_STUB_MASTER_LINGERS: a reboot leaves a master's process running (its pid
+# is kept out of `pids`), as a killed one can be seen for a moment.
+if [ -z "$master" ] || [ -z "$TP_STUB_MASTER_LINGERS" ]; then echo $$ >> "$d/pids"; fi
 if [ -n "$master" ]; then
   # A host that is down: the next TP_STUB_DOWN master starts are refused.
   if [ -e "$d/down" ] && [ "$(cat "$d/down")" -gt 0 ]; then
@@ -71,6 +73,7 @@ if [ -n "$master" ]; then
     exit 255
   fi
   echo $$ > "$cp.pid"
+  printf '%s\n' "$cp" >> "$d/masters"
   : > "$cp"
   exec sleep 100000
 fi
@@ -116,8 +119,11 @@ TP_STUB_UID=0 exec "$@"
 /// `systemctl reboot` of a fake host: records the call, takes a new boot id
 /// (the file `TP_BOOT_ID` names, unless `TP_STUB_SAME_BOOT`), loses `/run`
 /// (`TP_RUN_DIR`, the mark copied to `mark.at-reboot` first), goes down for
-/// `TP_STUB_DOWN` connection attempts, and ends every ssh process the stub
-/// has started, the one running this command's shell included. Any other
+/// `TP_STUB_DOWN` connection attempts, removes the control file of every
+/// master the stub has started, so no channel is let in through one again,
+/// and then ends every ssh process the stub has started, the one running
+/// this command's shell included (under `TP_STUB_MASTER_LINGERS` a master's
+/// process is left running; its control file goes all the same). Any other
 /// `systemctl` call is recorded and does nothing.
 const SYSTEMCTL: &str = r#"
 printf '%s\n' "$*" >> "$TP_STUB_DIR/systemctl.log"
@@ -127,6 +133,11 @@ printf '%s\n' "$*" >> "$TP_STUB_DIR/systemctl.log"
 [ -n "$TP_STUB_SAME_BOOT" ] || printf 'boot-%s\n' "$$" > "$TP_BOOT_ID"
 rm -r -f "$TP_RUN_DIR"
 echo "${TP_STUB_DOWN:-2}" > "$TP_STUB_DIR/down"
+# The masters end with the host. Their control files go before the kill, so
+# a channel asked through one is refused from here on, whether or not the
+# master's process is gone yet.
+while IFS= read -r m; do rm -f "$m"; done < "$TP_STUB_DIR/masters"
+: > "$TP_STUB_DIR/masters"
 cat "$TP_STUB_DIR/pids" >> "$TP_STUB_DIR/pids.dead"
 dying=$(cat "$TP_STUB_DIR/pids")
 : > "$TP_STUB_DIR/pids"
@@ -737,6 +748,36 @@ fn cleanup_that_cannot_open_a_root_shell_warns() {
         vec![host(
             "h1",
             stub.target(d.path(), &[("TP_STUB_DOWN", "1000")]),
+            vars(d.path()),
+        )],
+        false,
+        RunControls::default(),
+        None,
+    );
+    assert!(
+        out.contains("cleanup: no root shell to remove the run's undo data"),
+        "{out}"
+    );
+}
+
+/// The process of a master the reboot ended can still be seen running for
+/// a moment after the reboot has returned. `TP_STUB_MASTER_LINGERS` holds
+/// that moment still: the master's process outlives the reboot, and the
+/// host lets no shell in through it all the same.
+#[test]
+fn cleanup_warns_when_the_master_outlives_the_reboot() {
+    let d = tempfile::tempdir().unwrap();
+    world(d.path());
+    let stub = Stub::new();
+    let pb = Playbook::new("down", goes_down_pb);
+    let (_, out) = go(
+        &pb,
+        vec![host(
+            "h1",
+            stub.target(
+                d.path(),
+                &[("TP_STUB_DOWN", "1000"), ("TP_STUB_MASTER_LINGERS", "1")],
+            ),
             vars(d.path()),
         )],
         false,
