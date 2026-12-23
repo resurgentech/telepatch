@@ -1,0 +1,31 @@
+#!/bin/sh
+# A machine provider for one machine you made yourself. It makes nothing:
+# every up hands out the same machine, and down leaves it as it is. Keeping
+# the machine fresh between tests is yours to do.
+#
+# Copy it to tests/machine-provider in the directory you start the tests
+# from, put in your machine's address and the key that reaches it, and keep
+# it executable. The harness calls it as:
+#
+#   machine-provider check
+#   machine-provider up --name <name> --memory-gib <n> [--disk-gib <n>] --out <dir>
+#   machine-provider down --name <name>
+#
+# Exit 0 is success. up prints one JSON object on stdout and nothing else,
+# and returns when the machine answers ssh and its first boot is over. What
+# it writes to stderr goes to the run's provider.log.
+
+dest=bot@192.0.2.10
+key=/path/to/your/test-key
+
+case ${1-} in
+check) exit 0 ;;
+up)
+    printf '{"dest": "%s", "ssh_options": ["IdentityFile=%s", "IdentitiesOnly=yes"]}\n' "$dest" "$key"
+    ;;
+down) exit 0 ;;
+*)
+    printf 'machine-provider: unknown call: %s\n' "${1-}" >&2
+    exit 2
+    ;;
+esac

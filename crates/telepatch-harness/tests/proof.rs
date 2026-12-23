@@ -1,0 +1,505 @@
+//! The proof runner's three cases, each run as the built binary in a start
+//! directory of stubs, as `just prove-machine`, `just prove-comparison` and
+//! `just prove-docker` run it for real: a machine provider at
+//! `tests/machine-provider`, a Docker provider at `tests/docker-provider`, and
+//! first on PATH a stub `ssh`, `ansible-playbook` and `docker`. The site binary
+//! is a stub that writes a recorded log (`TP_PROOF_SITE`), since a real engine
+//! run through a stub `ssh` would act on this machine.
+//!
+//! The Docker case runs the real engine through the stub `docker`: its `docker
+//! exec` is a bash on this machine with the test sandbox in its environment
+//! (`TP_SANDBOX_REQUIRED=1`, so the shell refuses any real stage, cache or run
+//! directory), an Ubuntu 24.04 os-release for `cat /etc/os-release`, and stub
+//! `dpkg-query` and `apt-get` first on its PATH that keep the installed
+//! packages in a file. Nothing is installed and nothing is written outside the
+//! test's directories.
+
+mod support;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use support::{
+    WAIT_SECS, ansible_stub, calls, capture_ssh, docker_provider, docker_stub, machine_provider,
+    site_run_log, site_stub, stub, wait_until, write_exe, write_log,
+};
+
+#[allow(dead_code)]
+#[path = "../examples/proof-site/playbook.rs"]
+mod playbook;
+
+/// The built proof runner.
+const RUNNER: &str = env!("CARGO_BIN_EXE_harness-proof");
+const IMAGE: &str = "ubuntu:24.04";
+const PROVIDER_ENV: &str = "DOCKER_HOST=unix:///run/tp/docker.sock DOCKER_CONTEXT=unset";
+const STATE: &str = "== packages ==\nbash amd64\nhello amd64\n== pip ==\n";
+const VERSIONS: &str = "== packages ==\nbash amd64 5.2\nhello amd64 2.10\n";
+
+/// What a run of the proof runner left.
+struct Ran {
+    code: i32,
+    out: String,
+    dir: PathBuf,
+}
+
+impl Ran {
+    /// The run's label, from its first line, `run <label>: ...`.
+    fn label(&self) -> String {
+        let first = self.out.lines().next().unwrap_or_default();
+        let rest = first
+            .strip_prefix("run ")
+            .unwrap_or_else(|| panic!("{}", self.out));
+        rest.split(':').next().unwrap().to_string()
+    }
+
+    /// The runner's lines after its first.
+    fn lines(&self) -> Vec<&str> {
+        self.out.lines().skip(1).collect()
+    }
+
+    fn case_dir(&self, case: &str) -> PathBuf {
+        self.dir
+            .join("target/harness")
+            .join(self.label())
+            .join(case)
+    }
+
+    fn read_lines(&self, f: &str) -> Vec<String> {
+        std::fs::read_to_string(self.dir.join(f))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+/// Starts the built proof runner with `args` in `dir`, with `dir` first on PATH
+/// and the stub site at `<dir>/site`, and waits for it.
+fn run(dir: &Path, args: &[&str]) -> Ran {
+    let out = dir.join("runner.out");
+    let f = std::fs::File::create(&out).unwrap();
+    let mut paths = vec![dir.to_path_buf()];
+    if let Some(p) = std::env::var_os("PATH") {
+        paths.extend(std::env::split_paths(&p));
+    }
+    let mut child = Command::new(RUNNER)
+        .args(args)
+        .current_dir(dir)
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .env("TP_PROOF_SITE", dir.join("site"))
+        .env_remove("TP_MACHINE_PROVIDER")
+        .env_remove("TP_DOCKER_PROVIDER")
+        .env_remove("DOCKER_HOST")
+        .env_remove("DOCKER_CONTEXT")
+        .stdin(Stdio::null())
+        .stdout(f.try_clone().unwrap())
+        .stderr(f)
+        .spawn()
+        .unwrap();
+    let mut status = None;
+    let done = wait_until(WAIT_SECS, || {
+        status = child.try_wait().unwrap();
+        status.is_some()
+    });
+    let text = || std::fs::read_to_string(&out).unwrap_or_default();
+    if !done {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!(
+            "the proof runner ran over {WAIT_SECS} s; it printed:\n{}",
+            text()
+        );
+    }
+    Ran {
+        code: status.unwrap().code().unwrap_or(-1),
+        out: text(),
+        dir: dir.to_path_buf(),
+    }
+}
+
+/// A temporary start directory, and its path as the runner sees it.
+fn start() -> (tempfile::TempDir, PathBuf) {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().canonicalize().unwrap();
+    (d, p)
+}
+
+fn strings(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+
+/// The machine provider and the stub site, whose two runs change 1 then
+/// `second`.
+fn machine_bed(p: &Path, second: usize) {
+    machine_provider(&p.join("tests/machine-provider"), &p.join("order"));
+    site_stub(p);
+    write_log(&p.join("next1.jsonl"), &site_run_log(0, 1));
+    write_log(&p.join("next2.jsonl"), &site_run_log(0, second));
+}
+
+/// The site's argv for its nth run in `case`.
+fn site_call(case: &Path, n: usize) -> String {
+    format!(
+        "[run][{}][--host][bot@192.0.2.10][--ssh-option][IdentitiesOnly=yes][--log][{}]",
+        playbook::NAME,
+        case.join(format!("run{n}.jsonl")).display()
+    )
+}
+
+#[test]
+fn list_names_the_three_cases() {
+    let (_d, p) = start();
+    let r = run(&p, &["--list"]);
+    assert_eq!(r.code, 0, "{}", r.out);
+    assert_eq!(r.out, "machine\ncomparison\ndocker\n");
+}
+
+#[test]
+fn the_machine_case_runs_the_site_twice_and_the_second_run_changes_nothing() {
+    let (_d, p) = start();
+    machine_bed(&p, 0);
+    let r = run(&p, &["machine"]);
+    assert_eq!(r.code, 0, "{}", r.out);
+    assert_eq!(
+        r.lines(),
+        vec![
+            "start machine",
+            "the first site run changed 1",
+            "the second site run changed nothing",
+            "PASS machine",
+            "1 passed, 0 failed",
+        ]
+    );
+    assert_eq!(
+        r.read_lines("order"),
+        strings(&["check", "up", "site", "site", "down"])
+    );
+    let case = r.case_dir("machine");
+    let name = format!("machine-{}", r.label());
+    assert_eq!(
+        calls(&p.join("tests/machine-provider")),
+        vec![
+            "[check]".to_string(),
+            format!(
+                "[up][--name][{name}][--memory-gib][1][--out][{}]",
+                case.display()
+            ),
+            format!("[down][--name][{name}]"),
+        ]
+    );
+    assert_eq!(
+        calls(&p.join("site")),
+        vec![site_call(&case, 1), site_call(&case, 2)]
+    );
+}
+
+#[test]
+fn a_second_site_run_that_changes_something_fails_the_machine_case() {
+    let (_d, p) = start();
+    machine_bed(&p, 2);
+    let r = run(&p, &["machine"]);
+    assert_eq!(r.code, 1, "{}", r.out);
+    let log = r.case_dir("machine").join("run2.jsonl");
+    let want = format!(
+        "FAIL machine: the second site run changed 2, wanted nothing; its log is {}",
+        log.display()
+    );
+    assert!(r.lines().contains(&want.as_str()), "{}", r.out);
+    assert_eq!(
+        r.read_lines("order").last().map(String::as_str),
+        Some("down")
+    );
+}
+
+#[test]
+fn with_no_machine_provider_the_machine_case_fails_naming_the_path() {
+    let (_d, p) = start();
+    site_stub(&p);
+    let r = run(&p, &["machine"]);
+    assert_eq!(r.code, 1, "{}", r.out);
+    let want = format!(
+        "FAIL machine: no machine provider at {}",
+        p.join("tests/machine-provider").display()
+    );
+    assert!(r.lines().contains(&want.as_str()), "{}", r.out);
+    assert!(calls(&p.join("site")).is_empty());
+}
+
+#[test]
+fn the_comparison_case_runs_ansible_then_the_site_and_the_verdict_is_same() {
+    let (_d, p) = start();
+    let provider = p.join("tests/machine-provider");
+    machine_provider(&provider, &p.join("order"));
+    capture_ssh(&p, &provider);
+    ansible_stub(&p);
+    site_stub(&p);
+    std::fs::write(p.join("changed1"), "1").unwrap();
+    write_log(&p.join("next1.jsonl"), &site_run_log(0, 1));
+    write_log(&p.join("next2.jsonl"), &site_run_log(0, 0));
+    std::fs::write(p.join("state1"), STATE).unwrap();
+    std::fs::write(p.join("state2"), STATE).unwrap();
+    std::fs::write(p.join("versions"), VERSIONS).unwrap();
+    let r = run(&p, &["comparison"]);
+    assert_eq!(r.code, 0, "{}", r.out);
+    assert_eq!(
+        r.lines(),
+        vec![
+            "start comparison",
+            "the second Ansible run changed 0",
+            "the second site run changed 0",
+            "the captures are the same",
+            "PASS comparison",
+            "1 passed, 0 failed",
+        ]
+    );
+    assert_eq!(
+        r.read_lines("order"),
+        strings(&[
+            "check",
+            "up",
+            "ansible",
+            "ansible",
+            "ssh state",
+            "ssh versions",
+            "down",
+            "up",
+            "site",
+            "site",
+            "ssh state",
+            "ssh versions",
+            "down",
+        ])
+    );
+    let case = r.case_dir("comparison");
+    let inventory = case.join("inventory.yml");
+    let ansible = format!(
+        "[--inventory][{}][site.yml][--extra-vars][{{}}]",
+        inventory.display()
+    );
+    assert_eq!(
+        calls(&p.join("ansible-playbook")),
+        vec![ansible.clone(), ansible]
+    );
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("proof/ansible")
+        .canonicalize()
+        .unwrap();
+    for pwd in r.read_lines("ansible.pwd") {
+        assert_eq!(Path::new(&pwd).canonicalize().unwrap(), dir);
+    }
+    assert_eq!(
+        calls(&p.join("site")),
+        vec![site_call(&case, 1), site_call(&case, 2)]
+    );
+}
+
+/// The first `name` on this test's PATH.
+fn on_path(name: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap();
+    std::env::split_paths(&path)
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| panic!("no {name} on PATH"))
+}
+
+/// The stub `docker`, the Docker provider, and what `docker exec` becomes: a
+/// bash on this machine in the sandbox `sb`, with the package stubs and the
+/// os-release answer first on its PATH. The stubs keep the installed packages
+/// in `<dir>/installed`, and each read of the os-release adds a line to
+/// `<dir>/os-release.reads`.
+fn docker_bed(p: &Path, sb: &telepatch::testing::Sandbox) {
+    docker_stub(p);
+    docker_provider(p);
+    let bin = p.join("container-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let (_, ubuntu) = telepatch::facts::os::FIXTURES
+        .iter()
+        .find(|(n, _)| *n == "ubuntu2404")
+        .unwrap();
+    let os = p.join("os-release");
+    std::fs::write(&os, ubuntu).unwrap();
+    let cat = on_path("cat");
+    write_exe(
+        &bin.join("cat"),
+        &format!(
+            "#!/bin/sh\nif [ \"$#\" -eq 1 ] && [ \"$1\" = /etc/os-release ]; then echo read >> '{o}.reads'; exec '{c}' '{o}'; fi\nexec '{c}' \"$@\"\n",
+            c = cat.display(),
+            o = os.display()
+        ),
+    );
+    let installed = p.join("installed");
+    let i = installed.display();
+    stub(
+        &bin,
+        "dpkg-query",
+        &format!(
+            r#"name=
+for a in "$@"; do case $a in -*) ;; *) name=$a ;; esac; done
+if [ -z "$name" ]; then
+    if [ -f '{i}' ]; then while read -r n; do printf 'installed \n'; done < '{i}'; fi
+    exit 0
+fi
+if [ -f '{i}' ] && grep -qx -- "$name" '{i}'; then printf installed; exit 0; fi
+exit 1"#
+        ),
+    );
+    stub(
+        &bin,
+        "apt-get",
+        &format!(
+            r#"seen=
+for a in "$@"; do
+    if [ -n "$seen" ]; then printf '%s\n' "$a" >> '{i}'; fi
+    if [ "$a" = install ]; then seen=1; fi
+done
+exit 0"#
+        ),
+    );
+    let exports: String = sb
+        .env()
+        .iter()
+        .map(|(k, v)| format!("export {k}='{v}'\n"))
+        .collect();
+    write_exe(
+        &p.join("docker-exec"),
+        &format!(
+            "#!/bin/sh\nexport TP_SANDBOX_REQUIRED=1\n{exports}PATH='{}':$PATH\nexport PATH\nexec bash\n",
+            bin.display()
+        ),
+    );
+}
+
+#[test]
+fn the_docker_case_applies_the_playbook_twice_through_docker_exec_and_removes_the_container() {
+    let (_d, p) = start();
+    let sb = telepatch::testing::sandbox();
+    docker_bed(&p, &sb);
+    let r = run(&p, &["docker"]);
+    assert_eq!(r.code, 0, "{}", r.out);
+    let source = format!(
+        "docker: the provider at {}",
+        p.join("tests/docker-provider").display()
+    );
+    assert_eq!(
+        r.lines(),
+        vec![
+            "start docker",
+            source.as_str(),
+            "the first apply changed 1",
+            "the second apply changed nothing",
+            "PASS docker",
+            "1 passed, 0 failed",
+        ]
+    );
+    assert_eq!(
+        r.read_lines("order"),
+        strings(&[
+            "check",
+            "up",
+            "docker run",
+            "docker exec",
+            "docker exec",
+            "docker rm",
+            "down",
+        ])
+    );
+    let docker = calls(&p.join("docker"));
+    let name = docker[0]
+        .strip_prefix("[run][-d][--rm][--name][")
+        .and_then(|s| s.split(']').next())
+        .unwrap_or_else(|| panic!("{docker:?}"))
+        .to_string();
+    assert!(
+        name.starts_with(&format!("docker-{}-", r.label())),
+        "{name}"
+    );
+    let exec = format!("[exec][-i][{name}][bash]");
+    assert_eq!(
+        docker,
+        vec![
+            format!("[run][-d][--rm][--name][{name}][{IMAGE}][sleep][infinity]"),
+            exec.clone(),
+            exec,
+            format!("[rm][-f][{name}]"),
+        ]
+    );
+    // the endpoint reached the engine's process, and so its docker exec
+    assert_eq!(
+        r.read_lines("docker.env"),
+        vec![PROVIDER_ENV.to_string(); 4]
+    );
+    let installs: Vec<String> = calls(&p.join("container-bin/apt-get"))
+        .into_iter()
+        .filter(|c| c.contains("[install]"))
+        .collect();
+    assert_eq!(installs.len(), 1, "{installs:?}");
+    assert!(
+        installs[0].ends_with(&format!("[install][{}]", playbook::PACKAGE)),
+        "{installs:?}"
+    );
+    assert_eq!(
+        r.read_lines("installed"),
+        vec![playbook::PACKAGE.to_string()]
+    );
+    // each apply read the Ubuntu 24.04 os-release, not this machine's
+    assert!(r.read_lines("os-release.reads").len() >= 2, "{}", r.out);
+    let case = r.case_dir("docker");
+    for f in ["apply1.jsonl", "apply1.out", "apply2.jsonl", "apply2.out"] {
+        assert!(case.join(f).is_file(), "{f} is not in {}", case.display());
+    }
+}
+
+/// The example site as `cargo test` builds it: the examples of the package are
+/// in `target/<profile>/examples/`, and this test binary is
+/// `target/<profile>/deps/proof-<hash>`.
+fn built_example() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let profile = exe.parent().and_then(Path::parent).unwrap();
+    profile.join("examples").join("proof-site")
+}
+
+#[test]
+fn the_example_site_plans_one_package_op_for_ubuntu_2404() {
+    let site = built_example();
+    assert!(
+        site.is_file(),
+        "no example site at {}: cargo test builds it, and so does cargo build -p telepatch-harness --example proof-site",
+        site.display()
+    );
+    let o = Command::new(&site)
+        .args(["plan", playbook::NAME, "--distro", "ubuntu2404"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(
+        o.status.success(),
+        "{text}{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(
+        text.starts_with("host ubuntu2404 (os: Debian/Ubuntu 24.04)\n"),
+        "{text}"
+    );
+    let ops: Vec<&str> = text.lines().filter(|l| l.starts_with("  #")).collect();
+    assert_eq!(ops.len(), 1, "{text}");
+    let pkg = playbook::PACKAGE;
+    assert!(
+        ops[0].contains(" pkg as shell:root ") && ops[0].contains(&format!("writes [pkg:{pkg}]")),
+        "{text}"
+    );
+    assert!(text.contains(&format!("tp_want=('{pkg}')")), "{text}");
+    assert!(!text.contains("warning:"), "{text}");
+}
+
+#[test]
+fn the_ansible_playbook_installs_the_same_package_with_apt() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("proof/ansible/site.yml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let task = format!(
+        "      ansible.builtin.apt:\n        name: {}\n        state: present\n",
+        playbook::PACKAGE
+    );
+    assert!(text.contains(&task), "{text}");
+    assert_eq!(text.matches("ansible.builtin.").count(), 1, "{text}");
+}

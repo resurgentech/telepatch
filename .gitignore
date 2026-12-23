@@ -5,3 +5,4 @@ target/
 /docs/LOG.md
 /.env
 /docs/split.html
+/tests/

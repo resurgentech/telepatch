@@ -231,6 +231,39 @@ compare-proof captures *differences:
     TP_COMPARE_PROOF_OUT=$PWD/target/compare-proof \
         cargo test -q -p tp --test compare_bash -- --ignored --exact compare_proof --nocapture
 
+# Proofs, not gates. Each runs one case of the harness's proof runner
+# (crates/telepatch-harness/src/bin/harness-proof.rs) for real, with the example
+# site's one-package playbook, on Ubuntu 24.04. Each builds first and starts the
+# built binary, never cargo run: a process cargo starts carries
+# TP_SANDBOX_REQUIRED=1 (.cargo/config.toml), which refuses a real run. The
+# providers are tests/machine-provider and tests/docker-provider in this
+# directory (ignored by git). A run's files are under target/harness/.
+#
+# prove-machine needs a machine provider (copy
+# crates/telepatch-harness/machine-provider.example for a machine you made) and
+# ssh on PATH. The first run must exit 0.
+# A proof, not a gate: the site twice on one machine; the second changes nothing.
+prove-machine:
+    cargo build -q -p telepatch-harness --bin harness-proof --example proof-site
+    target/debug/harness-proof machine
+
+# prove-comparison needs a machine provider that hands out a fresh machine at
+# each up, and ssh and ansible-playbook on PATH. The machines are up one at a
+# time, Ansible's first.
+# A proof, not a gate: Ansible on one machine, the site on a second; same state.
+prove-comparison:
+    cargo build -q -p telepatch-harness --bin harness-proof --example proof-site
+    target/debug/harness-proof comparison
+
+# prove-docker needs a docker client and a Docker provider, or local Docker when
+# there is none (the run prints which it uses). The image is pulled when
+# missing, and apt in the container needs the network. The container is removed
+# when the case ends.
+# A proof, not a gate: the playbook twice in ubuntu:24.04 through docker exec.
+prove-docker:
+    cargo build -q -p telepatch-harness --bin harness-proof
+    target/debug/harness-proof docker
+
 # T124: record the real stage, cache, run dir and every mount point's
 # `.telepatch` before and after `cargo test --workspace` here and `cargo
 # test --workspace` in ../tp_roles and `cargo test` in ../tp_basic; fail on any difference. Read-only.

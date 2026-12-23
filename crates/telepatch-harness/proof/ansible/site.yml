@@ -1,0 +1,13 @@
+# The Ansible side of the harness's comparison proof (just prove-comparison):
+# one play, one task. It installs the same package as the example site's
+# playbook, crates/telepatch-harness/examples/proof-site/playbook.rs, on
+# Ubuntu 24.04.
+- name: Install one package
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Install hello
+      ansible.builtin.apt:
+        name: hello
+        state: present

@@ -4,6 +4,7 @@ members = [
     "crates/telepatch",
     "crates/telepatch-macros",
     "crates/telepatch-openbao",
+    "crates/telepatch-harness",
     "crates/tp",
     "crates/tp/tests/emitted",
 ]
@@ -18,3 +19,4 @@ repository = "https://github.com/resurgentech/telepatch"
 telepatch = { path = "crates/telepatch" }
 telepatch-macros = { path = "crates/telepatch-macros" }
 telepatch-openbao = { path = "crates/telepatch-openbao" }
+telepatch-harness = { path = "crates/telepatch-harness" }

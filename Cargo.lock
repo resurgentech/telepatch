@@ -1129,6 +1129,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "telepatch-harness"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "signal-hook-registry",
+ "telepatch",
+ "tempfile",
+ "tp",
+]
+
+[[package]]
 name = "telepatch-macros"
 version = "0.1.0"
 dependencies = [

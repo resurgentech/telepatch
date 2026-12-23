@@ -254,12 +254,53 @@ Playbook binaries are meant to be built static and copied anywhere:
 `tp_basic` bind-mounts one into a `docker build` and scp's nothing to its
 VMs.
 
+### Tests that need a machine
+
+Some tests need a machine of their own, or a Docker daemon. They are run by
+the harness in `crates/telepatch-harness`, which gets each from a
+*provider*: an executable at `tests/machine-provider` or
+`tests/docker-provider` in the directory you start the tests from. The
+harness makes no machine. It calls the provider, runs the test, and calls the
+provider again to take the machine down. `tests/` is ignored by git, so your
+providers stay out of the repo.
+
+The simplest machine provider serves one machine you made yourself: a fresh
+Ubuntu 24.04 machine you reach over ssh as a user with passwordless sudo.
+Copy the example and keep it executable:
+
+```
+mkdir -p tests
+cp crates/telepatch-harness/machine-provider.example tests/machine-provider
+chmod +x tests/machine-provider
+```
+
+Then put your machine's address and key in it, in place of
+`bot@192.0.2.10` and `/path/to/your/test-key`, and run a test:
+
+```
+just prove-machine      # the example site installs one package twice; the second run changes nothing
+just prove-comparison   # the package by Ansible on one machine, by the site on a second; the two must match
+just prove-docker       # the same playbook in an ubuntu:24.04 container, through docker exec
+```
+
+`prove-comparison` also needs `ansible-playbook`, and a provider that hands
+out a fresh machine at each call: the example hands out the same one, so both
+sides land on it. `prove-docker` needs a `docker` client. With a
+`tests/docker-provider` it uses the daemon that provider brings up;
+without one it uses local Docker, as your `docker` command reaches it, and
+says so in its first line:
+`docker: local, as the docker command reaches it (no provider at …)`. With
+no `tests/machine-provider`, a machine test fails with one line,
+`FAIL machine: no machine provider at …/tests/machine-provider`. These are
+proofs, not gates: `just test` runs the same three against stubs.
+
 ## Layout
 
 ```
 crates/telepatch           the engine: trace, resolver, optimizer, executor, prepare, shell pool, transports, ops, facts, cli
 crates/telepatch/examples  hello: the smallest playbook binary
 crates/telepatch-macros    sh! and #[role]
+crates/telepatch-harness   the test harness: tests that get a machine or Docker from a provider
 crates/tp                  classify, import, check-understanding
 .claude/skills/            the ansible-port skill
 docs/execution-model.html  the design note; the contract for the engine, the primitives and the shell protocol
