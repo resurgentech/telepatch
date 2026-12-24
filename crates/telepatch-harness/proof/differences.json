@@ -1,0 +1,8 @@
+[
+  {
+    "why": "The Ansible playbook also leaves a wrapper script, say-hello, in /usr/local/bin. The port leaves it out: hello is on PATH without it, and nothing calls the wrapper.",
+    "lacks": [
+      {"section": "/usr/local/bin", "line": "say-hello"}
+    ]
+  }
+]

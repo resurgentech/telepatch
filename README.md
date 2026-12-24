@@ -231,6 +231,25 @@ what the port kept, dropped and fixed, then folds that into the code's
 comments and deletes the YAML. Installer tasks (`curl | sh`, rustup, `cargo
 install`) become package ops with the right source, not shell lines.
 
+A port is proved by hand in three commands: capture what the machine Ansible
+ran on holds, capture what the machine the port ran on holds, and ask whether
+the two match. The differences someone agreed to are a JSON file, each with
+its reason, named on the command line:
+
+```
+tp capture --host admin@first.example --side ansible --out captures      # the machine Ansible ran on
+tp capture --host admin@second.example --side telepatch --out captures   # the machine the port ran on
+tp match captures --differences differences.json --distro ubuntu2404     # Same, or every line that is not
+```
+
+`tp match` answers `Same.`, or the same except the differences written
+down, each with its reason, and exits 0. Otherwise it exits 1 and names every
+line behind the answer: the lines nobody wrote down, in the shape of the
+file, or a written-down difference that did not happen. It builds no machine
+and runs neither side. `tp compare` is the comparison underneath, with the
+raw diff. The file's format and the answers are in the design note, under
+"Proving a port".
+
 `tp_basic` is the worked example: five roles and four container playbooks
 ported this way, each proven equivalent to the Ansible original on Ubuntu
 and Rocky by building the image both ways and diffing the installed state,
@@ -304,14 +323,20 @@ With a provider in place, run a test:
 
 ```
 just prove-machine      # the example site installs one package twice; the second run changes nothing
-just prove-comparison   # the package by Ansible on one machine, by the site on a second; the two must match
+just prove-comparison   # Ansible on one machine, the site on a second; they match only with the one written-down difference
 just prove-docker       # the same playbook in an ubuntu:24.04 container, through docker exec
 ```
 
-`prove-comparison` also needs `ansible-playbook`, and a provider that hands
-out a fresh machine at each call. The one-machine example hands out the same
-one, so both sides land on it. `just prove-comparison` works with the libvirt
-example, because each `up` is a fresh VM. `prove-docker` needs a `docker`
+`prove-comparison` prints `tp match`'s answer on two real machines. Its
+Ansible playbook also leaves one wrapper script that the site leaves out, and
+that difference is written down with its reason in
+`crates/telepatch-harness/proof/differences.json`. The test passes only when
+the answer with that file is the same except that difference, and the answer
+on the same captures without the file is not the same and names that one line.
+It prints both answers. It also needs `ansible-playbook`, and a provider that
+hands out a fresh machine at each call. The one-machine example hands out the
+same one, so both sides land on it. `just prove-comparison` works with the
+libvirt example, because each `up` is a fresh VM. `prove-docker` needs a `docker`
 client and a `tests/docker-provider`, the example above or another Docker
 provider. Docker comes from that provider only, never from your own `DOCKER_HOST` or
 `DOCKER_CONTEXT`; whether the provider's daemon is local is the provider's
@@ -378,7 +403,7 @@ crates/telepatch/examples  hello: the smallest playbook binary
 crates/telepatch-macros    sh! and #[role]
 crates/telepatch-harness   the test harness: tests that get a machine or Docker from a provider
 crates/telepatch-live      the live runner: the engine's tests that need a real Docker daemon or a machine
-crates/tp                  classify, import, check-understanding
+crates/tp                  classify, import, check-understanding, capture, compare, match
 .claude/skills/            the ansible-port skill
 docs/execution-model.html  the design note; the contract for the engine, the primitives and the shell protocol
 ```

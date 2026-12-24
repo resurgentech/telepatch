@@ -163,7 +163,12 @@ prove-machine:
 # each up, as crates/telepatch-harness/machine-provider.libvirt.example does
 # (the one-machine example hands out the same one), and ssh and
 # ansible-playbook on PATH. The machines are up one at a time, Ansible's first.
-# A proof, not a gate: Ansible on one machine, the site on a second; same state.
+# A proof, not a gate: Ansible on one machine, the site on a second. Ansible
+# also leaves one wrapper script that the site leaves out, and that difference
+# is written down in crates/telepatch-harness/proof/differences.json. The case
+# passes only when tp match's answer with that file is the same except that
+# difference, and its answer with no file is not the same and names that line.
+# It prints both answers.
 prove-comparison:
     cargo build -q -p telepatch-harness --bin harness-proof --example proof-site
     target/debug/harness-proof comparison

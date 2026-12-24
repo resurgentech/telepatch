@@ -1,6 +1,6 @@
 //! A comparison brings up one machine for Ansible and, once that one is down,
-//! a second for the site, captures each, and compares the two captures with
-//! `tp`'s comparison. The whole flow runs through the runner in a child
+//! a second for the site, captures each, and answers with `tp match`'s
+//! answer on the two captures. The whole flow runs through the runner in a child
 //! process whose PATH starts with the stub directory: a machine provider, an
 //! `ansible-playbook`, an `ssh` that answers the capture, and a site binary that
 //! writes a recorded log. Every stub appends its call to one `order` file.
@@ -15,7 +15,7 @@ use support::{
     site_stub, write_log,
 };
 use telepatch_harness::{Ansible, Case, Comparison, Providers, Site, run_with};
-use tp::compare::{CompareRequest, compare};
+use tp::matching::{MatchReport, MatchRequest, answer};
 
 const LABEL: &str = "20261223t150946z";
 const CASE: &str = "compare_web";
@@ -66,6 +66,7 @@ fn run_case(d: &Path, c: Comparison) -> (u8, String) {
             r.report.verdict, r.ansible_changed, r.site_changed
         );
         std::fs::write(&verdict, line).unwrap();
+        std::fs::write(verdict.with_file_name("report.json"), r.report.to_json()).unwrap();
         Ok(())
     })];
     let providers = Providers::resolve(d, Some(d.join("provider").as_os_str()), None);
@@ -132,6 +133,44 @@ fn case_dir(d: &Path) -> PathBuf {
 
 fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
+}
+
+/// `tp match`'s answer on the captures the case left, with `differences`.
+fn answer_in(case: &Path, differences: Option<PathBuf>) -> MatchReport {
+    answer(&MatchRequest {
+        dir: case.to_path_buf(),
+        differences,
+        distro: None,
+    })
+    .unwrap()
+}
+
+/// The runner's output holds the case's FAIL line, which says that the
+/// comparison of the captures in `case` does not pass, and under it every line
+/// of `text`, indented by two spaces, in order and with nothing between.
+fn assert_fails_with_the_answer(out: &str, case: &Path, text: &str) {
+    let fail = format!(
+        "FAIL {CASE}: the comparison of the captures in {} does not pass:\n",
+        case.display()
+    );
+    let at = out.find(&fail).unwrap_or_else(|| panic!("{out}"));
+    let rest: Vec<&str> = out[at + fail.len()..].lines().collect();
+    let want: Vec<String> = text
+        .lines()
+        .map(|l| {
+            if l.is_empty() {
+                String::new()
+            } else {
+                format!("  {l}")
+            }
+        })
+        .collect();
+    assert!(!want.is_empty(), "the answer has no text");
+    assert!(
+        rest.len() >= want.len() && rest[..want.len()] == want[..],
+        "the FAIL text is not the answer's text face, indented:\n{out}\nwanted:\n{}",
+        want.join("\n")
+    );
 }
 
 /// The order of the calls of a whole comparison.
@@ -229,7 +268,7 @@ fn equal_captures_pass_with_ansible_first_and_one_machine_up_at_a_time() {
 }
 
 #[test]
-fn captures_that_differ_fail_the_case_with_the_reports_text() {
+fn captures_that_differ_fail_the_case_with_the_answers_text() {
     let d = bed();
     let p = d.path();
     std::fs::write(p.join("state2"), format!("{STATE}zsh amd64\n")).unwrap();
@@ -237,35 +276,14 @@ fn captures_that_differ_fail_the_case_with_the_reports_text() {
     assert_eq!(r.code, 1, "{}", r.out);
     assert_eq!(r.order, strings(WHOLE), "{}", r.out);
     let case = case_dir(p);
-    let report = compare(&CompareRequest {
-        dir: case.clone(),
-        differences: None,
-        distro: None,
-    })
-    .unwrap();
-    let text = report.to_text();
+    let text = answer_in(&case, None).to_text();
     assert!(
-        text.starts_with("Not the same.\n") && text.contains("+zsh amd64"),
+        text.starts_with(
+            "Not the same. This difference is not written down.\n  telepatch   pip: zsh amd64\n"
+        ),
         "{text}"
     );
-    let fail = format!(
-        "FAIL {CASE}: the captures in {} are not the same:\n",
-        case.display()
-    );
-    let at = r.out.find(&fail).unwrap_or_else(|| panic!("{}", r.out));
-    let rest = &r.out[at + fail.len()..];
-    for line in text.lines() {
-        let want = if line.is_empty() {
-            String::new()
-        } else {
-            format!("  {line}")
-        };
-        assert!(
-            rest.lines().any(|l| l == want),
-            "{want:?} is not in the FAIL text:\n{}",
-            r.out
-        );
-    }
+    assert_fails_with_the_answer(&r.out, &case, &text);
     assert!(
         r.out.contains("the second Ansible run changed 1"),
         "{}",
@@ -292,6 +310,47 @@ fn a_difference_written_down_passes_as_same_except_declared() {
         std::fs::read_to_string(p.join("verdict")).unwrap(),
         "SameExceptDeclared 1 2"
     );
+    // what the comparison hands back is `tp match`'s report on the case's
+    // captures with the same file
+    let json = std::fs::read_to_string(p.join("report.json")).unwrap();
+    let report: MatchReport = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}: {json}"));
+    assert_eq!(
+        report,
+        answer_in(&case_dir(p), Some(p.join("differences.json")))
+    );
+    assert_eq!(report.written_down.len(), 1, "{json}");
+    assert_eq!(report.written_down[0].why, "the site installs zsh");
+}
+
+#[test]
+fn a_written_down_difference_that_did_not_happen_fails_the_case_and_says_so() {
+    let d = bed();
+    let p = d.path();
+    // both machines hold the line the file says only Ansible's has
+    let both = format!("{STATE}zsh amd64\n");
+    std::fs::write(p.join("state1"), &both).unwrap();
+    std::fs::write(p.join("state2"), &both).unwrap();
+    std::fs::write(
+        p.join("differences.json"),
+        r#"[{"why": "the site leaves zsh out", "lacks": [{"section": "pip", "line": "zsh amd64"}]}]"#,
+    )
+    .unwrap();
+    let r = compare_in_child(p);
+    assert_eq!(r.code, 1, "{}", r.out);
+    assert_eq!(r.order, strings(WHOLE), "{}", r.out);
+    let case = case_dir(p);
+    let text = answer_in(&case, Some(p.join("differences.json"))).to_text();
+    assert!(
+        text.starts_with(
+            "A written-down difference did not happen.\n  the site leaves zsh out\n    ansible     pip: zsh amd64   both machines have it\n"
+        ),
+        "{text}"
+    );
+    assert_fails_with_the_answer(&r.out, &case, &text);
+    // the machines are the same and the file is what is wrong: nothing says
+    // otherwise
+    assert!(!r.out.to_lowercase().contains("not the same"), "{}", r.out);
+    assert!(!p.join("verdict").exists());
 }
 
 #[test]

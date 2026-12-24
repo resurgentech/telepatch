@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use tp::check_understanding;
 use tp::classify::{Options, classify_playbook};
-use tp::{capture, compare, import};
+use tp::{capture, compare, import, matching};
 
 /// telepatch tooling: understand and port Ansible roles.
 #[derive(Parser)]
@@ -124,6 +124,29 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Answer whether a port matches its Ansible original, from two captures:
+    /// `Same.`, or the same except what is written down, exit 0; not the
+    /// same, or a written-down difference that did not happen, exit 1, each
+    /// line behind it named; a bad input exits 2. It builds no machine, runs
+    /// neither side and writes no file.
+    Match {
+        /// The directory `tp capture` fills: ansible.state and
+        /// telepatch.state, and optionally ansible.versions and
+        /// telepatch.versions.
+        dir: PathBuf,
+        /// The written-down differences: a JSON array of entries, each with
+        /// `why`, optional `distros`, and `adds` and `lacks` lists of
+        /// `{section, line}`.
+        #[arg(long, value_name = "FILE.json")]
+        differences: Option<PathBuf>,
+        /// Distro id of the captured machines; an entry scoped to distros
+        /// applies only when this is one of them.
+        #[arg(long, value_name = "ID")]
+        distro: Option<String>,
+        /// Print the report as one JSON object on one line.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -176,6 +199,29 @@ fn main() -> ExitCode {
             Err(e) => {
                 eprintln!("tp compare: {e}");
                 ExitCode::from(2)
+            }
+        },
+        Some(Command::Match {
+            dir,
+            differences,
+            distro,
+            json,
+        }) => match matching::answer(&matching::MatchRequest {
+            dir,
+            differences,
+            distro,
+        }) {
+            Ok(report) => {
+                if json {
+                    println!("{}", report.to_json());
+                } else {
+                    print!("{}", report.to_text());
+                }
+                ExitCode::from(report.exit_code())
+            }
+            Err(e) => {
+                eprintln!("tp match: {e}");
+                ExitCode::from(e.exit_code())
             }
         },
         Some(Command::CheckUnderstanding {

@@ -10,8 +10,14 @@
 //!   the second changes nothing.
 //! - `comparison` runs the Ansible playbook `proof/ansible/site.yml` (its text
 //!   is compiled into this binary and written to `<case dir>/ansible/site.yml`)
-//!   twice on one machine and the site twice on the next, and compares their
-//!   captures. The verdict must be `same`.
+//!   twice on one machine and the site twice on the next, and asks whether
+//!   their captures match. The Ansible playbook also leaves one wrapper script
+//!   in `/usr/local/bin` that the site leaves out, and `proof/differences.json`
+//!   (compiled in too, and written to `<case dir>/differences.json`) holds that
+//!   one difference with its reason. The case passes only when the answer with
+//!   the file is `same_except_declared` with exactly what the file holds, and
+//!   the answer on the same captures with no file is `not_same` and names
+//!   exactly the file's lines. It prints both answers.
 //! - `docker` starts one `ubuntu:24.04` container and applies the playbook to
 //!   it twice through the engine's Docker transport. The second apply changes
 //!   nothing. The runner removes the container when the case ends.
@@ -33,10 +39,12 @@ use std::rc::Rc;
 
 use serde_json::json;
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
+use telepatch_harness::comparison::indent;
 use telepatch_harness::{
     Ansible, Case, CaseError, CaseResult, Comparison, Context, Docker, Site, SiteRun,
 };
-use tp::compare::Verdict;
+use tp::compare::{AppliedDifference, Verdict, parse_differences};
+use tp::matching::{MatchReport, MatchRequest, NotWrittenDown, answer};
 
 /// Each machine's memory, in GiB.
 const MEMORY_GIB: u32 = 1;
@@ -46,6 +54,11 @@ const IMAGE: &str = "ubuntu:24.04";
 /// directory, and its text, which is the tracked file's and is compiled in.
 const ANSIBLE_PLAYBOOK: &str = "site.yml";
 const ANSIBLE_PLAYBOOK_TEXT: &str = include_str!("../../proof/ansible/site.yml");
+/// The written-down differences of the comparison: the file's name in the
+/// case's directory, and its text, which is the tracked file's and is
+/// compiled in.
+const DIFFERENCES: &str = "differences.json";
+const DIFFERENCES_TEXT: &str = include_str!("../../proof/differences.json");
 /// The variable that names another site binary.
 const SITE_ENV: &str = "TP_PROOF_SITE";
 
@@ -71,10 +84,23 @@ fn machine(cx: &mut Context) -> CaseResult {
     Ok(())
 }
 
-/// Ansible on one machine, the site on the next, with no differences file: the
-/// verdict must be `same`. The playbook is written to `<case dir>/ansible` and
-/// Ansible starts there.
+/// Ansible on one machine, the site on the next, with the differences file.
+/// The playbook is written to `<case dir>/ansible`, where Ansible starts, and
+/// the file to `<case dir>/differences.json`. The answer with the file must be
+/// `same_except_declared` with exactly what the file holds, and the answer on
+/// the same captures with no file must be `not_same` and name exactly the
+/// file's lines. Both answers are printed.
 fn comparison(cx: &mut Context) -> CaseResult {
+    let file = cx.dir().join(DIFFERENCES);
+    std::fs::write(&file, DIFFERENCES_TEXT)
+        .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+    let written_down = parse_differences(DIFFERENCES_TEXT).map_err(|problems| {
+        format!(
+            "{} is refused:\n{}",
+            file.display(),
+            indent(&problems.join("\n"))
+        )
+    })?;
     let c = Comparison {
         ansible: Ansible::new(ansible_dir(cx)?, ANSIBLE_PLAYBOOK, json!({}))?,
         site: site()?,
@@ -83,21 +109,71 @@ fn comparison(cx: &mut Context) -> CaseResult {
         memory_gib: MEMORY_GIB,
         disk_gib: None,
         users: Vec::new(),
-        differences: None,
+        differences: Some(file.clone()),
         distro: None,
     };
-    let compared = c.run(cx)?;
-    // The comparison also passes `same_except_declared`, which needs a
-    // differences file; with none given, the proof takes `same` only.
-    if compared.report.verdict != Verdict::Same {
+    // A comparison that does not pass has failed the case here, with the
+    // answer as its reason.
+    let with = c.run(cx)?.report;
+    say_answer(cx, &format!("the answer with {}:", file.display()), &with);
+    // Every entry of the file happened, with every line of it, and nothing
+    // else is in the answer.
+    let every_entry: Vec<AppliedDifference> = written_down
+        .iter()
+        .enumerate()
+        .map(|(i, d)| AppliedDifference {
+            entry: i + 1,
+            why: d.why.clone(),
+            adds: d.adds.clone(),
+            lacks: d.lacks.clone(),
+        })
+        .collect();
+    if with.verdict != Verdict::SameExceptDeclared || with.written_down != every_entry {
         return Err(format!(
-            "the verdict is {}, not same",
-            serde_json::to_string(&compared.report.verdict)?
+            "the answer with {} must be same_except_declared with exactly what the file holds; it is the one above",
+            file.display()
         )
         .into());
     }
-    cx.say("the captures are the same");
+
+    // The same captures with no file: the answer must not pass, and the lines
+    // nobody wrote down must be the file's own, no more and no fewer.
+    let dir = cx.dir().to_path_buf();
+    let without = answer(&MatchRequest {
+        dir: dir.clone(),
+        differences: None,
+        distro: None,
+    })
+    .map_err(|e| {
+        format!(
+            "cannot compare the captures in {}:\n{}",
+            dir.display(),
+            indent(&e.to_string())
+        )
+    })?;
+    say_answer(
+        cx,
+        "the answer on the same captures with no differences file:",
+        &without,
+    );
+    let every_line = NotWrittenDown {
+        adds: written_down.iter().flat_map(|d| d.adds.clone()).collect(),
+        lacks: written_down.iter().flat_map(|d| d.lacks.clone()).collect(),
+    };
+    if without.verdict != Verdict::NotSame || without.not_written_down != every_line {
+        return Err(format!(
+            "the answer with no differences file must be not_same and name exactly the lines of {}; it is the one above",
+            file.display()
+        )
+        .into());
+    }
     Ok(())
+}
+
+/// Prints `heading` and under it the answer's text face, indented.
+fn say_answer(cx: &mut Context, heading: &str, report: &MatchReport) {
+    cx.say(heading);
+    cx.say(&indent(&report.to_text()));
 }
 
 /// One container, the playbook applied to it twice through the engine's Docker

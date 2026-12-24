@@ -1,20 +1,22 @@
-//! A comparison: Ansible on one machine, the site on the next, and their
-//! captures compared.
+//! A comparison: Ansible on one machine, the site on the next, and
+//! `tp match`'s answer on their captures.
 //!
 //! [`Comparison::run`] brings up a machine, runs the Ansible playbook on it
 //! twice, captures it as the Ansible side and takes it down. Only then does it
 //! bring up a second machine, run the site twice and capture it as the
 //! telepatch side, and take that one down too: two machines are never up at
-//! once. Then it compares the two captures in the case's directory. Capture and
-//! compare are `tp::capture::capture` and `tp::compare::compare`. Every run
-//! must exit 0, and the case fails unless the verdict is `same` or
-//! `same_except_declared`. The second run's changed count of each side is
-//! printed; it does not decide the case.
+//! once. Then it asks whether the two captures in the case's directory match.
+//! The capture is `tp::capture::capture` and the answer is
+//! `tp::matching::answer`, the function behind `tp match`. Every run must
+//! exit 0, and the case fails unless the answer is `same` or
+//! `same_except_declared`. An answer that does not pass fails the case with
+//! its text face, the one `tp match` prints. The second run's changed count
+//! of each side is printed; it does not decide the case.
 
 use std::path::PathBuf;
 
 use tp::capture::{CaptureRequest, Side, capture};
-use tp::compare::{CompareReport, CompareRequest, Verdict, compare};
+use tp::matching::{MatchReport, MatchRequest, answer};
 
 use crate::ansible::Ansible;
 use crate::provider::Machine;
@@ -47,8 +49,9 @@ pub struct Comparison {
 /// A comparison that passed.
 #[derive(Debug, Clone)]
 pub struct Compared {
-    /// The comparison's report; its verdict is `same` or `same_except_declared`.
-    pub report: CompareReport,
+    /// `tp match`'s answer on the two captures; its verdict is `same` or
+    /// `same_except_declared`.
+    pub report: MatchReport,
     /// The `changed=` of the second Ansible run's recap.
     pub ansible_changed: usize,
     /// The changed count of the second site run's closing object.
@@ -78,7 +81,7 @@ impl Comparison {
         cx.release(m)?;
 
         let dir = cx.dir().to_path_buf();
-        let report = compare(&CompareRequest {
+        let report = answer(&MatchRequest {
             dir: dir.clone(),
             differences: self.differences.clone(),
             distro: self.distro.clone(),
@@ -90,19 +93,22 @@ impl Comparison {
                 indent(&e.to_string())
             )
         })?;
-        match report.verdict {
-            Verdict::Same | Verdict::SameExceptDeclared => Ok(Compared {
-                report,
-                ansible_changed,
-                site_changed,
-            }),
-            Verdict::NotSame | Verdict::DifferencesDoNotFit => Err(format!(
-                "the captures in {} are not the same:\n{}",
+        // The line above the answer says only that it does not pass: the
+        // answer's own first sentence says whether the machines differ or a
+        // written-down difference did not happen.
+        if report.exit_code() != 0 {
+            return Err(format!(
+                "the comparison of the captures in {} does not pass:\n{}",
                 dir.display(),
                 indent(&report.to_text())
             )
-            .into()),
+            .into());
         }
+        Ok(Compared {
+            report,
+            ansible_changed,
+            site_changed,
+        })
     }
 
     /// Refuses a missing input before anything is brought up.
@@ -161,8 +167,9 @@ impl Comparison {
 }
 
 /// Each line of `text` but the empty ones indented by two spaces, so the
-/// runner's result lines stay the only ones at the start of a line.
-fn indent(text: &str) -> String {
+/// lines of an answer a case prints or fails with never start a line as the
+/// runner's own do.
+pub fn indent(text: &str) -> String {
     text.lines()
         .map(|l| {
             if l.is_empty() {

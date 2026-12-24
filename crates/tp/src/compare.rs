@@ -395,6 +395,17 @@ impl Difference {
 /// Reads the capture directory and the differences file, and compares.
 /// Prints nothing, writes nothing.
 pub fn compare(req: &CompareRequest) -> Result<CompareReport, CompareError> {
+    let (captures, differences) = read(req)?;
+    Ok(compare_captures(
+        &captures,
+        differences.as_deref(),
+        req.distro.as_deref(),
+    ))
+}
+
+/// The reading half of [`compare`]: the captures of the directory, and the
+/// differences file parsed when one is named. Writes nothing.
+pub fn read(req: &CompareRequest) -> Result<(Captures, Option<Vec<Difference>>), CompareError> {
     let read = |path: PathBuf| {
         std::fs::read_to_string(&path).map_err(|e| CompareError::Read {
             path,
@@ -430,11 +441,7 @@ pub fn compare(req: &CompareRequest) -> Result<CompareReport, CompareError> {
         ansible_versions,
         telepatch_versions,
     };
-    Ok(compare_captures(
-        &captures,
-        differences.as_deref(),
-        req.distro.as_deref(),
-    ))
+    Ok((captures, differences))
 }
 
 /// The comparison on captures in memory. With `differences`, every line of
@@ -506,7 +513,7 @@ struct Applied {
 }
 
 /// A capture's lines: each ends at a newline; a last line with none counts.
-fn split_lines(text: &str) -> Vec<&str> {
+pub fn split_lines(text: &str) -> Vec<&str> {
     if text.is_empty() {
         return Vec::new();
     }
@@ -517,7 +524,7 @@ fn split_lines(text: &str) -> Vec<&str> {
 }
 
 /// The section name of a header line `== <name> ==`.
-fn header_name(line: &str) -> Option<&str> {
+pub fn header_name(line: &str) -> Option<&str> {
     (line.len() >= 6 && line.starts_with("== ") && line.ends_with(" =="))
         .then(|| &line[3..line.len() - 3])
 }

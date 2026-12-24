@@ -1,8 +1,12 @@
 # The Ansible side of the harness's comparison proof (just prove-comparison):
-# one play, one task. It installs the same package as the example site's
-# playbook, crates/telepatch-harness/examples/proof-site/playbook.rs, on
-# Ubuntu 24.04.
-- name: Install one package
+# one play, two tasks. The first installs the same package as the example
+# site's playbook, crates/telepatch-harness/examples/proof-site/playbook.rs,
+# on Ubuntu 24.04. The second leaves a wrapper script in /usr/local/bin that
+# the example site's playbook leaves out, so the two machines differ by one
+# line of their captures. That difference is written down, with its reason,
+# in crates/telepatch-harness/proof/differences.json, and the proof passes
+# only with that file.
+- name: Install one package and leave one wrapper script
   hosts: all
   become: true
   gather_facts: false
@@ -11,3 +15,12 @@
       ansible.builtin.apt:
         name: hello
         state: present
+    - name: Leave a wrapper script that runs hello
+      ansible.builtin.copy:
+        dest: /usr/local/bin/say-hello
+        content: |
+          #!/bin/sh
+          exec /usr/bin/hello "$@"
+        owner: root
+        group: root
+        mode: "0755"

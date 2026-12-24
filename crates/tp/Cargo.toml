@@ -1,6 +1,6 @@
 [package]
 name = "tp"
-description = "telepatch tooling: classify, check-understanding, import, compare"
+description = "telepatch tooling: classify, check-understanding, import, capture, compare, match"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

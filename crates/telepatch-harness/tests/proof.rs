@@ -43,6 +43,10 @@ const THEIR_HOST: &str = "tcp://192.0.2.30:2375";
 const THEIR_CONTEXT: &str = "example";
 const STATE: &str = "== packages ==\nbash amd64\nhello amd64\n== pip ==\n";
 const VERSIONS: &str = "== packages ==\nbash amd64 5.2\nhello amd64 2.10\n";
+/// The section of a capture that lists `/usr/local/bin` by name, and the
+/// wrapper script the Ansible playbook leaves there.
+const BIN: &str = "/usr/local/bin";
+const WRAPPER: &str = "say-hello";
 
 /// What a run of the proof runner left.
 struct Ran {
@@ -252,52 +256,116 @@ fn with_no_docker_provider_the_docker_case_fails_naming_the_path_and_runs_no_doc
     assert!(calls(&p.join("docker")).is_empty());
 }
 
-#[test]
-fn the_comparison_case_runs_ansible_then_the_site_and_the_verdict_is_same() {
-    let (_d, p) = start();
+/// A state capture: [`STATE`], then the section that lists `/usr/local/bin`
+/// with `names` in it.
+fn state(names: &[&str]) -> String {
+    let mut s = format!("{STATE}== {BIN} ==\n");
+    for n in names {
+        s.push_str(n);
+        s.push('\n');
+    }
+    s
+}
+
+/// The stubs of the comparison case: the machine the Ansible runs are on is
+/// captured as `ansible_state`, the site's as `site_state`.
+fn comparison_bed(p: &Path, ansible_state: &str, site_state: &str) {
     let provider = p.join("tests/machine-provider");
     machine_provider(&provider, &p.join("order"));
-    capture_ssh(&p, &provider);
-    ansible_stub(&p);
-    site_stub(&p);
-    std::fs::write(p.join("changed1"), "1").unwrap();
+    capture_ssh(p, &provider);
+    ansible_stub(p);
+    site_stub(p);
+    std::fs::write(p.join("changed1"), "2").unwrap();
     write_log(&p.join("next1.jsonl"), &site_run_log(0, 1));
     write_log(&p.join("next2.jsonl"), &site_run_log(0, 0));
-    std::fs::write(p.join("state1"), STATE).unwrap();
-    std::fs::write(p.join("state2"), STATE).unwrap();
+    std::fs::write(p.join("state1"), ansible_state).unwrap();
+    std::fs::write(p.join("state2"), site_state).unwrap();
     std::fs::write(p.join("versions"), VERSIONS).unwrap();
+}
+
+/// The tracked differences file of the proof.
+fn tracked_differences() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("proof/differences.json")
+}
+
+/// The reason of the tracked file's one entry.
+fn written_down_why() -> String {
+    let text = std::fs::read_to_string(tracked_differences()).unwrap();
+    let entries = tp::compare::parse_differences(&text).unwrap();
+    assert_eq!(entries.len(), 1, "{text}");
+    entries[0].why.clone()
+}
+
+/// The calls of a whole comparison, in order.
+const WHOLE: &[&str] = &[
+    "check",
+    "up",
+    "ansible",
+    "ansible",
+    "ssh state",
+    "ssh versions",
+    "down",
+    "up",
+    "site",
+    "site",
+    "ssh state",
+    "ssh versions",
+    "down",
+];
+
+/// The start of the comparison case's FAIL line: the comparison of the
+/// captures in the case's directory does not pass, and the answer follows.
+fn does_not_pass(r: &Ran) -> String {
+    format!(
+        "FAIL comparison: the comparison of the captures in {} does not pass:\n",
+        r.case_dir("comparison").display()
+    )
+}
+
+#[test]
+fn the_comparison_case_passes_with_its_differences_file_and_says_both_answers() {
+    let (_d, p) = start();
+    // Ansible's machine holds the wrapper and the site's does not
+    comparison_bed(&p, &state(&[WRAPPER]), &state(&[]));
     let r = run(&p, &["comparison"]);
     assert_eq!(r.code, 0, "{}", r.out);
+    let case = r.case_dir("comparison");
+    let file = case.join("differences.json");
+    let with = format!("the answer with {}:", file.display());
+    let why = format!("    {}", written_down_why());
     assert_eq!(
         r.lines(),
         vec![
             "start comparison",
             "the second Ansible run changed 0",
             "the second site run changed 0",
-            "the captures are the same",
+            with.as_str(),
+            "  Same, except 1 difference already written down.",
+            why.as_str(),
+            "      ansible     /usr/local/bin: say-hello",
+            "",
+            "  Nothing else differs.",
+            "",
+            "  Versions (never change the verdict): identical.",
+            "the answer on the same captures with no differences file:",
+            "  Not the same. This difference is not written down.",
+            "    ansible     /usr/local/bin: say-hello",
+            "",
+            "  If that is still what you want, write it down with the other agreed differences.",
+            "",
+            "  Versions (never change the verdict): identical.",
             "PASS comparison",
             "1 passed, 0 failed",
         ]
     );
+    assert_eq!(r.read_lines("order"), strings(WHOLE));
+    // the differences file is the tracked one, byte for byte, written by the
+    // runner to the case's own directory: this start directory holds no
+    // checkout
     assert_eq!(
-        r.read_lines("order"),
-        strings(&[
-            "check",
-            "up",
-            "ansible",
-            "ansible",
-            "ssh state",
-            "ssh versions",
-            "down",
-            "up",
-            "site",
-            "site",
-            "ssh state",
-            "ssh versions",
-            "down",
-        ])
+        std::fs::read(&file).unwrap(),
+        std::fs::read(tracked_differences()).unwrap()
     );
-    let case = r.case_dir("comparison");
     let inventory = case.join("inventory.yml");
     let ansible = format!(
         "[--inventory][{}][site.yml][--extra-vars][{{}}]",
@@ -324,6 +392,42 @@ fn the_comparison_case_runs_ansible_then_the_site_and_the_verdict_is_same() {
         calls(&p.join("site")),
         vec![site_call(&case, 1), site_call(&case, 2)]
     );
+}
+
+#[test]
+fn a_wrapper_on_both_machines_fails_the_comparison_case_with_did_not_happen() {
+    let (_d, p) = start();
+    comparison_bed(&p, &state(&[WRAPPER]), &state(&[WRAPPER]));
+    let r = run(&p, &["comparison"]);
+    assert_eq!(r.code, 1, "{}", r.out);
+    let want = format!(
+        "{}  A written-down difference did not happen.\n    {}\n      ansible     /usr/local/bin: say-hello   both machines have it\n\n  Take it out of the differences file, or find out why it stopped.\n",
+        does_not_pass(&r),
+        written_down_why()
+    );
+    assert!(r.out.contains(&want), "{}", r.out);
+    // the two machines are the same: no line says they are not
+    assert!(!r.out.to_lowercase().contains("not the same"), "{}", r.out);
+    assert!(!r.out.contains("the answer "), "{}", r.out);
+    assert_eq!(r.read_lines("order"), strings(WHOLE));
+    assert!(r.out.ends_with("0 passed, 1 failed\n"), "{}", r.out);
+}
+
+#[test]
+fn one_more_line_on_the_sites_machine_fails_the_comparison_case_with_not_the_same_and_the_line() {
+    let (_d, p) = start();
+    comparison_bed(&p, &state(&[WRAPPER]), &state(&["another-tool"]));
+    let r = run(&p, &["comparison"]);
+    assert_eq!(r.code, 1, "{}", r.out);
+    let want = format!(
+        "{}  Not the same. This difference is not written down.\n    telepatch   /usr/local/bin: another-tool\n\n  If that is still what you want, write it down with the other agreed differences.\n\n  1 difference already written down was taken out first.\n",
+        does_not_pass(&r)
+    );
+    assert!(r.out.contains(&want), "{}", r.out);
+    assert!(!r.out.contains("did not happen"), "{}", r.out);
+    assert!(!r.out.contains("the answer "), "{}", r.out);
+    assert_eq!(r.read_lines("order"), strings(WHOLE));
+    assert!(r.out.ends_with("0 passed, 1 failed\n"), "{}", r.out);
 }
 
 /// The first `name` on this test's PATH.
@@ -569,19 +673,54 @@ fn the_example_site_plans_one_package_op_for_ubuntu_2404() {
     assert!(!text.contains("warning:"), "{text}");
 }
 
+/// The runner names no path of the machine that built it. Its two tracked
+/// files, the Ansible playbook and the differences file, are compiled in as
+/// text, each from a path relative to the source file, and the comparison
+/// case writes both to its own directory (the test of the passing case holds
+/// each to its tracked file, byte for byte, in a start directory that holds no
+/// checkout).
 #[test]
 fn no_path_of_the_build_machine_is_compiled_into_the_runner() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin");
     let word = ["CARGO", "MANIFEST", "DIR"].join("_");
+    let include = ["include", "_str!(\""].concat();
+    let mut included = Vec::new();
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(!text.contains(&word), "{} names {word}", path.display());
+        assert!(
+            !text.contains("env!("),
+            "{} reads a variable of the build",
+            path.display()
+        );
+        for after in text.split(&include).skip(1) {
+            included.push(after.split('"').next().unwrap().to_string());
+        }
     }
+    assert_eq!(
+        included,
+        strings(&[
+            "../../proof/ansible/site.yml",
+            "../../proof/differences.json"
+        ])
+    );
+}
+
+/// The file name of the wrapper script the Ansible playbook leaves, and the
+/// directory it is in, from the playbook's `dest:` line.
+fn wrapper_dest(playbook: &str) -> (String, String) {
+    let dests: Vec<&str> = playbook
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("dest: "))
+        .collect();
+    assert_eq!(dests.len(), 1, "{playbook}");
+    let (dir, name) = dests[0].rsplit_once('/').unwrap();
+    (dir.to_string(), name.to_string())
 }
 
 #[test]
-fn the_ansible_playbook_installs_the_same_package_with_apt() {
+fn the_ansible_playbook_installs_the_same_package_with_apt_and_leaves_one_wrapper_script() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("proof/ansible/site.yml");
     let text = std::fs::read_to_string(&path).unwrap();
     let task = format!(
@@ -589,5 +728,39 @@ fn the_ansible_playbook_installs_the_same_package_with_apt() {
         playbook::PACKAGE
     );
     assert!(text.contains(&task), "{text}");
-    assert_eq!(text.matches("ansible.builtin.").count(), 1, "{text}");
+    // the one other task leaves the wrapper: a root-owned executable file
+    // whose content is in the playbook, so a second run changes nothing
+    let copy =
+        format!("      ansible.builtin.copy:\n        dest: {BIN}/{WRAPPER}\n        content: |\n");
+    assert!(text.contains(&copy), "{text}");
+    assert!(text.contains("        mode: \"0755\"\n"), "{text}");
+    assert_eq!(text.matches("ansible.builtin.").count(), 2, "{text}");
+    assert_eq!(wrapper_dest(&text), (BIN.to_string(), WRAPPER.to_string()));
+}
+
+#[test]
+fn the_differences_file_holds_the_wrapper_as_one_lacks_line_with_its_reason() {
+    let text = std::fs::read_to_string(tracked_differences()).unwrap();
+    let entries = tp::compare::parse_differences(&text).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(entries.len(), 1, "{text}");
+    let e = &entries[0];
+    assert!(e.adds.is_empty() && e.distros.is_none(), "{text}");
+    assert_eq!(e.lacks.len(), 1, "{text}");
+    // the line is the one the playbook's task leaves in the capture
+    let playbook = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("proof/ansible/site.yml"),
+    )
+    .unwrap();
+    let (dir, name) = wrapper_dest(&playbook);
+    assert_eq!(
+        (e.lacks[0].section.clone(), e.lacks[0].line.clone()),
+        (dir, name)
+    );
+    assert!(e.why.contains(WRAPPER) && e.why.ends_with('.'), "{}", e.why);
+    // and the port leaves it out
+    let port = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/proof-site/playbook.rs"),
+    )
+    .unwrap();
+    assert!(!port.contains(WRAPPER) && !port.contains(BIN), "{port}");
 }
