@@ -134,7 +134,7 @@ fn res(rc: i32, changed: bool) -> RepoResult {
     }
 }
 
-/// `r` without the capture fields (T107), for the older tests.
+/// `r` without the capture fields, for the older tests.
 fn core(r: &RepoResult) -> RepoResult {
     RepoResult {
         rc: r.rc,
@@ -716,7 +716,7 @@ fn repo_op_and_probe_need_no_cmp_or_diff_on_the_host() {
     }
 }
 
-// --- inverse capture (T107) ---
+// --- inverse capture ---
 
 const RUN: &str = "r1";
 const OP_ID: usize = 7;
@@ -911,7 +911,7 @@ fn repo_has_an_inverse_unless_it_has_no_source() {
     assert!(!inv(none));
 }
 
-// --- flat apt repositories (T142) ---
+// --- flat apt repositories ---
 
 const NV_SRC: &str = "etc/apt/sources.list.d/nv.sources";
 const NV_URI: &str = "https://nvidia.github.io/libnvidia-container/stable/deb/$(ARCH)";

@@ -57,7 +57,7 @@ fn set_env(name: &str, value: impl AsRef<std::ffi::OsStr>) {
     unsafe { std::env::set_var(name, value) }
 }
 
-const TOKEN: &str = "t165-stub-token";
+const TOKEN: &str = "tls-stub-token";
 
 /// A CA and a leaf for `127.0.0.1` and `localhost` signed by it.
 struct Pki {
@@ -353,7 +353,7 @@ fn skip_verify_does_not_read_the_ca_variables() {
     let _env = env_lock();
     let stub = serve(&pki());
     set_env("BAO_SKIP_VERIFY", "1");
-    set_env("BAO_CACERT", "/nonexistent/t165/ca.pem");
+    set_env("BAO_CACERT", "/nonexistent/tp-openbao/ca.pem");
     assert_accepts(&resolve(&stub), "skip-verify ignores BAO_CACERT");
 }
 

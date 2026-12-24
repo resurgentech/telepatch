@@ -19,7 +19,7 @@
 //!
 //! "Booted" is `[ -d /run/systemd/system ]` (the `sd_booted` test; the path
 //! can be overridden by `TP_SVC_RUNDIR` so tests do not depend on the machine
-//! running them). Probed by FOREMAN in init-less `ubuntu:24.04` (+systemd,
+//! running them). Probed in init-less `ubuntu:24.04` (+systemd,
 //! cron) and `rockylinux/rockylinux:10` (+systemd, cronie) containers:
 //!
 //! * the directory is absent; `systemctl is-enabled` works offline

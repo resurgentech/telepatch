@@ -275,14 +275,14 @@ fn the_unruled_and_held_list_is_in_one_place() {
             "the held list does not mention {needle:?}"
         );
     }
-    // T143: source repos are built (`distro_repos`), no longer unruled.
+    // Source repos are built (`distro_repos`), no longer unruled.
     assert!(!held.contains("source repos"), "source repos are built");
     let t = text(&note_html());
     assert!(
         t.contains("h.distro_repos().source_packages()"),
         "no distro_repos row"
     );
-    // T147: the kernel command line is built (`kernel_args`); per-user units
+    // The kernel command line is built (`kernel_args`); per-user units
     // stay held, and the source package entry says what is still held.
     assert!(!held.contains("h.kernel_args()"), "kernel_args is built");
     assert!(
@@ -302,7 +302,7 @@ fn the_unruled_and_held_list_is_in_one_place() {
         "reads as the built .source_packages()"
     );
     assert!(t.contains("h.kernel_args().set("), "no kernel_args row");
-    // T146: the time zone is built (`timezone`); hostname and locale stay.
+    // The time zone is built (`timezone`); hostname and locale stay.
     assert!(!held.contains("time zone"), "the time zone is built");
     assert!(t.contains("h.timezone("), "no timezone row");
 }
@@ -402,8 +402,8 @@ fn the_examples_bind_a_chain_and_handles_are_owned() {
 }
 
 /// The `#d-unit` example's svc line traces as written: state wants and a
-/// guarded restart on one chain (T77b). The unit's `.content` takes bytes
-/// here; the template value it shows is T89's.
+/// guarded restart on one chain. The unit's `.content` takes bytes
+/// here; the template value it shows is covered by the template tests.
 #[test]
 fn the_minikube_example_traces_as_written() {
     let html = note_html();

@@ -370,7 +370,7 @@ fn secret_literals_in_an_inventory_are_found_by_place_and_reference_is_not() {
     let p = d.path().join("inventory.toml");
     std::fs::write(
         &p,
-        "[vars]\ntoken = { env = \"TP_T99_OK\" }\n\
+        "[vars]\ntoken = { env = \"TP_TEST_INVENTORY_OK\" }\n\
          [groups.a]\nhosts = [\"x@h\"]\nvars = { svc = { token = \"hunter2\" } }\n\
          [hosts.\"x@h\"]\nvars = { token = \"also-literal\" }\n",
     )

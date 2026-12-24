@@ -90,7 +90,7 @@ fn checked_in_emitted_code_is_current() {
     }
 }
 
-/// A role takes its vars as an argument (T175): generic over the site's
+/// A role takes its vars as an argument: generic over the site's
 /// `V`, with a `<Role>Vars` argument only when the body reads vars.
 #[test]
 fn role_signature_takes_vars_as_an_argument() {

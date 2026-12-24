@@ -374,7 +374,7 @@ if [ -f "$D/www/$n" ]; then cp "$D/www/$n" "$out"; else echo "wget: server retur
             "the staging dir is cleaned"
         );
     }
-    /// The cache entries (T135: nothing else is in a cache directory).
+    /// The cache entries (nothing else is in a cache directory).
     fn cache(&self) -> Vec<String> {
         ls(&self.p("cache"))
     }
@@ -862,7 +862,7 @@ fn unpack_without_strip_keeps_the_top_directory_and_a_new_sum_or_strip_replaces(
         std::fs::read_to_string(target.join("README")).unwrap(),
         "version two\n"
     );
-    // The playbook no longer fetches the first archive (T122): only the new sum stays.
+    // The playbook no longer fetches the first archive: only the new sum stays.
     assert_eq!(
         e.cache(),
         std::slice::from_ref(&sum2),
@@ -1034,7 +1034,7 @@ fn the_real_curl_downloads_a_file_url() {
 }
 
 /// Rocky's minimal image has no `cmp` (diffutils): `.from(f)` compares by
-/// the checksum it already knows (found by the live gate, T81).
+/// the checksum it already knows (found by a live test on Rocky).
 #[test]
 fn from_needs_no_cmp_on_the_host() {
     let e = Env::new();
@@ -1062,7 +1062,7 @@ fn from_needs_no_cmp_on_the_host() {
     e.assert_clean();
 }
 
-// --- a fetch after the op that installs curl (T83a) ---
+// --- a fetch after the op that installs curl ---
 
 /// `h.pkg(["curl"])` (when `curl`) then `h.file(target).from(f)`; `early`
 /// places the same fetch before the pkg op.
@@ -1407,7 +1407,7 @@ pb_curl_by!(pb_curl_config, "/usr/bin/curl-config");
 pb_curl_by!(pb_rel_curl, "curl/x");
 pb_curl_by!(pb_xcurl, "/usr/bin/xcurl");
 
-/// T133: on EL9 the edge list asks for `/usr/bin/curl`, which the image's
+/// On EL9 the edge list asks for `/usr/bin/curl`, which the image's
 /// `curl-minimal` provides. A pkg op naming a downloader by its absolute
 /// path installs that downloader as much as one naming it does, so the
 /// window still splits after it. A path whose file name is not `curl` or
@@ -1521,7 +1521,7 @@ fn fetch_plan() {
     insta::assert_snapshot!("fetch_plan", plan);
 }
 
-// --- T113: .retry and .timeout on a fetch ---
+// --- .retry and .timeout on a fetch ---
 
 const SECS: fn(u64) -> std::time::Duration = std::time::Duration::from_secs;
 
@@ -1798,7 +1798,7 @@ fn two_fetches_of_one_url_download_once_with_the_longest_timeout() {
     assert!(e.log().contains("curl max=45 "), "{}", e.log());
 }
 
-// --- T119: a download lands on its target's filesystem ---
+// --- a download lands on its target's filesystem ---
 //
 // A filesystem of its own is the `TP_FS_ROOTS` seam: `<d>/fsB` (and `<d>/fsC`)
 // are roots of their own. The stage and the main cache are on the temp
@@ -1828,7 +1828,7 @@ struct W {
     login: bool,
     /// Write the stage and `<d>/fsB/.telepatch` listings after the ops.
     mid: bool,
-    /// A raw op run after prepare and before the fetch ops (T135's test
+    /// A raw op run after prepare and before the fetch ops (a test
     /// hook: it removes a cached file under the run).
     pre: Option<String>,
 }
@@ -2029,7 +2029,7 @@ impl Env {
     }
     /// The archive `pkg.tgz` (a `pkg-1.0/` tree), served; its sum.
     fn serve_tgz(&self) -> String {
-        let tree = make_tree(self, "t119");
+        let tree = make_tree(self, "t");
         assert!(make_archive(&tree, &self.p("www/pkg.tgz"), "tgz"));
         sha256(&std::fs::read(self.p("www/pkg.tgz")).unwrap())
     }
@@ -2107,7 +2107,7 @@ fn a_from_and_an_unpack_under_another_filesystem_download_and_cache_there_and_th
     // after the run: the cache stays on fsB, the main cache was not used,
     // and the run's tmp is gone
     assert_eq!(e.cache(), Vec::<String>::new());
-    // (T135: only the items; the owner markers are beside `sha256`)
+    // (only the items; the owner markers are beside `sha256`)
     assert_eq!(ls(&fsb.join(".telepatch/cache/sha256")), {
         let mut v = vec![sa.clone(), st.clone()];
         v.sort();
@@ -2437,7 +2437,7 @@ fn the_stale_sweep_removes_an_old_run_s_tmp_on_the_other_filesystem_and_nothing_
     assert_eq!(ls(&e.p("stage")), ["young"]);
 }
 
-// --- a package file follows the same staging rule (T131) ---
+// --- a package file follows the same staging rule ---
 
 impl Env {
     /// Fake `dpkg-query` and `apt-get` in `<d>/pmstub`. `apt-get install
@@ -2518,7 +2518,7 @@ fn a_url_shared_by_a_file_op_first_and_a_pkg_file_op_is_staged_on_the_file_s_fil
     assert_eq!(std::fs::read(fsb.join("t.deb")).unwrap(), DEB);
     assert_eq!(out.matches("target now on").count(), 0, "{out}");
     assert_eq!(ls(&fsb.join(".telepatch/tmp")), Vec::<String>::new());
-    // The owner marker (T135) is beside the cache the item is in: fsB's.
+    // The owner marker is beside the cache the item is in: fsB's.
     assert!(
         fsb.join(format!(".telepatch/cache/owners/fetch/{s}"))
             .is_file(),
@@ -2575,15 +2575,15 @@ fn a_pkg_file_op_first_keeps_the_item_on_the_stage_and_the_file_op_copies_it_acr
     assert!(!fsb.join(".telepatch").exists(), "nothing staged on fsB");
     assert_eq!(std::fs::read(e.p("pkgbytes")).unwrap(), DEB);
     assert_eq!(std::fs::read(fsb.join("t.deb")).unwrap(), DEB);
-    // T119's note is printed only when the stage holds a link to a file
+    // The "target now on" note is printed only when the stage holds a link to a file
     // staged elsewhere; this item is in the main cache, read in place, so
-    // the copy across says nothing (see the report's assumption).
+    // the copy across says nothing.
     assert_eq!(out.matches("target now on").count(), 0, "{out}");
     assert_eq!(ls(&fsb.join(".telepatch/tmp")), Vec::<String>::new());
     e.assert_clean();
 }
 
-// --- T135: a cached file gone under a running op ---
+// --- a cached file gone under a running op ---
 //
 // With no locks, `cache purge --yes` can remove a cached file between prepare
 // and the op that reads it. The hook is a raw op between them that removes the

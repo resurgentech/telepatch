@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# T124: the whole gate must leave the real machine as it found it.
+# The whole gate must leave the real machine as it found it.
 #
 # Records an inventory, runs `cargo test --workspace` here, `cargo test
 # --workspace` in ../tp_roles, `cargo test` in ../tp_basic and in each sibling
@@ -10,10 +10,10 @@
 #   - `find` listings (names and mtimes) of the real stage, cache and run
 #     directory, where they exist;
 #   - `ls -l` of /etc/localtime (the link, and its target) and
-#     /etc/timezone, where they exist (T146);
+#     /etc/timezone, where they exist (what the `timezone` op writes);
 #   - `ls -l` of /etc/default/grub and /boot/grub/grub.cfg and a `find`
 #     listing of /etc/default/grub.d, where they exist: what `kernel_args`
-#     writes and `update-grub` regenerates (T147);
+#     writes and `update-grub` regenerates;
 #   - whether `.telepatch` exists at `/`, `/tmp`, `/home`, `/var` and
 #     `/var/tmp`, and every other mount point `findmnt -rno TARGET` lists
 #     that holds one.
@@ -34,7 +34,7 @@ inventory() {
             echo "== $d (absent)"
         fi
     done
-    # The time zone files the `timezone` op guards (T146): the link (`ls -l`),
+    # The time zone files the `timezone` op guards: the link (`ls -l`),
     # the file it points at (`ls -lL`), and /etc/timezone.
     for d in /etc/localtime /etc/timezone; do
         if [ -e "$d" ] || [ -L "$d" ]; then
@@ -45,7 +45,7 @@ inventory() {
             echo "== $d (absent)"
         fi
     done
-    # The bootloader files the `kernel_args` op guards (T147): the main
+    # The bootloader files the `kernel_args` op guards: the main
     # defaults file and the generated config (`ls -l`, never read), and the
     # drop-in directory (names and mtimes).
     for d in /etc/default/grub /boot/grub/grub.cfg; do
@@ -64,8 +64,7 @@ inventory() {
     fi
     # The fixed roots say absent or exists; any other mount point is listed
     # only when it holds a `.telepatch`, so mounts that come and go during
-    # the run (other containers on this machine) do not show as a
-    # difference (T128).
+    # the run (other containers on this machine) do not show as a difference.
     {
         printf 'fixed %s\n' / /tmp /home /var /var/tmp
         findmnt -rno TARGET | sed 's/^/mount /'

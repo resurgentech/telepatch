@@ -316,8 +316,8 @@ h2 { color: red; }
         std::fs::create_dir_all(dir.join("reports")).unwrap();
         std::fs::write(dir.join(NOTE), NOTE_SRC).unwrap();
         std::fs::write(dir.join(LOG), "# Log\n\n## Entry\n\n- `a` <script>x</script>\n").unwrap();
-        std::fs::write(dir.join("reports/2026-01-01-T1-first.md"), "# T1 — `first`\n\nbody\n").unwrap();
-        std::fs::write(dir.join("reports/2026-01-02-T2-second.md"), "no heading\n").unwrap();
+        std::fs::write(dir.join("reports/2026-01-01-first.md"), "# First — `one`\n\nbody\n").unwrap();
+        std::fs::write(dir.join("reports/2026-01-02-second.md"), "no heading\n").unwrap();
         std::fs::write(dir.join("reports/notes.txt"), "ignored").unwrap();
         (Docs::new(&dir), dir)
     }
@@ -363,9 +363,9 @@ h2 { color: red; }
             reports,
             [
                 ("2026-01-02", None),
-                ("2026-01-02-T2-second", Some("reports/2026-01-02-T2-second")),
+                ("2026-01-02-second", Some("reports/2026-01-02-second")),
                 ("2026-01-01", None),
-                ("T1 — first", Some("reports/2026-01-01-T1-first")),
+                ("First — one", Some("reports/2026-01-01-first")),
             ]
         );
         std::fs::remove_dir_all(dir).unwrap();

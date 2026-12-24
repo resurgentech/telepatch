@@ -40,8 +40,8 @@ fn secret_accepts_a_literal_and_each_reference() {
     assert!(!format!("{literal:?}").contains("keep-out"));
     assert!(!literal.to_string().contains("keep-out"));
 
-    let env = lit(r#"{ env = "TP_T88_ENV" }"#);
-    let file = lit(r#"{ file = "/tmp/tp-t88" }"#);
+    let env = lit(r#"{ env = "TP_TEST_SECRET_ENV" }"#);
+    let file = lit(r#"{ file = "/tmp/tp-secret-file" }"#);
     let prompt = lit(r#"{ prompt = "Password: " }"#);
     let bao = lit(r#"{ bao = "kv/infra/telegraf", field = "token" }"#);
     for s in [&env, &file, &prompt, &bao] {
@@ -69,7 +69,7 @@ fn secret_literals_names_the_field_and_ignores_references() {
     let literal = dir.path().join("lit.toml");
     let reference = dir.path().join("ref.toml");
     std::fs::write(&literal, "pw = \"keep-out\"\n").unwrap();
-    std::fs::write(&reference, "pw = { env = \"TP_T88_NONE\" }\n").unwrap();
+    std::fs::write(&reference, "pw = { env = \"TP_TEST_SECRET_NONE\" }\n").unwrap();
     let hits = secret_literals::<One>(&[literal.clone(), reference]).unwrap();
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert!(hits[0].contains("pw"), "{hits:?}");
@@ -79,9 +79,13 @@ fn secret_literals_names_the_field_and_ignores_references() {
 
 #[test]
 fn plan_does_not_resolve() {
-    let secret: Secret = load::<One>("v.toml", "pw = { env = \"TP_T88_UNSET_PLAN\" }\n", "")
-        .unwrap()
-        .pw;
+    let secret: Secret = load::<One>(
+        "v.toml",
+        "pw = { env = \"TP_TEST_SECRET_UNSET_PLAN\" }\n",
+        "",
+    )
+    .unwrap()
+    .pw;
     fn entry(h: Host<Secret>) -> PlaybookFuture {
         Box::pin(async move {
             h.user("tpdev").password_hash(&h.vars);
@@ -94,7 +98,7 @@ fn plan_does_not_resolve() {
     let plan = testing::plan(&pb, &host);
     assert!(plan.contains("<secret>"), "{plan}");
     assert!(plan.contains("sha256sum"), "{plan}");
-    assert!(!plan.contains("TP_T88_UNSET_PLAN"), "{plan}");
+    assert!(!plan.contains("TP_TEST_SECRET_UNSET_PLAN"), "{plan}");
 }
 
 #[role]
@@ -167,7 +171,7 @@ echo "$name" > "$TP_D/created"
 fn a_missing_env_names_the_var_and_the_role_before_changes() {
     let vars: Vars = load(
         "v.toml",
-        "[admin_users]\ndefault_password = { env = \"TP_T88_MISSING\" }\n",
+        "[admin_users]\ndefault_password = { env = \"TP_TEST_SECRET_MISSING\" }\n",
         "",
     )
     .unwrap();
@@ -177,7 +181,7 @@ fn a_missing_env_names_the_var_and_the_role_before_changes() {
         panic!("wanted an error, got {:?}\n{out}", report.hosts[0].status);
     };
     assert!(status.contains("admin_users.default_password"), "{status}");
-    assert!(status.contains("TP_T88_MISSING"), "{status}");
+    assert!(status.contains("TP_TEST_SECRET_MISSING"), "{status}");
     assert!(status.contains("(role admin_users)"), "{status}");
     assert!(
         !d.path().join("created").exists(),

@@ -320,7 +320,7 @@ async fn root_uid_does_not_call_sudo() {
 }
 
 /// Real sudo is called as `sudo -n -iu <u> bash` for a user other than the
-/// caller (T120), as over ssh: the stub refuses anything else, sets HOME the
+/// caller, as over ssh: the stub refuses anything else, sets HOME the
 /// way `-i` does and execs the `bash` it is given. The caller is the `.user`
 /// seam's `alice`, so no real account is named.
 #[tokio::test]

@@ -927,7 +927,7 @@ fn reboot_takes_auto_or_never_and_a_bad_value_is_a_usage_error() {
     assert!(out.contains("--reboot") && out.contains("--check"), "{out}");
 }
 
-// ---- cache usage / cache purge (T123, T136) ----
+// ---- cache usage / cache purge ----
 //
 // Every host is its own sandbox: the main cache is `<sb>/cache`, so the
 // registry is `<sb>/caches` and its owner markers are `<sb>/owners`; `<sb>/fs`

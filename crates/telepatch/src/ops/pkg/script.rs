@@ -12,7 +12,7 @@ use crate::sh::quote;
 
 use super::Wanted;
 
-/// The version token of A19: first match of `[0-9]+(\.[0-9A-Za-z+~-]+)*`.
+/// The version token: the first match of `[0-9]+(\.[0-9A-Za-z+~-]+)*`.
 pub const VERSION_RE: &str = r"[0-9]+(\.[0-9A-Za-z+~-]+)*";
 
 /// The first version token in `s` (the Rust side of [`VERSION_RE`]).

@@ -13,7 +13,7 @@
 //! options and `~/.ssh/config` for `BatchMode`, `ControlMaster`,
 //! `ControlPersist` and `ControlPath` (and, on channels, `ProxyCommand`:
 //! see `spawn_on`). Everything else (keys, agents,
-//! `ProxyJump`, ports, users) is the user's config (goal 3, question 3).
+//! `ProxyJump`, ports, users) is the user's config.
 //!
 //! `open(host, Root, n)`: each channel's hello proves the connection; then
 //! `id -u`; if not 0, `sudo -n true` (refusal is [`Limit::SudoRefused`]),

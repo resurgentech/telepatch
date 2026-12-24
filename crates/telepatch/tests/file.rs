@@ -1,5 +1,5 @@
 //! The `file` op's comparisons need no `cmp` and no `diff` on the host
-//! (diffutils is not in Rocky's minimal image; T81's live gate failed on
+//! (diffutils is not in Rocky's minimal image; a live test of fetch failed on
 //! it): each case runs the wrapped op under `bash` with a PATH that has no
 //! `cmp` and no `diff`, so a script that calls either reports `command not
 //! found`.

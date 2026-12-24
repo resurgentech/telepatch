@@ -1,4 +1,4 @@
-//! `Shell::close` cannot wait forever (T138): it says `exit` first, then
+//! `Shell::close` cannot wait forever: it says `exit` first, then
 //! drops stdin, then waits a bounded time and kills the local child.
 
 use std::sync::atomic::{AtomicU32, Ordering};

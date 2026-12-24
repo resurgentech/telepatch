@@ -1,4 +1,4 @@
-//! `--serial`, `--max-fail` and `--only` (T100): the host limiter in the
+//! `--serial`, `--max-fail` and `--only`: the host limiter in the
 //! executor, the selection check `#[role]` makes at entry, and the CLI
 //! wiring. Hosts are this machine through the local transport with the uid
 //! injected as 0 (no sudo), logging into a temp file.
@@ -366,7 +366,7 @@ fn a_nested_role_runs_whole_inside_a_selected_role() {
 #[test]
 fn a_registered_role_the_trace_never_reaches_is_a_report_line_not_an_error() {
     // `inner` is a real role but only called inside the skipped `outer`, so
-    // this host's trace never reaches it (T116: one line, exit unchanged).
+    // this host's trace never reaches it (one line, exit unchanged).
     let d = tempfile::tempdir().unwrap();
     let log = d.path().join("log");
     let (r, text) = go(&roles_pb(), hosts(1, &log, &[]), false, only(&["inner"]));

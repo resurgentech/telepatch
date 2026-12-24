@@ -1,7 +1,7 @@
 //! The trailer protocol: wrap an op's body so its result comes back as one
 //! line the engine can find, and parse that line into a typed result.
 //!
-//! # Wire format (what T9's parser splits on)
+//! # Wire format (what the shell pool's parser splits on)
 //!
 //! [`render_op`] produces a subshell:
 //!
@@ -136,7 +136,7 @@ pub struct UserResult {
     pub changed: bool,
     /// The account did not exist and this op made it.
     pub created: bool,
-    /// The login shell before `usermod -s` changed it (T107); `None` when
+    /// The login shell before `usermod -s` changed it; `None` when
     /// that did not run (a created account, a shell already right).
     #[serde(default)]
     pub was_shell: Option<String>,
@@ -147,7 +147,7 @@ pub struct UserResult {
     pub groups_added: Vec<String>,
 }
 
-/// A `repo` op (T107). The key and a `.dnf_url` file are fetched only when
+/// A `repo` op. The key and a `.dnf_url` file are fetched only when
 /// absent, so each is created or untouched; the apt source and the `.dnf`
 /// body are rewritten when they differ, and the previous bytes are saved.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -227,7 +227,7 @@ impl OpResult for UserResult {
 impl OpResult for RepoResult {
     const KIND: OpKind = OpKind::Repo;
 }
-/// A `timezone` op (T146). `was` is the zone `/etc/localtime` linked to
+/// A `timezone` op. `was` is the zone `/etc/localtime` linked to
 /// before the op (`Europe/Paris`), the inverse data; empty when it was not
 /// a link into zoneinfo (a copied file, none).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
@@ -241,7 +241,7 @@ pub struct TimezoneResult {
 impl OpResult for TimezoneResult {
     const KIND: OpKind = OpKind::Timezone;
 }
-/// A `kernel_args` op (T147). The drop-in is rewritten when it differs and
+/// A `kernel_args` op. The drop-in is rewritten when it differs and
 /// the previous bytes are saved (`backup`, as [`RepoResult::backup`]), or
 /// the op created it (`file_created`): the inverse. `reboot` is false for a
 /// change `/proc/cmdline` already holds (so the op does not mark a reboot).
@@ -373,7 +373,7 @@ __tp_emit() {
 
 /// `script` for a shell that was not opened by the executor (a script run
 /// by hand, a test): the helpers and their version first, as `init_shell`
-/// sends them. Without `__tp_run` nothing is saved (T106).
+/// sends them. Without `__tp_run` nothing is saved.
 pub fn with_helpers(script: &str) -> String {
     format!("{}{script}", crate::ops::undo::init_text())
 }

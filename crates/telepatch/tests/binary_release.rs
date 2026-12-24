@@ -415,7 +415,7 @@ if [ "$out" = - ]; then cat "$D/www/$n"; else cp "$D/www/$n" "$out"; fi"#
             "the staging dir is cleaned"
         );
     }
-    /// The cache entries (T135: nothing else is in a cache directory).
+    /// The cache entries (nothing else is in a cache directory).
     fn cache(&self) -> Vec<String> {
         ls(&self.p("cache"))
     }
@@ -588,7 +588,7 @@ fn a_tarball_with_a_json_sum_and_latest_text_installs_settles_and_upgrades() {
     assert_eq!(ls(&e.p("out")), ["go"]);
     e.assert_clean();
 
-    // a pin back to 1.27.2: the run that settled on 1.27.3 no longer fetched the 1.27.2 tarball, so it was removed (T122) and is fetched again
+    // a pin back to 1.27.2: the run that settled on 1.27.3 no longer fetched the 1.27.2 tarball, so it was removed and is fetched again
     let (r4, out4) = e.go(&e.go_v(Want::Pin("1.27.2".into())));
     assert_eq!(status(&r4), &HostStatus::Changed, "{out4}\n{}", r4.render());
     assert!(
@@ -1062,7 +1062,7 @@ fn an_allowance_on_one_member_does_not_permit_another_member_s_policy_error() {
 
 /// An earlier op fails, so the binary_release op prepare made ready never
 /// runs: the host's stage directory (the release record) is still removed
-/// at the end of the host (FOREMAN, from the implementer's A1).
+/// at the end of the host.
 #[test]
 fn a_host_that_halts_before_the_op_leaves_nothing_staged() {
     let e = Env::new();
@@ -1077,7 +1077,7 @@ fn a_host_that_halts_before_the_op_leaves_nothing_staged() {
     e.assert_clean();
 }
 
-// --- a binary release after the op that installs curl (T83a) ---
+// --- a binary release after the op that installs curl ---
 
 /// `h.pkg(["curl"])` (when `curl`) then the binary release of `v`.
 #[derive(Clone)]
@@ -1381,7 +1381,7 @@ fn a_login_op_names_the_run_variable_and_renders_like_a_root_op() {
     assert!(!a.contains("env -i"), "{a}");
 }
 
-// --- T119: the release lands on its install directory's filesystem ---
+// --- the release lands on its install directory's filesystem ---
 
 #[test]
 fn a_tarball_installed_on_another_filesystem_is_downloaded_and_cached_there_and_the_sweep_runs() {

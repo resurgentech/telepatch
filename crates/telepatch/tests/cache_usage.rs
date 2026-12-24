@@ -1,10 +1,10 @@
-//! T135: the cache without locks or records. An item's mtime is its last
+//! The cache without locks or records. An item's mtime is its last
 //! access, an empty marker `owners/<owner_dir(playbook)>/<sum>` beside `sha256` says
 //! which playbook uses it, and the end of a run expires what went 90 days
 //! unaccessed and drops what an entitled run's playbook no longer fetches.
 //!
-//! Everything runs on the local transport inside a sandbox directory `<d>`
-//! (T124): the main cache is `<d>/cache`, so the registry is `<d>/caches` and
+//! Everything runs on the local transport inside a sandbox directory `<d>`:
+//! the main cache is `<d>/cache`, so the registry is `<d>/caches` and
 //! its owner markers are under `<d>/owners`. `TP_CACHE_NOW` is the clock. A
 //! fake `curl` serves `http://fake/<name>` from `<d>/www/<name>`. `<d>/fsB`
 //! is a filesystem of its own (`TP_FS_ROOTS`), whose cache is
@@ -58,9 +58,9 @@ struct V {
     items: Vec<(String, String, String)>,
     /// Kill the root shell after the fetch ops.
     kill: bool,
-    /// An op that fails (T122).
+    /// An op that fails.
     fail: bool,
-    /// A directory for a pending reboot barrier after the fetches (T122).
+    /// A directory for a pending reboot barrier after the fetches.
     stop_dir: Option<String>,
 }
 
@@ -715,7 +715,7 @@ fn a_registry_line_that_is_not_a_cache_directory_is_ignored() {
     assert_eq!(mtime(&main.join(&a.1)), NOW);
 }
 
-// ---- legacy files (T121's record and locks, never shipped) ----
+// ---- legacy files (an earlier design's usage record and locks, never shipped) ----
 
 #[test]
 fn the_legacy_files_are_removed_and_their_directory_s_items_survive_the_run() {
@@ -958,7 +958,7 @@ fn a_playbook_name_that_cannot_be_an_owner_is_a_trace_error() {
     assert_eq!(owners_of(&e.owners(), &a.1), [owner_dir(n200)]);
 }
 
-// ---- owner directory names (T135 amendment: percent-encoded) ----
+// ---- owner directory names (percent-encoded) ----
 
 #[test]
 fn owner_dir_encodes_every_byte_but_the_safe_set_and_a_leading_dot() {

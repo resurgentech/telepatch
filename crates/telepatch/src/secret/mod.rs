@@ -812,7 +812,7 @@ mod tests {
     fn env_miss_names_the_variable() {
         let r = SecretRef {
             scheme: "env".into(),
-            path: "TP_T88_NO_SUCH_ENV_VAR".into(),
+            path: "TP_TEST_NO_SUCH_ENV_VAR".into(),
             field: String::new(),
             var: "pw".into(),
             role: String::new(),
@@ -820,7 +820,7 @@ mod tests {
         let Err(err) = Env.resolve(&[r]).pop().unwrap() else {
             panic!("env miss returned a value");
         };
-        assert!(err.to_string().contains("TP_T88_NO_SUCH_ENV_VAR"));
+        assert!(err.to_string().contains("TP_TEST_NO_SUCH_ENV_VAR"));
         assert!(!err.to_string().contains("keep"));
     }
 }

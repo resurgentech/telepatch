@@ -4,7 +4,7 @@
 //! `<name> v<ver>:`, each followed by indented binary names; sources that
 //! print `(path)` after the version still count). `Present` installs the
 //! missing names with one `cargo install <missing…>` (`--locked` only after
-//! `.locked()`; the YAML has none, A27). `Pinned(v)` is one name: `cargo install <n> --version
+//! `.locked()`). `Pinned(v)` is one name: `cargo install <n> --version
 //! <v>` when the installed version differs. `Latest` asks the host's own
 //! `cargo search <n> --limit 1` per name (`<n> = "<v>"`) and installs the
 //! names whose installed version differs. After an install the list is read

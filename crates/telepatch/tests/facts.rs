@@ -303,7 +303,7 @@ fn a_failing_assert_blocks_the_live_host_before_the_file_is_written() {
     assert!(!path.exists(), "the window wrote the file");
 }
 
-// ---- T115: checks read together share one bash ----
+// ---- checks read together share one bash ----
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -472,7 +472,7 @@ fn a_check_with_single_quotes_and_a_delimiter_like_line_runs() {
     assert_eq!(got[0].0, 127);
 }
 
-// ---- T173: h.glob ----
+// ---- h.glob ----
 
 struct Globs {
     dir: String,

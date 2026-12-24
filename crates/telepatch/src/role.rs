@@ -138,7 +138,7 @@ impl<V> Clone for Defaults<V> {
 impl<V> Copy for Defaults<V> {}
 
 fn serialize_defaults<V: serde::Serialize>(v: &V) -> Result<String, String> {
-    // A `Secret` (T88) serializes as its reference, never its value: the
+    // A `Secret` serializes as its reference, never its value: the
     // TOML built here is merged into the vars and shown in errors, so a
     // value must not appear in it.
     toml::to_string(v).map_err(|e| e.to_string())

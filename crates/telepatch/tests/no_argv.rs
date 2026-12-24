@@ -1,4 +1,4 @@
-//! No script on a command line (T111). An op's script, or a check's
+//! No script on a command line. An op's script, or a check's
 //! command, travels to the shell on stdin or a file descriptor, never as an
 //! argument: an argument is capped by the kernel (`Argument list too
 //! long`) and shows in every `ps` on the host.
@@ -333,7 +333,7 @@ fn two_as_user_ops_share_one_login_shell_and_start_no_bash_l() {
     );
 }
 
-// ---- the reboot mark and the boot id (T102) ----
+// ---- the reboot mark and the boot id ----
 
 /// A marked op's text reaches the host in the mark, and the mark is written
 /// by shell builtins from the root shell's stdin: `mkdir` is the only

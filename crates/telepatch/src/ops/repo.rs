@@ -19,7 +19,7 @@
 //! `.dnf_url` file) is fetched only when absent, so a settled host makes no
 //! network call; refreshing a rotated key is not done.
 //!
-//! Inverse capture (T107): the result says whether this op created the key
+//! Inverse capture: the result says whether this op created the key
 //! (`tp_kc`) and the source file (`tp_fc`); a source or `.repo` body that is
 //! rewritten is first backed up with [`crate::ops::undo`]'s `tp_save`, on
 //! its own filesystem, and the backup directory is the result's `backup`. A
@@ -191,7 +191,7 @@ impl RepoSpec {
     pub fn render(&self) -> String {
         let mut o = String::new();
         if self.kind != RepoKind::Unset {
-            // T107: the capture helpers (the shell's, T126: the guard says
+            // The capture helpers (the shell's: the guard says
             // so); `tp_kc` / `tp_fc` say this op created the key / the
             // source file.
             o.push_str(&guard_line());

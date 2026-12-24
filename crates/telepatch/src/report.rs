@@ -302,14 +302,14 @@ impl WillRemove {
 }
 
 /// Names an absent pkg op actually removed. The inverse is to reinstall
-/// them (T98).
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Removed {
     pub id: usize,
     pub names: Vec<String>,
 }
 
-/// A git checkout this run created or moved. The inverse (T98) is to
+/// A git checkout this run created or moved. The inverse is to
 /// remove `path` when `created`, otherwise to check out `was_rev`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitCheckout {
@@ -1185,7 +1185,7 @@ mod tests {
     }
 }
 
-// ---- cache usage and purge over an inventory (T123, T136) ----
+// ---- cache usage and purge over an inventory ----
 
 /// A byte count as `MB` (below a GB) or `GB`, one decimal, 1024-based and
 /// truncated, as the end-of-run cache line prints it.

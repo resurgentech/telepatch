@@ -365,7 +365,7 @@ fn a_secret_file_says_will_change_and_shows_no_diff() {
 fn a_missing_secret_blocks_the_check() {
     let d = tempfile::tempdir().unwrap();
     let token: Secret = toml::from_str::<std::collections::BTreeMap<String, Secret>>(
-        "pw = { env = \"TP_T98_MISSING\" }\n",
+        "pw = { env = \"TP_TEST_CHECK_MISSING\" }\n",
     )
     .unwrap()
     .remove("pw")
@@ -379,7 +379,7 @@ fn a_missing_secret_blocks_the_check() {
         false,
     );
     assert_eq!(report.exit_code(), 1, "{out}");
-    assert!(out.contains("TP_T98_MISSING"), "{out}");
+    assert!(out.contains("TP_TEST_CHECK_MISSING"), "{out}");
     assert!(!d.path().join("t.conf").exists());
 }
 
@@ -555,7 +555,7 @@ fn ops_for_a_user_an_earlier_window_creates_are_not_probed_and_say_so() {
     assert!(!d.path().join("later.conf").exists());
 }
 
-// ---- the note's counts (T109) ----
+// ---- the note's counts ----
 
 #[role]
 async fn three(h: &Host<PathBuf>) -> Result<(), TraceError> {
@@ -742,7 +742,7 @@ fn a_check_stops_at_the_first_implicit_barrier() {
     );
 }
 
-// ---- reboot barriers (T172: what an op the check cannot decide still does) ----
+// ---- reboot barriers (what an op the check cannot decide still does) ----
 
 fn undecided_marked_entry(h: Host<PathBuf>) -> PlaybookFuture {
     Box::pin(async move {

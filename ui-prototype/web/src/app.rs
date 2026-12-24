@@ -246,7 +246,7 @@ mod tests {
 
     #[test]
     fn a_page_and_its_route_name_each_other() {
-        for id in ["home", "log", "design/trace", "reports/2026-11-06-T73-x"] {
+        for id in ["home", "log", "design/trace", "reports/2026-11-06-x"] {
             assert_eq!(Route::for_page(id).page(), id);
         }
         let anchored = Route::DesignAnchor {

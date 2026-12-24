@@ -1,4 +1,4 @@
-//! Reboot marks, the barrier and the end of the run (T102): the executor's
+//! Reboot marks, the barrier and the end of the run: the executor's
 //! half of `.needs_reboot()` and `h.reboot().if_pending()`. Declared inside
 //! [`crate::executor`] (`#[path]`), so it works on [`HostExec`]'s own state.
 //!
@@ -723,7 +723,7 @@ mod tests {
     #[test]
     fn the_mark_script_uses_builtins_and_one_mkdir_and_keeps_a_line_a_line() {
         let s = mark_script(&["pkg a".into(), "sh echo 'x'\ny".into()]);
-        // The sandbox switch's function first (T124), then the script.
+        // The sandbox switch's function first, then the script.
         let s = s.strip_prefix(SBX).expect("starts with tp_sbx");
         assert!(
             s.starts_with(

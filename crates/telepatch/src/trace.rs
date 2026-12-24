@@ -111,9 +111,9 @@ pub enum OpSpec {
 
 impl OpSpec {
     /// Does the op leave what an undo needs to reverse it: its result
-    /// carries the inverse data (T75, T92, T95, T97), or the trace holds
+    /// carries the inverse data, or the trace holds
     /// the inverse. `--check` counts these per role (`[coverage]`); the
-    /// undo log that would run them is a later goal.
+    /// undo log that would run them is not built yet.
     ///
     /// - `pkg` from the system manager or pip: the trailer's `installed`
     ///   (remove those) or the names it removed (reinstall them);
@@ -121,23 +121,23 @@ impl OpSpec {
     /// - `group`: `created`. `svc`: `was_enabled`, `was_active`,
     ///   `was_masked`. `git`: `created`, `was_rev`. `resource`: its
     ///   `inverse` script, when it defined one.
-    /// - `file` and `unit` (T106): `existed`, the previous type, mode and
+    /// - `file` and `unit`: `existed`, the previous type, mode and
     ///   owner, the topmost directory the op created, and the backup of
     ///   what it overwrites or removes (`FileResult`), saved on the
     ///   target's own filesystem, indexed under the run's directory.
-    /// - `repo` (T107; not `RepoKind::Unset`, which fails when it runs):
+    /// - `repo` (not `RepoKind::Unset`, which fails when it runs):
     ///   whether the op created the key and the source file, and the backup
     ///   of a source it rewrote (`RepoResult`).
-    /// - `distro_repos` (T143; not before `.source_packages()`, which
+    /// - `distro_repos` (not before `.source_packages()`, which
     ///   fails when it runs): the backup of the file it rewrote
     ///   (`RepoResult`, as `repo`).
-    /// - `timezone` (T146): `was`, the zone before the op
+    /// - `timezone`: `was`, the zone before the op
     ///   (`TimezoneResult`).
-    /// - `kernel_args` (T147): the backup of the drop-in it rewrote, or that
+    /// - `kernel_args`: the backup of the drop-in it rewrote, or that
     ///   it created it (`KernelArgsResult`, as `repo`).
-    /// - `user` (T107): `created`, the shell `usermod -s` replaced and the
+    /// - `user`: `created`, the shell `usermod -s` replaced and the
     ///   groups `usermod -aG` added; never a password hash.
-    /// - `sh` (T108): only with `.undo(..)`; the command is recorded, not
+    /// - `sh`: only with `.undo(..)`; the command is recorded, not
     ///   run. `Raw` (the toy op) never.
     ///
     /// Exhaustive on purpose: a new op kind must decide.
@@ -595,8 +595,8 @@ fn profile_scope(path: &str, own: &str, homes: &BTreeMap<String, String>) -> Opt
 }
 
 impl OpNode {
-    /// What this op does to login shells when it changes something (T114,
-    /// rules 1-6), decided from the spec, `run_as` and write keys; `None`
+    /// What this op does to login shells when it changes something (rules 1-6
+    /// of the design note), decided from the spec, `run_as` and write keys; `None`
     /// when it stales none. A login shell read the profile once, at open:
     ///
     /// 1. a `user` op stales that user's shell (a `group` op would for its
@@ -1048,7 +1048,7 @@ mod limit_tests {
         assert_eq!(sh.enforced_timeout(), secs(7));
     }
 
-    // ---- staleness: which login shells a changed op stales (T114) ----
+    // ---- staleness: which login shells a changed op stales ----
 
     fn run_as(mut n: OpNode, who: RunAs) -> OpNode {
         n.run_as = who;

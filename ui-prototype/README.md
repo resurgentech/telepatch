@@ -50,5 +50,3 @@ https://github.com/Uzaaft/libghostty-rs (0.2.2 on crates.io stops with
 "unsupported Rust target for vendored build"), and need Zig 0.17.x, which
 fetches and compiles Ghostty's source at build time. The swap is
 `term.rs` plus the dependency line in `web/Cargo.toml`.
-
-`notes.md` is the earlier, larger plan that was moved out of `ROADMAP.md`.

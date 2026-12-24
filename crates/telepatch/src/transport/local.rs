@@ -1,7 +1,7 @@
 //! The local transport: spawn `bash` on this machine, via `sudo -n -H bash`
 //! unless already root. One shell, no PTY.
 //!
-//! `Principal::User(u)` (T120) is `u`'s login shell: for the calling user, a
+//! `Principal::User(u)` is `u`'s login shell: for the calling user, a
 //! plain shell turned into `env -i HOME=.. USER=.. LOGNAME=.. SHELL=..
 //! PATH=.. bash -l` with no sudo (as root's login shell is); for another
 //! user, `<sudo> -n -iu u bash`, as over ssh, from root or not. A refusal
@@ -119,7 +119,7 @@ impl LocalTransport {
         Ok(name)
     }
 
-    /// `u`'s login shell (T120). When `u` is the calling user there is no
+    /// `u`'s login shell. When `u` is the calling user there is no
     /// sudo to make: a plain shell of the caller, turned into `u`'s login
     /// shell by [`crate::executor::start_login`] (`env -i .. bash -l`, as
     /// root's login shell is). Any other user is `<sudo> -n -iu u bash`,

@@ -1,4 +1,4 @@
-# T124: every process cargo runs (each test binary, and through inheritance
+# Every process cargo runs (each test binary, and through inheritance
 # every shell a test spawns) refuses the real stage, cache, run dir and
 # filesystem roots unless they lie under $TP_SANDBOX (telepatch::testing::sandbox).
 # `cargo run -- run --local` refuses too: use the built binary or unset it.

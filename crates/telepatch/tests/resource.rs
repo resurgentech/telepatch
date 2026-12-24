@@ -61,7 +61,7 @@ impl Resource for Echo {
 
     fn inverse(&self) -> Option<Script> {
         if self.undo {
-            Some(cmd!("touch /tmp/tp-t97-inverse-must-not-run"))
+            Some(cmd!("touch /tmp/tp-resource-inverse-must-not-run"))
         } else {
             None
         }
@@ -299,7 +299,7 @@ fn mark_play(h: Host<()>) -> PlaybookFuture {
 
 fn bad_play(h: Host<()>) -> PlaybookFuture {
     Box::pin(async move {
-        h.file("/tmp/tp-t97-resource-block").content("nope");
+        h.file("/tmp/tp-resource-block").content("nope");
         h.resource(BadProbe);
         Ok(())
     })
@@ -334,7 +334,7 @@ fn go(
 
 #[test]
 fn missing_probe_compiles_and_no_inverse_is_irreversible() {
-    let _ = std::fs::remove_file("/tmp/tp-t97-inverse-must-not-run");
+    let _ = std::fs::remove_file("/tmp/tp-resource-inverse-must-not-run");
     let (r, text) = go("mark", mark_play);
     assert_eq!(r.exit_code(), 0, "{text}\n{}", r.render());
     assert_eq!(
@@ -348,14 +348,14 @@ fn missing_probe_compiles_and_no_inverse_is_irreversible() {
     assert!(r.hosts[0].resources[0].irreversible);
     assert_eq!(r.hosts[0].resources[0].kind, "mark");
     assert!(
-        !std::path::Path::new("/tmp/tp-t97-inverse-must-not-run").exists(),
+        !std::path::Path::new("/tmp/tp-resource-inverse-must-not-run").exists(),
         "inverse is recorded, not run"
     );
 }
 
 #[test]
 fn probe_failure_blocks_before_the_window_changes() {
-    let path = std::path::Path::new("/tmp/tp-t97-resource-block");
+    let path = std::path::Path::new("/tmp/tp-resource-block");
     let _ = std::fs::remove_file(path);
     let (r, text) = go("bad", bad_play);
     assert!(

@@ -25,7 +25,7 @@
 //!   zst, plain tar, zip; the url's extension is not consulted) and the
 //!   tool that unpacks it must exist, else the host is blocked here.
 //!
-//! Where the bytes land (T119): an item's filesystem is the one its first
+//! Where the bytes land: an item's filesystem is the one its first
 //! consumer's target is on, in window order (`tp_fsroot` from the nearest
 //! existing ancestor; "same filesystem" is root equality; a consumer with no
 //! target path, a package from a file, counts as the stage's, and keeps the
@@ -236,7 +236,7 @@ pub(crate) fn run_id() -> String {
 /// The script the executor sends once to each shell it opens (root and
 /// login): `__tp_run`, this process's staging subdirectory name, and, for a
 /// run's root shell outside `--check`, `__tp_pb`, the owner directory (already
-/// encoded, [`owner_dir`]) prepare marks under (T135). Without `__tp_pb` prepare touches nothing
+/// encoded, [`owner_dir`]) prepare marks under. Without `__tp_pb` prepare touches nothing
 /// in a cache.
 pub(crate) fn shell_init(owner: Option<&str>) -> String {
     let mut s = format!("__tp_run={}\n", quote(&run_id()));
@@ -270,7 +270,7 @@ pub(crate) fn parse_uses(out: &str) -> Vec<(String, String)> {
 }
 
 /// A playbook's owner directory name, `owners/<owner_dir(name)>/` beside
-/// each cache (T135): `A-Z a-z 0-9 _ - .` stay, every other byte (`/`, `%`,
+/// each cache: `A-Z a-z 0-9 _ - .` stay, every other byte (`/`, `%`,
 /// space, any byte >= 0x80) becomes `%XX` with upper-case hex, and a leading
 /// `.` becomes `%2E`, so no owner directory is hidden, `.` or `..`. `%` is
 /// always encoded, so two names never share a directory. The one encoder:
@@ -310,17 +310,17 @@ pub fn owner_name(dir: &str) -> Option<String> {
     (!name.is_empty() && owner_dir(&name) == dir).then_some(name)
 }
 
-/// A playbook name owns what it caches (T135): not empty, no NUL, tab,
-/// comma or newline (T122), and its [`owner_dir`] at most 200 bytes.
+/// A playbook name owns what it caches: not empty, no NUL, tab,
+/// comma or newline, and its [`owner_dir`] at most 200 bytes.
 pub fn valid_playbook_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['\0', '\t', ',', '\n']) && owner_dir(name).len() <= 200
 }
 
-/// The end-of-run cache script (T135), one probe on the root shell, after
+/// The end-of-run cache script, one probe on the root shell, after
 /// the last window and before the stage is removed, never under `--check`.
 /// For every directory the registry `<main>/../caches` lists, plus the main
 /// cache and every directory in `uses` (`(sum, dir)`, from [`parse_uses`]),
-/// it removes T121's legacy record and lock files (touching the items of a
+/// it removes the legacy record and lock files of an earlier cache design (touching the items of a
 /// directory that held a record), then each item whose mtime is more than 90
 /// days before now, with its owner markers. When `owner` is the playbook of
 /// an entitled run it also removes that playbook's markers for sums outside
@@ -404,7 +404,7 @@ tp_cd1() {
   local d=$1 now=$2 od=${1%/*}/owners f s x sz cnt=0 bytes=0 left
   tp_sbx "$d" "$od" || return 0
   [ -d "$d" ] && [ ! -L "$d" ] || return 0
-  # Legacy removal: T121's usage record and its files never shipped. A
+  # Legacy removal: an earlier design's usage record and its files never shipped. A
   # directory that held a record counts its items as accessed now, once.
   if [ -e "$d/.telepatch-usage" ] || [ -L "$d/.telepatch-usage" ]; then
     for f in "$d"/*; do tp_hex "${f##*/}" && [ -f "$f" ] && [ ! -L "$f" ] && touch -c -m -d "@$now" -- "$f" 2>/dev/null; done
@@ -437,7 +437,7 @@ tp_end() {
   local -a cand=()
   now=${TP_CACHE_NOW-}; case $now in ''|*[!0123456789]*) now=$(date +%s);; esac
   cm=${TP_FETCH_CACHE:-/var/cache/telepatch/sha256}; cm=${cm%/}; cp=${cm%/*}; rg=$cp/caches
-  # Legacy removal: T121's registry lock and run lock, never shipped.
+  # Legacy removal: an earlier design's registry lock and run lock, never shipped.
   if tp_sbx "$cp/.caches.lock" "$cp/.lock"; then rm -f -- "$cp/.caches.lock" "$cp/.lock" 2>/dev/null; fi
   for u in "${tp_f[@]}"; do fset[$u]=1; done
   for u in "${tp_u[@]}"; do fset[${u%% *}]=1; cand+=("${u#* }"); done
@@ -561,10 +561,10 @@ true
 ///
 /// Without an owner, in each directory it removes every regular (not a link)
 /// 64-hex file, the whole `owners` directory beside it, and any legacy
-/// record file (T121); then, for a per-filesystem cache only,
+/// record file; then, for a per-filesystem cache only,
 /// `rmdir`s `.telepatch/cache/sha256`, `.telepatch/cache` and `.telepatch`,
 /// each only if empty, so `.telepatch/tmp` keeps `.telepatch`. It never
-/// touches the working directories or the registry, and removes T121's two
+/// touches the working directories or the registry, and removes the two legacy
 /// lock files beside the main cache. With an owner it removes `owners/<dir>`
 /// (the markers, links as links) and deletes each regular item that had that
 /// marker and has no other `owners/*/<sum>` left.
@@ -887,7 +887,7 @@ pub fn prepare_script(items: &[Item]) -> String {
 /// line: from the cache, or downloaded into the staging directory, verified
 /// and moved into the cache (with no sum: staged under `u-<hash of the
 /// url>`, and `tp_keep=1`). A cache hit or a download into a cache is an
-/// access (T135, `tp_acc`): a `fuse <sum> <dir>` line and, when the shell has
+/// access (`tp_acc`): a `fuse <sum> <dir>` line and, when the shell has
 /// `__tp_pb` (not under `--check`), the item's mtime set to now, the marker
 /// `<dir>/../owners/<owner_dir(playbook)>/<sum>` created and `<dir>` appended to the
 /// registry, all without a lock.
@@ -1125,7 +1125,7 @@ pub(crate) fn lookup(url: &str) -> String {
 pub(crate) const LOOKUP_PKG: &str = "tp_f=\"$tp_cd/$tp_s\"; if [ -L \"$tp_sd/$__tp_run/f-$tp_s\" ]; then tp_f=\"$tp_sd/$__tp_run/f-$tp_s\"; fi\n";
 
 /// The line an op that reads `tp_f`, the file of fetch `f`, runs before it
-/// creates anything (T135). With no locks, a `cache purge` may have removed
+/// creates anything. With no locks, a `cache purge` may have removed
 /// a cached file since prepare: the op fails, rc 1, saying so. An
 /// unverified file is the run's own staged file, never purged. `after_rc`:
 /// only when `rc` is still 0 (a package op, which may have failed before).

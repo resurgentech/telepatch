@@ -1,4 +1,4 @@
-//! The test switch (T124): `TP_SANDBOX_REQUIRED=1`, set for every process
+//! The test switch: `TP_SANDBOX_REQUIRED=1`, set for every process
 //! cargo runs by `.cargo/config.toml`, makes a shell refuse the real stage,
 //! cache, run directory and filesystem roots. [`SBX`] is the shell function
 //! every script family that resolves one of those paths includes.
@@ -35,8 +35,8 @@ for tp_x in "${tp_r[@]}"; do [ -z "$tp_x" ] || tp_a+=("$tp_x"); done
 tp_sbx "${TP_FETCH_STAGE:-/var/tmp/telepatch}" "${TP_FETCH_CACHE:-/var/cache/telepatch/sha256}" "${TP_RUN_DIR:-/run/telepatch}" "${tp_a[@]}"
 "#;
 
-/// The variables a shell hands on to a login shell it starts with `env -i`
-/// (T128): the test switch, the sandbox and every engine path seam. A
+/// The variables a shell hands on to a login shell it starts with `env -i`:
+/// the test switch, the sandbox and every engine path seam. A
 /// production shell has none of them set, so nothing is carried there.
 /// Their values are paths (or a number), never a script.
 pub(crate) const CARRY: &[&str] = &[

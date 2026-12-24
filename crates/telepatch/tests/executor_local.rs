@@ -292,7 +292,7 @@ fn jsonl_log_has_events() {
     }
 }
 
-// ---- pkg[script] (T32): a fake installer in the temp dir, no network ----
+// ---- pkg[script]: a fake installer in the temp dir, no network ----
 
 /// Write an executable via a child `sh` so no write fd lives in this test
 /// process (a sibling thread's fork could inherit it; exec then fails with
@@ -540,7 +540,7 @@ fn script_unresolvable_latest_fails_the_op() {
     assert!(!d.path().join("tool").exists());
 }
 
-// ---- pkg[cargo] (T33): a stub `cargo` first on PATH, keeping its install
+// ---- pkg[cargo]: a stub `cargo` first on PATH, keeping its install
 // list in a temp file ----
 
 /// `name version` per line: what the stub's `cargo install --list` shows.
@@ -944,7 +944,7 @@ fn pinned_cargo_ops_never_merge() {
     );
 }
 
-// ---- pkg[mise] (T39): a stub `mise` first on PATH, keeping the system
+// ---- pkg[mise]: a stub `mise` first on PATH, keeping the system
 // installs, root's own installs and the config in a temp dir ----
 
 /// `state`: `name version` per system install; `userstate`: root's own
@@ -1341,7 +1341,7 @@ fn mise_adjacent_ops_merge_into_one_install() {
     );
 }
 
-// ---- pkg[rustup] (T34): a stub `rustup` keeping its state in temp files,
+// ---- pkg[rustup]: a stub `rustup` keeping its state in temp files,
 // and a stub installer that drops the stub into `$HOME/.cargo/bin` ----
 
 /// State lives in `$d`: `toolchains` (`<tc> <version>`), `default` (a
@@ -1821,7 +1821,7 @@ fn rustup_finds_the_installer_s_rustup_under_cargo_home() {
     assert_eq!(inst_log(d.path()).lines().count(), 1);
 }
 
-// --- T101: .timeout, enforced by the controller ---
+// --- .timeout, enforced by the controller ---
 
 mod limits {
     use super::*;
@@ -2206,7 +2206,7 @@ mod limits {
     }
 }
 
-// --- T113: .retry, wait_for ---
+// --- .retry, wait_for ---
 
 mod retry_and_wait {
     use super::*;
@@ -2616,7 +2616,7 @@ mod retry_and_wait {
     }
 }
 
-// ---- a pending reboot barrier under --local (T102) ----
+// ---- a pending reboot barrier under --local ----
 
 fn reboot_local_pb(h: Host<PathBuf>) -> PlaybookFuture {
     Box::pin(async move {
@@ -2690,7 +2690,7 @@ fn a_pending_barrier_under_local_stops_with_reboot_pending_at_barrier() {
     assert!(d.path().join("after").exists());
 }
 
-// ---- the reboot stop says why, where and who marked it (T118) ----
+// ---- the reboot stop says why, where and who marked it ----
 
 /// The 1-based line of the first line containing `needle` after the line
 /// containing `after` in this file.
@@ -2850,7 +2850,7 @@ fn secret_pb(h: Host<PathBuf>) -> PlaybookFuture {
             let _r = h.role_enter("telegraf");
             h.file(&p(&h, "secret.conf"))
                 .content(SecretConf {
-                    token: telepatch::Secret::literal("t118-not-in-the-stream"),
+                    token: telepatch::Secret::literal("secret-not-in-the-stream"),
                 })
                 .needs_reboot();
         }
@@ -2874,7 +2874,9 @@ fn a_secret_files_mark_says_secret_and_never_the_body() {
     );
     let mark = std::fs::read_to_string(d.path().join("run/reboot-pending")).unwrap();
     assert!(mark.starts_with(&format!("file {f} (secret)\t")), "{mark}");
-    assert!(!out.contains("t118-not-in-the-stream") && !mark.contains("t118-not-in-the-stream"));
+    assert!(
+        !out.contains("secret-not-in-the-stream") && !mark.contains("secret-not-in-the-stream")
+    );
 }
 
 /// A `docker` that records its arguments and runs a local bash with the

@@ -133,7 +133,7 @@ impl Os {
             .find_map(family_of)
             .unwrap_or_else(|| Family::Other(id.clone()));
         // A rolling distro's VERSION_ID is a build date that drifts every
-        // week and that nothing reads; the version is `rolling` (T70c).
+        // week and that nothing reads; the version is `rolling`.
         if build_id == "rolling" {
             version_id = "rolling".to_string();
         }

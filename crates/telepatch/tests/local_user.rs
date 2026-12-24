@@ -1,4 +1,4 @@
-//! `h.as_user(u)` on the local transport (T120).
+//! `h.as_user(u)` on the local transport.
 //!
 //! No second user, no privilege and no real `sudo` here. Two paths:
 //!
@@ -10,8 +10,8 @@
 //! - another user: `<sudo> -n -iu <u> bash` through the `.sudo(cmd)` seam,
 //!   whose stub records its arguments, refuses, or says nothing.
 //!
-//! What needs a real second user (the VM case `local_user` of tp_basic's
-//! `scripts/test-vm.sh`, run in T104) is not faked here.
+//! What needs a real second user (the live runner's case
+//! `machine_local_user`) is not faked here.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -220,7 +220,7 @@ fn the_calling_user_gets_a_clean_login_shell_without_sudo() {
     rig.no_sudo_called();
 }
 
-// ---- T114: reopen rules and relogin ---------------------------------------------
+// ---- login shells: reopen rules and relogin -------------------------------------
 
 fn reopen_pb(h: Host<PathBuf>) -> PlaybookFuture {
     Box::pin(async move {
@@ -263,7 +263,7 @@ fn a_profile_write_and_relogin_reopen_the_users_login_shell() {
     rig.no_sudo_called();
 }
 
-// ---- T101: the watchdog, its killer a second local root shell ---------------------
+// ---- the .timeout watchdog, its killer a second local root shell ------------------
 
 fn timeout_pb(h: Host<PathBuf>) -> PlaybookFuture {
     Box::pin(async move {
@@ -282,7 +282,7 @@ fn a_timeout_in_the_users_shell_is_killed_and_the_shell_stays_usable() {
     let rig = Rig::new();
     let t = std::time::Instant::now();
     let (r, out) = rig.run("timeout", timeout_pb);
-    // The timeout is reported once the group is gone (T125), which may be
+    // The timeout is reported once the group is gone, which may be
     // after the grace: allow for it, but far less than the 30 s sleep.
     assert!(t.elapsed() < Duration::from_secs(25), "{:?}", t.elapsed());
     assert_eq!(r.exit_code(), 0, "{}\n{out}", r.render());
@@ -294,7 +294,7 @@ fn a_timeout_in_the_users_shell_is_killed_and_the_shell_stays_usable() {
     rig.no_sudo_called();
 }
 
-// ---- T106: the preparation op and the undo data ----------------------------------
+// ---- undo capture: the preparation op and the undo data --------------------------
 
 fn undo_pb(h: Host<PathBuf>) -> PlaybookFuture {
     Box::pin(async move {
@@ -341,7 +341,7 @@ fn the_preparation_op_and_the_capture_work_for_the_users_shell_inside_the_sandbo
     rig.no_sudo_called();
 }
 
-// ---- T119: staging for an op of the user's shell ---------------------------------
+// ---- download staging for an op of the user's shell ------------------------------
 
 fn sha256(bytes: &[u8]) -> String {
     use std::io::Write;
@@ -399,7 +399,7 @@ fn a_download_for_the_users_op_is_staged_placed_and_cleaned_up() {
     rig.no_sudo_called();
 }
 
-// ---- T102/T118: the local barrier stop -------------------------------------------
+// ---- the reboot barrier's stop on the local transport ----------------------------
 
 fn barrier_pb(h: Host<PathBuf>) -> PlaybookFuture {
     Box::pin(async move {
@@ -437,7 +437,7 @@ fn a_user_op_marking_a_reboot_stops_at_the_barrier_with_the_local_message() {
     rig.no_sudo_called();
 }
 
-// ---- T115: check runs --------------------------------------------------------------
+// ---- check runs --------------------------------------------------------------------
 
 fn check_pb(h: Host<PathBuf>) -> PlaybookFuture {
     Box::pin(async move {

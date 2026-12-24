@@ -1,4 +1,4 @@
-//! `cache usage` and `cache purge` over a set of hosts (T123, T136): one root
+//! `cache usage` and `cache purge` over a set of hosts: one root
 //! shell per host, one script per host ([`crate::ops::fetch::cache_usage_script`]
 //! and [`crate::ops::fetch::cache_purge_script`]) sent as a probe, its
 //! output read into a [`CacheReport`]. Declared inside [`crate::executor`]

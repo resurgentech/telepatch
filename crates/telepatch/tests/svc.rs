@@ -688,7 +688,7 @@ fn executor_no_systemctl_yet_is_decided_at_run_time() {
     );
 }
 
-// --- T75: disabled, masked, stopped ---
+// --- service states: disabled, masked, stopped ---
 
 fn state_of(d: &Path) -> String {
     std::fs::read_to_string(d.join("state"))
@@ -1013,7 +1013,7 @@ fn executor_falls_back_to_is_enabled_when_show_fails() {
     );
 }
 
-// --- restart and reload (T76) ---
+// --- restart and reload ---
 
 fn errors_of(h: &Host<()>) -> Vec<String> {
     h.snapshot().errors.iter().map(|e| e.to_string()).collect()
@@ -1472,7 +1472,7 @@ fn executor_allowed_unguarded_restart_runs_every_run_and_says_so() {
     }
 }
 
-// --- state and restart on one chain (T77b) ---
+// --- state and restart on one chain ---
 
 /// The state ops and the action ops of a host's trace, as (wants state,
 /// action, guard) per svc node in trace order.

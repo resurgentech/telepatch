@@ -1,5 +1,5 @@
 //! The undo and fetch helpers are defined once per shell, not in each op
-//! script (T126). An op script carries one guard line; a shell that lost
+//! script. An op script carries one guard line; a shell that lost
 //! the helpers, or has another build's, fails the op cleanly with rc 125
 //! and a trailer; `trailer::with_helpers` is what a hand-run script uses.
 

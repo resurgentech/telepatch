@@ -1,4 +1,4 @@
-//! A role takes its vars as an argument (T175): `r<V>(h: &Host<V>, vars: &RVars)`
+//! A role takes its vars as an argument: `r<V>(h: &Host<V>, vars: &RVars)`
 //! is generic over the site's vars type, so a library role is called from
 //! playbooks whose `V` differ, with `&h.vars.<section>`. Plans are traced
 //! through `cli plan` under `testing::sandbox()`.

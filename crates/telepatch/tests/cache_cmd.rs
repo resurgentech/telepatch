@@ -1,7 +1,7 @@
-//! T136: `cache purge --yes` takes no lock, so it can land under a running
+//! `cache purge --yes` takes no lock, so it can land under a running
 //! run. A test run sits between prepare and the op that reads a cached
 //! file; the purge (the same script `cache purge --yes` sends) removes the
-//! file there. The op fails with T135's gone-file message and places
+//! file there. The op fails, saying the cached download is gone, and places
 //! nothing; a rerun downloads the file again and passes. The CLI tests of
 //! `cache usage` and `cache purge` are in `cli.rs`.
 

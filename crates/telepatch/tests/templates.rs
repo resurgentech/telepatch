@@ -14,7 +14,7 @@ use telepatch::transport::local::LocalTransport;
 use telepatch::vars::load;
 use telepatch::{Host, Node, Playbook, PlaybookFuture, Secret, TraceError, role};
 
-const TOKEN: &str = "t89-token-value";
+const TOKEN: &str = "template-token-value";
 const MARKER: &str = "marker-phrase";
 
 #[derive(Template, Clone)]
@@ -182,9 +182,13 @@ fn plan_does_not_resolve_or_print_a_template_secret() {
             Ok(())
         })
     }
-    let token: Secret = load::<One>("v.toml", "pw = { env = \"TP_T89_UNSET_PLAN\" }\n", "")
-        .unwrap()
-        .pw;
+    let token: Secret = load::<One>(
+        "v.toml",
+        "pw = { env = \"TP_TEST_TEMPLATE_UNSET_PLAN\" }\n",
+        "",
+    )
+    .unwrap()
+    .pw;
     let pb = Playbook::new("plan-tpl", entry);
     let os = Os::fixture("ubuntu2404").unwrap();
     let plan = testing::plan(
@@ -200,7 +204,7 @@ fn plan_does_not_resolve_or_print_a_template_secret() {
     );
     assert!(plan.contains("(secret)"), "{plan}");
     assert!(!plan.contains(MARKER), "{plan}");
-    assert!(!plan.contains("TP_T89_UNSET_PLAN"), "{plan}");
+    assert!(!plan.contains("TP_TEST_TEMPLATE_UNSET_PLAN"), "{plan}");
 }
 
 #[derive(Debug, Deserialize)]
@@ -244,9 +248,13 @@ fn run_vars(vars: Vars) -> (telepatch::report::Report, String) {
 fn a_missing_template_secret_names_the_var_and_the_role_before_the_file_is_written() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("telegraf.conf");
-    let token: Secret = load::<One>("v.toml", "pw = { env = \"TP_T89_MISSING\" }\n", "")
-        .unwrap()
-        .pw;
+    let token: Secret = load::<One>(
+        "v.toml",
+        "pw = { env = \"TP_TEST_TEMPLATE_MISSING\" }\n",
+        "",
+    )
+    .unwrap()
+    .pw;
     let (report, out) = run_vars(Vars {
         path: path.display().to_string(),
         token,
@@ -255,7 +263,7 @@ fn a_missing_template_secret_names_the_var_and_the_role_before_the_file_is_writt
         panic!("wanted an error, got {:?}", report.hosts[0].status);
     };
     assert!(status.contains("pw"), "{status}");
-    assert!(status.contains("TP_T89_MISSING"), "{status}");
+    assert!(status.contains("TP_TEST_TEMPLATE_MISSING"), "{status}");
     assert!(status.contains("(role telegraf)"), "{status}");
     assert!(!path.exists(), "file written before the miss");
     assert!(!out.contains(MARKER), "{out}");

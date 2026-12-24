@@ -12,7 +12,7 @@
 //! 2. `Latest`, toolchain already there: `rustup check`; `rustup update
 //!    <tc>` when it reports an update for `<tc>` or for rustup itself.
 //!    `rustup check` exits 100 when updates exist; any other non-zero exit
-//!    fails the op (G4-1).
+//!    fails the op.
 //! 3. `.set_default()`: `rustup default <tc>` unless `rustup default`
 //!    already names it.
 //! 4. Missing targets: one `rustup target add --toolchain <tc> …`; missing

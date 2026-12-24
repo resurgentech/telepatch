@@ -11,7 +11,7 @@
 //! to `pip3`) and `.latest()` is `install -U`.
 //!
 //! Every template installs only what is missing and sets `changed` iff it
-//! installed something. The set is data ([`PkgSpec::names`]) so T8 can
+//! installed something. The set is data ([`PkgSpec::names`]) so the optimizer can
 //! merge ops of the same host and manager into a union.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -219,8 +219,7 @@ impl PkgSpec {
     /// Default write set: the names' keys for distro and pip; for cargo the
     /// names' keys plus `home:<user>` (`cargo install` writes under the
     /// user's `~/.cargo`, which [`Key::Home`] stands for); `*` for script,
-    /// binary release, mise and rustup (they write files nobody listed;
-    /// A14).
+    /// binary release, mise and rustup (they write files nobody listed).
     pub fn default_writes(&self) -> BTreeSet<Key> {
         match &self.source {
             Source::Script(_) | Source::BinaryRelease(_) | Source::Mise | Source::Rustup(_) => {
@@ -612,7 +611,7 @@ impl PkgSpec {
 /// The environment of every apt script. `NEEDRESTART_MODE=l` makes
 /// needrestart (Ubuntu's dpkg hook) list the services an upgrade left on old
 /// libraries instead of restarting them: a restart is the role's guarded
-/// `svc` op, never apt's (T141).
+/// `svc` op, never apt's.
 const APT_ENV: &str = "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l\n";
 
 /// Runtime guard: update when apt has no package lists at all.
@@ -1551,7 +1550,7 @@ mod tests {
         assert!(!r.contains("pacman -S"), "{r}");
     }
 
-    /// T141: needrestart must only list, never restart services behind the
+    /// needrestart must only list, never restart services behind the
     /// run's back. Every apt script shape exports `NEEDRESTART_MODE=l`
     /// before its first `apt-get`, next to `DEBIAN_FRONTEND`.
     #[test]
@@ -2261,7 +2260,7 @@ mod tests {
         b.wanted = Wanted::Pinned("1".into());
         assert!(!a.can_merge(&b));
     }
-    // T78: one `pkg`, every source chained.
+    // One `pkg`, every source chained.
 
     fn op_of(h: &Host<()>, i: usize) -> OpNode {
         match &h.snapshot().nodes[i] {

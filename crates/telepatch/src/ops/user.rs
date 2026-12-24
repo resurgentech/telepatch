@@ -15,13 +15,13 @@
 //! password, and an existing account keeps its shell (no `usermod -s`, no
 //! prepare line, no `was_shell`). The `useradd` line is the same for both.
 //!
-//! Inverse capture (T107): `usermod -s` on an existing account records the
+//! Inverse capture: `usermod -s` on an existing account records the
 //! shell it replaced (`was_shell`), `usermod -aG` the groups the account
 //! lacked (`groups_added`, only those). No hash is captured: the password is
 //! set only on the `useradd` path, so an existing account's is never
 //! changed, and no shadow field or checksum of one is in the result.
 //!
-//! The password hash is a secret (hard rule 5). It is applied by
+//! The password hash is a secret. It is applied by
 //! `printf '%s:%s\n' user HASH | chpasswd -e`, a shell builtin feeding a
 //! pipe, so it is never in the argv of a process on the host. It exists
 //! only in the executed script ([`UserSpec::render`] with `reveal`); the

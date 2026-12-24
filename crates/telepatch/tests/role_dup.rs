@@ -1,5 +1,5 @@
 //! Two distinct `#[role]` definitions of one name in a binary are an error
-//! at the start of every `cli` command (T177): exit 2, before any host or
+//! at the start of every `cli` command: exit 2, before any host or
 //! vars file is read. One definition called twice, or monomorphized for
 //! several `V`, is one entry. This binary holds a duplicate on purpose, so
 //! it is its own test binary.

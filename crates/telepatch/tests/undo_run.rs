@@ -1,4 +1,4 @@
-//! Inverse capture at the run level (T106, slice C): the root shell's
+//! Inverse capture at the run level: the root shell's
 //! preparation op before a user's run, the stale-run sweep at a host's
 //! start, and cleanup on every way a host can end. A filesystem of its own
 //! is the `TP_FS_ROOTS` seam; the stage is `TP_FETCH_STAGE` inside a temp

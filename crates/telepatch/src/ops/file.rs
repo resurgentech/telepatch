@@ -120,7 +120,7 @@ impl FileSpec {
     ) -> String {
         let body = self.content.as_ref().map(|c| c.script_body(reveal));
         let word = path.map_or_else(|| self.path_word(), str::to_string);
-        // The helpers are the shell's (T126); the guard says so.
+        // The helpers are the shell's; the guard says so.
         let mut o = format!(
             "{}{head}rc=0; changed=0\ntp_p={word}\n",
             crate::ops::undo::guard_line()

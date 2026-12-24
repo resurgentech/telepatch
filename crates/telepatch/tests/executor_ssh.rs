@@ -380,7 +380,7 @@ fn ops_and_fact_reads_go_to_their_principal_shell() {
     assert_eq!(stub.ran("MARK_USER_1"), std::slice::from_ref(&user));
     assert_eq!(stub.ran("tp-mark-fact-zz"), std::slice::from_ref(&user));
     // One root channel. The user's shell is opened once, and again after
-    // each changed `sh!` op that writes `*` (T114 rule 5: it may have
+    // each changed `sh!` op that writes `*` (it may have
     // changed a profile): once before the user op, once before the fact
     // read.
     let mut remotes: Vec<String> = stub.channels().into_iter().map(|(r, _)| r).collect();
@@ -392,7 +392,7 @@ fn ops_and_fact_reads_go_to_their_principal_shell() {
     );
     assert!(out.contains("login shell"), "{out}");
 
-    // The root op after the user op waited for it (Assumption A3).
+    // The root op after the user op waited for it.
     let order = std::fs::read_to_string(stub.work().join("order")).unwrap();
     assert_eq!(order, "1\n2\n3\n");
     // The fact was answered (no such bin) and the stream says what ran.
@@ -555,8 +555,8 @@ fn local_target_blocks_a_user_window_with_the_transport_limit() {
             vec![HostSpec {
                 groups: Vec::new(),
                 name: "local".into(),
-                // The caller is another user, root, and sudo refuses (T120:
-                // as_user is supported over --local, so the limit is sudo's).
+                // The caller is another user, root, and sudo refuses (as_user
+                // is supported over --local, so the limit is sudo's).
                 target: Target::Local(
                     telepatch::transport::local::LocalTransport::new()
                         .uid(0)
@@ -741,7 +741,7 @@ fn a_host_that_gives_one_shell_fails_as_a_timeout_and_drops_the_connection() {
     assert_eq!(survivors(&stub.pids()), Vec::<u32>::new());
 }
 
-// ---- reboot marks and the barrier (T102) ----
+// ---- reboot marks and the barrier ----
 //
 // The fake host: `systemctl reboot` is a stub on the stub PATH ([`SYSTEMCTL`])
 // that takes a new boot id, loses `/run`, refuses the next connections and
@@ -824,7 +824,7 @@ fn a_marked_change_is_marked_and_the_barrier_reboots_once_and_reopens_every_shel
     // The mark listed the change when the host went down; one reboot.
     let mark = stub.mark_at_reboot();
     assert_eq!(Stub::subjects(&mark), [format!("file {a}")]);
-    // The line records the op's role and its site (T118).
+    // The line records the op's role and its site.
     let f: Vec<&str> = mark.trim_end().split('\t').collect();
     assert_eq!(f.len(), 3, "{mark:?}");
     assert_eq!(f[1], "gpu_driver");
@@ -1420,7 +1420,7 @@ fn a_marked_op_in_a_login_shell_is_marked_through_the_root_shell() {
     assert_eq!(r.hosts[0].reboot_pending.len(), 1);
 }
 
-// ---- the reboot stop and the host that did not come back (T118) ----
+// ---- the reboot stop and the host that did not come back ----
 
 fn line_in_self(after: &str, needle: &str) -> usize {
     let src = include_str!("executor_ssh.rs");

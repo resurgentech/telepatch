@@ -146,7 +146,7 @@ fn err_text(got: &Result<SecretValue, SecretError>) -> String {
     }
 }
 
-const TOKEN: &str = "t90-stub-token";
+const TOKEN: &str = "stub-token";
 
 fn mounts_v2(path: &str) -> (u16, String) {
     if path.contains("/sys/internal/ui/mounts/") {

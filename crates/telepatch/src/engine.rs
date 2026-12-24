@@ -6,7 +6,7 @@
 //! apply pending mutations up to the last such writer (an implicit barrier),
 //! (3) read the facts in one round trip, store them as confirmed, and poll
 //! again. Explicit `barrier()` nodes never force execution; they only fence
-//! hoisting of non-mutating nodes (and are edges for the optimizer, T8).
+//! hoisting of non-mutating nodes (and are edges for the optimizer).
 //!
 //! A reboot node ([`Node::Reboot`], `h.reboot().if_pending()`) is a hard
 //! fence. No window ever holds ops from both sides of it: before a read
@@ -386,7 +386,7 @@ impl<E: Executor> Engine<E> {
             os: host.os.clone(),
         };
         // The name owns what it caches, `owners/<owner_dir(name)>/` beside
-        // each cache (T135): a trace error before anything is traced or
+        // each cache: a trace error before anything is traced or
         // applied.
         if !crate::ops::fetch::valid_playbook_name(playbook.name) {
             return Err(EngineError::Playbook(crate::host::TraceError {

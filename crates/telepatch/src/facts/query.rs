@@ -328,7 +328,7 @@ fn check_probe(cmd: &str) -> String {
     check_run_probe(&[cmd])
 }
 
-/// Run a run of checks in one fresh bash (T115). Each command is a
+/// Run a run of checks in one fresh bash. Each command is a
 /// single-quoted variable (`tp_c1='...'`) and runs as `( eval "$tp_c1" )` in
 /// its own subshell, stdout to its own temp file, stderr discarded, stdin
 /// `/dev/null`. So `exit n`, `cd`, variables and `set -e` stay in that check,

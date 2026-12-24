@@ -1,4 +1,4 @@
-//! T163: a merged `pkg` op whose members are only partly `.needs_reboot()`
+//! A merged `pkg` op whose members are only partly `.needs_reboot()`
 //! names the marked members in its plan line. The run-time marking is per
 //! member and is pinned by the unit test
 //! `reboot::tests::a_merged_op_marks_only_the_marked_members_that_changed`.

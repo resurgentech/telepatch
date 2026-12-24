@@ -35,7 +35,7 @@
 //!   read in that shell: short arguments, no script) and a hello, as
 //!   `Shell::exec` does for `sudo -n -H bash`. It has root's login
 //!   environment and nothing of the plain root shell's but the test switch
-//!   and the path seams that shell has set (`sandbox::CARRY`, T128; none
+//!   and the path seams that shell has set (`sandbox::CARRY`; none
 //!   in production). A missing passwd
 //!   entry refuses to open it, and blocks the host.
 //!
@@ -455,7 +455,7 @@ struct HostShells {
     target: Rc<Target>,
     root: Shell,
     logins: BTreeMap<String, Shell>,
-    /// Open login shells marked stale (T114): user name -> the rule that
+    /// Open login shells marked stale: user name -> the rule that
     /// staled it and the op it came after. A stale shell is closed and
     /// reopened, lazily, by the next [`HostShells::open_login`] for it.
     stale: BTreeMap<String, (&'static str, usize)>,
@@ -467,9 +467,9 @@ struct HostShells {
     /// fires ([`Killer`]).
     killer: Killer,
     /// `(sum, dir)` of every cache entry this run's prepare found or put in a
-    /// cache directory, for the end-of-run probe (T135).
+    /// cache directory, for the end-of-run probe.
     cache_uses: BTreeSet<(String, String)>,
-    /// The sums every prepared window's fetch ops name (T122).
+    /// The sums every prepared window's fetch ops name.
     fetched_sums: BTreeSet<String>,
 }
 
@@ -1103,7 +1103,7 @@ fn refusal(target: &Target, host: &str, who: &Principal, limit: Option<Limit>) -
         (Principal::User(u), Target::Ssh(_), Some(Limit::SudoRefused)) => {
             with(format!("sudo -n -iu {u} refused"))
         }
-        // The local transport's text is complete (T120).
+        // The local transport's text is complete.
         (Principal::User(u), Target::Local(t), Some(Limit::SudoRefused)) => t
             .message()
             .unwrap_or_else(|| format!("sudo -n -iu {u} bash refused on this machine")),
@@ -1145,11 +1145,11 @@ const ROOT: &str = "root";
 /// then `exec env -i HOME=.. USER=.. LOGNAME=.. SHELL=.. PATH=.. <carried>
 /// bash -l` typed into it. `<carried>` is [`crate::sandbox::carry_words`]:
 /// the test switch and the path seams that shell has set, none in
-/// production (T128). The arguments are short and no script is on a command
+/// production. The arguments are short and no script is on a command
 /// line. `Ok` is the shell and the home directory; `Err` says why, and `sh` is closed (a
 /// missing passwd entry is a refusal, said so). Root's login shell
 /// ([`open_root_login`]) and the local transport's shell for the calling
-/// user (T120) are both this.
+/// user are both this.
 pub(crate) async fn start_login(mut sh: Shell, name: &str) -> Result<(Shell, String), String> {
     // One id, on a shell that has run nothing yet.
     let got = prepare::probe(
@@ -1548,7 +1548,7 @@ fn source_vars(w: &WindowOp) -> String {
 ///
 /// `owner`, for the root shell of a run outside `--check` only
 /// ([`cache_owner`]): the encoded owner directory prepare marks under when it
-/// touches a cache item (T135).
+/// touches a cache item.
 async fn init_shell(shell: &mut Shell, owner: Option<&str>) -> Result<(), String> {
     // An op's wrapper runs its body in a subshell, so the assignment goes
     // in front of it, in the shell itself; the wrapped no-op is the
@@ -1567,7 +1567,7 @@ async fn init_shell(shell: &mut Shell, owner: Option<&str>) -> Result<(), String
     // group (pgid = its pid), which a controller can signal from a second
     // shell. It also makes bash report a signalled job; the op wrapper
     // sends that notice to /dev/null ([`crate::trailer`]).
-    // The undo helpers and their version (T126): defined once here, so an op
+    // The undo helpers and their version: defined once here, so an op
     // script carries a guard line and no helper text.
     let script = format!(
         "set -m\n{}{}{ack}",
@@ -1583,7 +1583,7 @@ async fn init_shell(shell: &mut Shell, owner: Option<&str>) -> Result<(), String
     }
 }
 
-/// The owner directory a run's root shell marks cache items under (T135),
+/// The owner directory a run's root shell marks cache items under,
 /// already encoded ([`crate::ops::fetch::owner_dir`]): none under
 /// `--check`, which changes nothing on the host.
 fn cache_owner(playbook: &str, check: bool) -> Option<String> {
@@ -2805,7 +2805,7 @@ impl HostExec {
     ) {
         let when = when_text(w, self.starts_of(w));
         let label = match outcome {
-            // A marked op that says it need not mark (T147: the change is
+            // A marked op that says it need not mark (the change is
             // already in effect) says why instead.
             Outcome::Changed if !note.is_empty() => format!("changed; {note}"),
             Outcome::Changed if w.node.needs_reboot => "changed; needs reboot".to_string(),
@@ -2993,7 +2993,7 @@ impl HostExec {
         Ok(())
     }
 
-    /// The end-of-run cache probe (T135): one script on the root shell,
+    /// The end-of-run cache probe: one script on the root shell,
     /// before [`HostExec::cleanup_stage`], on every run that reaches the
     /// end, a failed host too ([`crate::ops::fetch::end_script`]). It removes
     /// what went unaccessed for 90 days and, on an entitled run, what
@@ -3090,8 +3090,8 @@ impl HostExec {
         r.map(|(_, out)| out)
     }
 
-    /// The root shell's preparation op for one run of a login shell's ops
-    /// (T106): the undo directories those ops need that only root can make.
+    /// The root shell's preparation op for one run of a login shell's ops:
+    /// the undo directories those ops need that only root can make.
     /// Nothing is sent when no op of the run captures at a path it can name.
     async fn prepare_undo(&mut self, who: &RunAs, ops: &[WindowOp]) -> Result<(), String> {
         let user = match &who.principal {
@@ -3306,7 +3306,7 @@ impl Executor for HostExec {
         }
         // Group the queries into probes: a maximal run of `check` reads with
         // one `RunAs`, adjacent in this round's order, is one probe (one
-        // bash); every other read is a probe of its own (T115).
+        // bash); every other read is a probe of its own.
         let mut probes: Vec<std::ops::Range<usize>> = Vec::new();
         for (i, q) in queries.iter().enumerate() {
             let joins = match (probes.last(), &q.fact) {
@@ -3456,7 +3456,7 @@ impl Executor for HostExec {
             }
             // The stale sweep also covers a fetch-only window (a binary
             // release, a package from a file): a download may have made
-            // `<root>/.telepatch/tmp/<run>` on another filesystem (T119).
+            // `<root>/.telepatch/tmp/<run>` on another filesystem.
             if self.check.is_none()
                 && (fetching
                     || window.ops.iter().any(|o| {
@@ -3696,8 +3696,8 @@ impl Executor for HostExec {
             if let Some(n) = window.ops[s..e].iter().position(|w| w.node.retry > 0) {
                 e = s + n + 1;
             }
-            // So does an op that may stale its own login shell (T114,
-            // [`OpNode::stales_own_shell`]): nothing queued behind it may
+            // So does an op that may stale its own login shell
+            // ([`OpNode::stales_own_shell`]): nothing queued behind it may
             // run in the old environment.
             let homes = &self.shells.homes;
             if let Some(n) = window.ops[s..e]
@@ -3803,7 +3803,7 @@ impl Executor for HostExec {
         let mut marks: Vec<(usize, crate::report::RebootItem)> = Vec::new();
 
         // Each run is pipelined into its shell and collected in full
-        // before the next run is sent (Assumption A3); after a failure
+        // before the next run is sent; after a failure
         // nothing more is sent on any shell.
         let mut r = 0;
         while r < runs.len() && !failed_seen && send_err.is_none() {
@@ -4017,7 +4017,7 @@ impl Executor for HostExec {
                                         Outcome::Unchanged
                                     };
                                     // A `kernel_args` change `/proc/cmdline` already
-                                    // holds marks no reboot (T147).
+                                    // holds marks no reboot.
                                     let in_effect = changed
                                         && matches!(w.node.spec, OpSpec::KernelArgs(_))
                                         && trailer
@@ -4032,7 +4032,7 @@ impl Executor for HostExec {
                                     };
                                     self.finish_op(w, &descs[i], o, 0, changed, note);
                                     // The profile may have changed under the
-                                    // login shells (T114, rules 1-6).
+                                    // login shells (rules 1-6 of the design note).
                                     if let Some(st) = w.node.stales(&self.shells.homes)
                                         && (changed || st.always)
                                     {
@@ -4599,7 +4599,7 @@ mod watchdog_tests {
         }
     }
 
-    /// The target and the sandbox it lives in (T124): the caller keeps the
+    /// The target and the sandbox it lives in: the caller keeps the
     /// sandbox alive for the length of the test.
     fn local_target() -> (Rc<Target>, crate::testing::Sandbox) {
         let sb = crate::testing::sandbox();
@@ -4619,7 +4619,7 @@ mod watchdog_tests {
         wrap(OpKind::Sh, &raw_body(body), id, sh.nonce())
     }
 
-    /// T138: a shell that has to be killed at close is reported by one line
+    /// A shell that has to be killed at close is reported by one line
     /// and one `shell_close_killed` event; one that ends on `exit` is not.
     #[tokio::test]
     async fn close_shell_reports_a_kill_and_only_a_kill() {

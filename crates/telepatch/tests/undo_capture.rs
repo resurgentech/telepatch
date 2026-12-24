@@ -1,5 +1,5 @@
-//! Inverse capture for the plain `.content(..)` form of `file` (T106, slice
-//! A): metadata in the trailer, the backup where the target's filesystem
+//! Inverse capture for the plain `.content(..)` form of `file`:
+//! metadata in the trailer, the backup where the target's filesystem
 //! says, and cleanup. A filesystem of its own is the `TP_FS_ROOTS` seam;
 //! nothing here mounts, and nothing is written outside a temp dir.
 
@@ -442,7 +442,7 @@ fn cleanup_removes_telepatch_when_it_held_only_this_run() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-// ---- the other forms (slice B) ----
+// ---- the other forms ----
 
 fn ino(p: &Path) -> u64 {
     std::fs::symlink_metadata(p).unwrap().ino()

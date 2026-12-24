@@ -51,7 +51,7 @@ fn op_line(out: &mut String, id: usize, op: &OpNode, members: &[Member], os: &Os
     if op.needs_reboot {
         out.push_str(" needs_reboot");
         // A merged op ORs its members' marks, but only the marked members
-        // that changed mark the host (T163): name them when not all are.
+        // that changed mark the host: name them when not all are.
         if let Some(names) = marked_members(members) {
             let _ = write!(out, " [{}]", names.join(", "));
         }
@@ -76,7 +76,7 @@ fn op_line(out: &mut String, id: usize, op: &OpNode, members: &[Member], os: &Os
     }
 }
 
-/// The header line that names the shell helpers' version once (T126), for a
+/// The header line that names the shell helpers' version once, for a
 /// plan with a capturing op (one whose script starts with the guard line);
 /// nothing otherwise. The helper text itself is not in a plan.
 fn helpers_line<'a>(out: &mut String, ops: impl IntoIterator<Item = &'a OpNode>, os: &Os) {

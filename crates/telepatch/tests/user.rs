@@ -569,7 +569,7 @@ fn user_after_group_op_in_one_run_works() {
     assert_eq!(groups_of(d.path(), "tpdev"), ["tpg"]);
 }
 
-// --- inverse capture (T107) ---
+// --- inverse capture ---
 
 #[test]
 fn user_new_shell_on_an_existing_account_records_the_old_one() {
@@ -676,7 +676,7 @@ fn user_has_an_inverse() {
     }
 }
 
-// --- shell only on create (T167) ---
+// --- shell only on create ---
 
 #[test]
 fn user_shell_on_create_leaves_an_existing_shell_alone() {

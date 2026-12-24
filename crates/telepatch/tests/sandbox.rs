@@ -1,4 +1,4 @@
-//! T124: no test touches the real stage, cache, run dir or a real
+//! No test touches the real stage, cache, run dir or a real
 //! filesystem root. `.cargo/config.toml` sets `TP_SANDBOX_REQUIRED=1` for
 //! every process cargo runs; a shell that has it refuses every real path
 //! that does not lie under `$TP_SANDBOX`.
@@ -121,7 +121,7 @@ fn a_bare_local_transport_is_refused_and_creates_nothing() {
         all.contains("tests must use telepatch::testing::sandbox"),
         "{all}"
     );
-    // Q-H2: a local run through `cargo run` is told what to do instead.
+    // A local run through `cargo run` is told what to do instead.
     assert!(all.contains("use the built binary"), "{all}");
     assert!(all.contains("unset TP_SANDBOX_REQUIRED"), "{all}");
     assert!(!d.path().join("out.txt").exists(), "{all}");

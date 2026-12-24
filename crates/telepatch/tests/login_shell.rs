@@ -1,4 +1,4 @@
-//! `as_user` ops run in the user's one persistent login shell (T114).
+//! `as_user` ops run in the user's one persistent login shell.
 //!
 //! Local transport only: `LocalTransport::new().uid(0)` (no sudo) with a
 //! fake `getent` on the root shell's PATH, so `as_user("root")` opens its
@@ -7,8 +7,8 @@
 //! a file, and exports what the stubs below need, because `env -i` leaves
 //! the login shell none of the root shell's environment.
 //!
-//! Slice B (staleness: the profile edited mid-run, `relogin()`) adds its
-//! tests under the marked section at the end.
+//! The staleness tests (the profile edited mid-run, `relogin()`) are under
+//! the marked section at the end.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -408,7 +408,7 @@ fn a_unit_and_a_svc_op_in_the_login_shell_reload_once() {
     assert!(!out.contains("end of window"), "no flush needed: {out}");
 }
 
-// ---- slice B: staleness (the profile edited mid-run, relogin()) ------------
+// ---- staleness (the profile edited mid-run, relogin()) ---------------------
 
 /// The profile the playbooks below write: mark 2, the same exports.
 fn profile2(h: &Host<PathBuf>) -> String {
@@ -586,8 +586,8 @@ fn other_shell_pb(h: Host<PathBuf>) -> PlaybookFuture {
         let u = h.as_user("root");
         u.raw(mark_to(&h, "o1"));
         // The plain root shell writes root's profile by its absolute path
-        // (root's home as `getent` said it): rule 4 stales root's login
-        // shell all the same.
+        // (root's home as `getent` said it): a write to a profile path stales
+        // root's login shell all the same.
         h.file(&p(&h, "home/.bash_profile")).content(profile2(&h));
         u.raw(mark_to(&h, "o2"));
         Ok(())
@@ -631,7 +631,7 @@ fn init_and_the_watchdog_work_in_a_reopened_shell() {
     assert!(!rig.read("run").trim().is_empty(), "{out}");
 }
 
-// ---- the sandbox in the login shell (T128) -----------------------------------
+// ---- the sandbox in the login shell ------------------------------------------
 
 /// What the login shell sees of the test switch and the path seams: `env`
 /// for the names, then each value the root shell carries.

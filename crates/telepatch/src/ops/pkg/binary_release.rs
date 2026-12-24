@@ -17,7 +17,7 @@
 //!   resolving latest;
 //! * wanted, with no `{version}`: present is "installed at all"; latest
 //!   means the published checksum differs from the installed file's (the
-//!   `sha256sum` of `bin`, or for a tarball the archive sum in T81's marker
+//!   `sha256sum` of `bin`, or for a tarball the archive sum in the fetch marker
 //!   `<unpack_to>/.telepatch-fetch`). With a [`Sum::Value`] that needs no
 //!   network: latest is present with that sum;
 //! * the checksum: [`Sum::Value`], the first 64-hex word of
@@ -26,19 +26,19 @@
 //!   ([`Sum::Json`]; see [`json_sum_shell`] for what that assumes). None is
 //!   the policy error `Unverified`.
 //!
-//! When a change is wanted the release goes through T81's staging and
+//! When a change is wanted the release goes through the fetch staging and
 //! cache ([`crate::ops::fetch::prelude`]'s `tp_one`): a cache hit makes no
 //! download; a mismatch or a failed download blocks the host before apply.
 //! Prepare then records `<sum> <wanted version or -> <file>` and, on a
 //! second line, the url, in `<stage>/<run>/br-<hash of the name>`, which
 //! the op reads and removes. A cached file gone by then (a `cache purge`
-//! during the run, T135) fails the op before anything is placed.
-//! A tarball with an `unpack_to` lands on that directory's filesystem (T119,
-//! [`crate::ops::fetch::prelude`]): on another one the download and its cache
+//! during the run) fails the op before anything is placed.
+//! A tarball with an `unpack_to` lands on that directory's filesystem
+//! ([`crate::ops::fetch::prelude`]): on another one the download and its cache
 //! entry are under `<root>/.telepatch/`, the record names the stage's link
 //! `f-<sum>` to it, and a single binary (no install directory) stays on the
 //! stage's filesystem.
-//! With no record the op changes nothing. The swap is T81's: a single
+//! With no record the op changes nothing. The swap is the one `fetch` uses: a single
 //! binary is copied to a candidate beside `bin`, given mode 0755 and
 //! renamed over `bin` (one rename); a tarball is unpacked (`.strip(n)`) into
 //! a sibling of `unpack_to` and renamed in (one rename when `unpack_to` is
@@ -346,7 +346,7 @@ impl BinaryRelease {
 
     /// The prepare script: prints `br have <0|1> <v>`, then `br settled`,
     /// `br block <why>`, or `br want <v>`, `br url <u>`, `br sum <s>`, one
-    /// `fetch 0 <word>` line from T81's `tp_one` and, when the release is
+    /// `fetch 0 <word>` line from the fetch prelude's `tp_one` and, when the release is
     /// cached or staged, `br change` (after writing the record).
     pub fn prepare(&self, name: &str, wanted: &Wanted) -> String {
         let mut s = fetch::prelude();

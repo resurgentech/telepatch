@@ -403,7 +403,7 @@ fn the_member_rule_holds_across_windows() {
     assert_eq!(read(d.path(), "log"), "MARK_NEW\n", "{out}");
 }
 
-// ---- restart and reload (T76) ---------------------------------------------------
+// ---- restart and reload ---------------------------------------------------------
 
 /// A stub `systemctl` logging every call to `<dir>/systemctl.log`; a unit
 /// is active once `<dir>/active` exists.

@@ -789,7 +789,7 @@ fn an_effect_already_in_force_changes_the_file_but_marks_no_reboot() {
     );
 }
 
-// --- `--check` at a barrier after kernel_args (T172) ---
+// --- `--check` at a barrier after kernel_args ---
 //
 // `kernel_args` role, then `h.reboot().if_pending()`, then a role with one
 // file op. A check stops at the barrier only when the host is marked or the
@@ -806,7 +806,7 @@ async fn after(h: &Host<PathBuf>) -> Result<(), TraceError> {
 fn barrier_pb(h: Host<PathBuf>) -> PlaybookFuture {
     Box::pin(async move {
         args(&h).await?;
-        h.reboot().if_pending(); // T172-BARRIER
+        h.reboot().if_pending(); // CHECK-BARRIER
         after(&h).await
     })
 }
@@ -815,7 +815,7 @@ fn barrier_pb(h: Host<PathBuf>) -> PlaybookFuture {
 fn barrier_line() -> usize {
     include_str!("kernel_args.rs")
         .lines()
-        .position(|l| l.contains("// T172-BARRIER") && l.contains("if_pending"))
+        .position(|l| l.contains("// CHECK-BARRIER") && l.contains("if_pending"))
         .unwrap()
         + 1
 }

@@ -22,7 +22,7 @@
 //!
 //! The file is rewritten through a temp file in its directory with its mode
 //! and owner (`--reference`), after the original is backed up with
-//! [`crate::ops::undo`]'s `tp_save` (T107, as `repo`): the result is a
+//! [`crate::ops::undo`]'s `tp_save` (as `repo` does): the result is a
 //! `repo`-kind trailer whose `backup` is that directory. The op writes
 //! `file:<path>`, so the next apt op runs `apt-get update`.
 //!

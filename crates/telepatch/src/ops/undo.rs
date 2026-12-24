@@ -1,5 +1,5 @@
-//! Inverse capture (T106): the shell helpers every shell defines when it
-//! opens (T126) and the script that removes what they made.
+//! Inverse capture: the shell helpers every shell defines when it
+//! opens and the script that removes what they made.
 //!
 //! A backup lives on the target's own filesystem. On the stage's filesystem
 //! that is `<stage>/<run>/undo/<user>/<id>/`; elsewhere it is
@@ -17,7 +17,7 @@ use crate::ops::file::FileSpec;
 use crate::sh::quote;
 use crate::trace::OpSpec;
 
-/// The helpers, defined once per shell by `init_shell` ([`init_text`], T126),
+/// The helpers, defined once per shell by `init_shell` ([`init_text`]),
 /// not in each op script: a capturing op starts with [`guard_line`]. `tp_was P` records what
 /// P is; `tp_save P [L]` backs it up (once) as `$tp_bd/old` and sets `tp_bk`
 /// (the stage path), `L` following a symlink; `tp_gate P` refuses a mount
@@ -245,8 +245,8 @@ pub fn capture_word(spec: &OpSpec, user: &str) -> Option<String> {
     }
 }
 
-/// The root shell's preparation op for one run of `user`'s login shell
-/// (T106, "Who creates the directories"): the run's undo directories in the
+/// The root shell's preparation op for one run of `user`'s login shell:
+/// the run's undo directories in the
 /// stage (`undo` 0711, `undo/<user>` 0700) and, for each path (shell words,
 /// [`capture_word`]) on a filesystem other than the stage's, the chain
 /// `<root>/.telepatch/tmp/<run>/undo/<user>`, appended to `fsroots`. Owner

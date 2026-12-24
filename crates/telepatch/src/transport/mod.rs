@@ -34,7 +34,7 @@ pub trait Transport {
 
 /// Read the host's `os` fact through an open shell: run
 /// [`crate::facts::os::READ_COMMAND`] as a raw op and parse its output.
-/// T11 calls this when a host opens.
+/// The executor calls this when a host opens.
 pub async fn read_os(shell: &mut Shell) -> Result<crate::facts::os::Os, String> {
     use crate::facts::os::{Os, READ_COMMAND};
     use crate::trace::Node;

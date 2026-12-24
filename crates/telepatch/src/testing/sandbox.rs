@@ -1,4 +1,4 @@
-//! The test sandbox (T124). `.cargo/config.toml` sets `TP_SANDBOX_REQUIRED=1`
+//! The test sandbox. `.cargo/config.toml` sets `TP_SANDBOX_REQUIRED=1`
 //! for every process cargo runs, so every shell a test opens refuses a
 //! stage, cache, run directory or filesystem root that does not lie under
 //! `$TP_SANDBOX` (see [`crate::sandbox::SBX`]). A test builds a

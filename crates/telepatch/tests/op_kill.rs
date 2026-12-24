@@ -1,4 +1,4 @@
-//! T112: one process group per op, so a controller can kill an op from a
+//! One process group per op, so a controller can kill an op from a
 //! second shell, and the start marker that names the group.
 //!
 //! Local shells only (`LocalTransport::new().uid(0)` is a transport
@@ -50,7 +50,7 @@ impl Drop for Reaper {
 
 async fn open() -> Shell {
     // No op of these tests names a stage or a cache; the sandbox is only
-    // what the switch needs to see (T124), so it may go with this function.
+    // what the switch needs to see, so it may go with this function.
     let sb = telepatch::testing::sandbox();
     let t = LocalTransport::new().uid(0).sandboxed(&sb);
     let mut s = t.open("local", &Principal::Root, 1).await;
@@ -162,7 +162,7 @@ async fn control(sh: &mut Shell, id: usize, body: &str) {
 
 /// A TERM can be lost: a child bash has forked but not yet exec'd still
 /// carries the op's TERM trap, and the signal is consumed there. A
-/// controller therefore re-sends TERM (and, in T101, escalates to KILL).
+/// controller therefore re-sends TERM (and the `.timeout` watchdog escalates to KILL).
 /// Sends TERM to `-pgid` until the group is gone; how many sends it took.
 async fn term_until_gone(k: &mut Shell, pgid: i32) -> usize {
     for n in 1..=5 {
@@ -230,7 +230,7 @@ async fn proof_op_subshell_is_its_own_group_and_children_share_it() {
     assert_eq!(stat(pid).unwrap().1, pid, "op subshell leads its group");
     assert_eq!(stat(bg).unwrap().1, pid, "background child shares it");
     assert_eq!(stat(fg).unwrap().1, pid, "foreground child shares it");
-    // Clean up through the proof of item 2 (TERM from a second shell).
+    // Clean up the way a controller does: TERM to the group from a second shell.
     let mut k = open_jc().await;
     term_until_gone(&mut k, pid).await;
     assert!(gone(pid, Duration::from_secs(5)).await);
