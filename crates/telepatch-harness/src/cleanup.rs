@@ -8,11 +8,14 @@
 //! panic does, finishes it.
 //!
 //! On SIGINT or SIGTERM, a thread of the harness takes down every name of
-//! every live `Cleanup` in the process, then exits with 128 plus the
-//! signal's number. An `up` that is still running gets the same signal and is
-//! waited for; a `down` that is running is left to finish. A second signal
-//! kills a running `up` and does not stop the cleanup. Once a signal has
-//! come, a thread that calls into a `Cleanup` waits there for the exit.
+//! every live `Cleanup` in the process, the records in the order they were
+//! made, then exits with 128 plus the signal's number. A runner has two: one
+//! for its cases' machines, finished when each case ends, and one for the
+//! run's Docker daemon, finished when the run ends. An `up` that is still
+//! running gets the same signal and is waited for; a `down` that is running
+//! is left to finish. A second signal kills a running `up` and does not stop
+//! the cleanup. Once a signal has come, a thread that calls into a `Cleanup`
+//! waits there for the exit.
 //!
 //! The record is in memory only: nothing is written to disk and no lock is
 //! taken. A process killed with SIGKILL leaves its machines up.

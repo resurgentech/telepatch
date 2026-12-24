@@ -1135,6 +1135,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sha2",
  "signal-hook-registry",
  "telepatch",
  "tempfile",

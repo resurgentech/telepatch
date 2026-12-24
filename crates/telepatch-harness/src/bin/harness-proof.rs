@@ -3,13 +3,15 @@
 //! binary like any other: its `main` gives its cases to
 //! [`telepatch_harness::main`]. `just prove-machine`, `just prove-comparison`
 //! and `just prove-docker` build it and start it with one case's name. They
-//! are proofs, not gates: each needs a provider in place, or local Docker.
+//! are proofs, not gates: each needs its provider in place. With no Docker
+//! provider the `docker` case fails with one line that names the path.
 //!
 //! - `machine` runs the site twice on one machine. The first run exits 0, and
 //!   the second changes nothing.
-//! - `comparison` runs the Ansible playbook `proof/ansible/site.yml` twice on
-//!   one machine and the site twice on the next, and compares their captures.
-//!   The verdict must be `same`.
+//! - `comparison` runs the Ansible playbook `proof/ansible/site.yml` (its text
+//!   is compiled into this binary and written to `<case dir>/ansible/site.yml`)
+//!   twice on one machine and the site twice on the next, and compares their
+//!   captures. The verdict must be `same`.
 //! - `docker` starts one `ubuntu:24.04` container and applies the playbook to
 //!   it twice through the engine's Docker transport. The second apply changes
 //!   nothing. The runner removes the container when the case ends.
@@ -40,8 +42,10 @@ use tp::compare::Verdict;
 const MEMORY_GIB: u32 = 1;
 /// The public image the Docker case starts.
 const IMAGE: &str = "ubuntu:24.04";
-/// The playbook of the Ansible side, in [`ansible_dir`].
+/// The playbook of the Ansible side: its file name in the case's `ansible`
+/// directory, and its text, which is the tracked file's and is compiled in.
 const ANSIBLE_PLAYBOOK: &str = "site.yml";
+const ANSIBLE_PLAYBOOK_TEXT: &str = include_str!("../../proof/ansible/site.yml");
 /// The variable that names another site binary.
 const SITE_ENV: &str = "TP_PROOF_SITE";
 /// The first argument of the apply in a container; no case name starts with `-`.
@@ -74,10 +78,11 @@ fn machine(cx: &mut Context) -> CaseResult {
 }
 
 /// Ansible on one machine, the site on the next, with no differences file: the
-/// verdict must be `same`.
+/// verdict must be `same`. The playbook is written to `<case dir>/ansible` and
+/// Ansible starts there.
 fn comparison(cx: &mut Context) -> CaseResult {
     let c = Comparison {
-        ansible: Ansible::new(ansible_dir(), ANSIBLE_PLAYBOOK, json!({}))?,
+        ansible: Ansible::new(ansible_dir(cx)?, ANSIBLE_PLAYBOOK, json!({}))?,
         site: site()?,
         site_playbook: playbook::NAME.to_string(),
         site_args: Vec::new(),
@@ -138,13 +143,18 @@ fn site() -> Result<Site, CaseError> {
     Ok(Site::new(path))
 }
 
-/// The Ansible side's directory, in this crate.
-fn ansible_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("proof/ansible")
+/// The Ansible side's directory, `<case dir>/ansible`, with the playbook in it.
+fn ansible_dir(cx: &Context) -> Result<PathBuf, CaseError> {
+    let dir = cx.dir().join("ansible");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let file = dir.join(ANSIBLE_PLAYBOOK);
+    std::fs::write(&file, ANSIBLE_PLAYBOOK_TEXT)
+        .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+    Ok(dir)
 }
 
 /// The nth apply of the playbook to `container`: this binary started again
-/// with the case's Docker endpoint, its log `apply<n>.jsonl` and what it
+/// with the run's Docker endpoint, its log `apply<n>.jsonl` and what it
 /// printed `apply<n>.out` in the case's directory.
 fn apply(cx: &Context, docker: &Docker, container: &str, n: u32) -> Result<SiteRun, CaseError> {
     let log = cx.dir().join(format!("apply{n}.jsonl"));

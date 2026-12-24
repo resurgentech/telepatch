@@ -363,17 +363,34 @@ exit 0"#
 }
 
 /// The Docker provider at `<dir>/tests/docker-provider`, the default path:
-/// appends its call to `order`, fails `check` with `<dir>/check-fails` and `up`
-/// with `<dir>/up-fails`, and answers `up` with [`ENDPOINT`].
+/// appends its call to `order`, writes one line that names the call to
+/// stderr, fails `check` with `<dir>/check-fails`, `up` with `<dir>/up-fails`
+/// and `down` with `<dir>/down-fails`, and answers `up` with [`ENDPOINT`].
+/// With `<dir>/up-waits`, `up` writes `<dir>/up-started` and waits for
+/// `<dir>/up-go` before it answers, then writes `<dir>/up-finished`; `down`
+/// does the same with `down-waits`, `down-started`, `down-go` and
+/// `down-finished`. `down` first copies `<dir>/runner.out`, when there is
+/// one, to `<dir>/runner.at-down`: what the run had printed when it was called.
 pub fn docker_provider(dir: &Path) -> PathBuf {
     let d = dir.display();
     let body = format!(
         r#"d='{d}'
 echo "$1" >> "$d/order"
+echo "the docker provider was called with $1" >&2
+wait_for() {{
+    : > "$d/$1-started"
+    i=0
+    while [ ! -f "$d/$1-go" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
+    : > "$d/$1-finished"
+}}
 case "$1" in
 check) if [ -f "$d/check-fails" ]; then echo "no docker host is awake" >&2; exit 3; fi ;;
-up) if [ -f "$d/up-fails" ]; then echo "no room for $3" >&2; exit 4; fi
+up) if [ -f "$d/up-waits" ]; then wait_for up; fi
+    if [ -f "$d/up-fails" ]; then echo "no room for $3" >&2; exit 4; fi
     printf '%s' '{ENDPOINT}' ;;
+down) if [ -f "$d/runner.out" ]; then cat "$d/runner.out" > "$d/runner.at-down"; fi
+    if [ -f "$d/down-waits" ]; then wait_for down; fi
+    if [ -f "$d/down-fails" ]; then echo "cannot stop the daemon of $3" >&2; exit 5; fi ;;
 esac"#
     );
     std::fs::create_dir_all(dir.join("tests")).unwrap();

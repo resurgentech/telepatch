@@ -1,0 +1,33 @@
+#!/bin/sh
+# A Docker provider for the daemon your own docker reaches. It makes no
+# daemon and stops none: every up names the same one, and containers run on
+# the machine the tests are started from. Taking the containers off it
+# afterwards is the harness's job; keeping the daemon clean is yours.
+#
+# Copy it to tests/docker-provider in the directory you start the tests
+# from, and keep it executable. The harness calls it as:
+#
+#   docker-provider check
+#   docker-provider up --name <name> --out <dir>
+#   docker-provider down --name <name>
+#
+# Exit 0 is success. up prints one JSON object on stdout and nothing else:
+# the docker_host to reach the daemon, the addresses a container publishes
+# on and this machine connects to, and a range of ports. What it writes to
+# stderr goes to the run's provider.log. The harness removes DOCKER_CONTEXT,
+# so a daemon you reach through a context goes in as its socket: export
+# DOCKER_HOST for the tests, or put the socket in place of the default here.
+
+host=${DOCKER_HOST:-unix:///var/run/docker.sock}
+
+case ${1-} in
+check) exit 0 ;;
+up)
+    printf '{"docker_host": "%s", "publish_addr": "127.0.0.1", "connect_addr": "127.0.0.1", "ports": {"first": 42201, "last": 42208}}\n' "$host"
+    ;;
+down) exit 0 ;;
+*)
+    printf 'docker-provider: unknown call: %s\n' "${1-}" >&2
+    exit 2
+    ;;
+esac

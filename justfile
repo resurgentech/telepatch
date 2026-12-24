@@ -255,10 +255,11 @@ prove-comparison:
     cargo build -q -p telepatch-harness --bin harness-proof --example proof-site
     target/debug/harness-proof comparison
 
-# prove-docker needs a docker client and a Docker provider, or local Docker when
-# there is none (the run prints which it uses). The image is pulled when
-# missing, and apt in the container needs the network. The container is removed
-# when the case ends.
+# prove-docker needs a docker client and a Docker provider: copy
+# crates/telepatch-harness/docker-provider.example to tests/docker-provider, or
+# use another. With none in place the case fails with one line that names the
+# path. The image is pulled when missing, and apt in the container needs the
+# network. The container is removed when the case ends.
 # A proof, not a gate: the playbook twice in ubuntu:24.04 through docker exec.
 prove-docker:
     cargo build -q -p telepatch-harness --bin harness-proof

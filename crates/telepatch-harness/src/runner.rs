@@ -7,12 +7,15 @@
 //! and each prints `PASS <name>` or `FAIL <name>: <why>`; there is no third
 //! result. A case gets a [`Context`], asks it for a machine, and may hand
 //! the machine back; it may ask for Docker and start containers on it
-//! (`docker`). Whatever is still up when the case ends is taken down.
+//! (`docker`). A machine or a container that is still up when the case ends is
+//! taken down. The Docker daemon is the run's: every case that asks gets the
+//! same one, and it is taken down when the run ends.
 //!
 //! A run's label is the UTC time it started (`20261223t150946z`). A case's
 //! machine is named `<case>-<label>` with each `_` as `-`, and its files go
 //! under `target/harness/<label>/<case>/` in the directory the runner was
-//! started in.
+//! started in. The run's Docker daemon is named `<label>-docker`, and its
+//! files go under `target/harness/<label>/_docker/`.
 
 use std::any::Any;
 use std::io::{self, Write};
@@ -61,11 +64,10 @@ impl Case {
 }
 
 /// What the cases of one run share.
-#[derive(Default)]
 struct RunState {
     /// Whether the machine provider's `check` passed in this run.
     checked: bool,
-    /// Which Docker the run uses, once a case asked.
+    /// The run's Docker, brought up at the first ask.
     docker: DockerRun,
 }
 
@@ -78,8 +80,6 @@ pub struct Context<'r> {
     cleanup: &'r Cleanup,
     /// What the run's cases share.
     run: &'r mut RunState,
-    /// The case's Docker, once it asked.
-    docker: Option<Docker>,
     /// The names of the containers the case started, in order.
     containers: Vec<String>,
     /// The first hand-back whose `down` failed: it fails the case.
@@ -151,38 +151,27 @@ impl Context<'_> {
         format!("{}-{}", self.name.replace('_', "-"), self.label)
     }
 
-    /// The case's Docker. At the run's first ask, the run prints which Docker
-    /// it uses and why: the Docker provider when a file is at its path, or
-    /// else local Docker, as the person's `docker` command reaches it. With
-    /// the provider, its `check` runs unless it already passed in this run,
-    /// then its `up`, under the name `<case>-<label>-docker`, with the case's
-    /// directory as `--out`; `down` comes when the case ends. A provider that
-    /// fails fails the case: local Docker is not tried. A second ask in a case
-    /// gets the same Docker.
-    pub fn docker(&mut self) -> Result<Docker, ProviderError> {
-        if let Some(d) = &self.docker {
-            return Ok(d.clone());
-        }
-        let name = format!("{}-docker", self.machine_name());
-        let out = &mut *self.out;
-        let d = docker::ask(
-            &mut self.run.docker,
-            self.providers,
-            self.cleanup,
-            &name,
-            &self.dir,
-            &mut |line| say(&mut *out, line),
-        )?;
-        self.docker = Some(d.clone());
-        Ok(d)
+    /// The run's Docker, from the Docker provider and from nowhere else. All
+    /// cases of a run share one daemon. At the run's first ask the provider
+    /// gets `check`, then `up --name <label>-docker --out
+    /// <start>/target/harness/<label>/_docker`, and the `provider.log` of its
+    /// calls is in that directory. Every later ask, in this case or a later
+    /// one, gets the same Docker, and the provider is not called. `down` comes
+    /// when the run ends, not when the case does. With nothing at the
+    /// provider's path the case fails with `no docker provider at <path>` and
+    /// no `docker` command is run. A `check` or `up` that fails fails the case
+    /// that asked; each later case that asks fails with the same reason, and
+    /// the provider is not called again.
+    pub fn docker(&mut self) -> Result<Docker, DockerError> {
+        self.run.docker.ask(self.providers)
     }
 
-    /// Starts a container on the case's Docker ([`Context::docker`]):
+    /// Starts a container on the run's Docker ([`Context::docker`]):
     /// `docker run -d --rm --name <name> <image> sleep infinity`, the one way
     /// the harness starts one. The name is `<case>-<label>-<pid>-<n>` for the
     /// case's nth container. It is removed with `docker rm -f <name>` when the
-    /// case ends, passed, failed or panicked, before the Docker provider's
-    /// `down`; a failed removal fails the case.
+    /// case ends, passed, failed or panicked; a failed removal fails the case.
+    /// The daemon stays up for the next case.
     pub fn container(&mut self, image: &str) -> Result<Container, DockerError> {
         docker::check_image(image)?;
         let d = self.docker()?;
@@ -200,7 +189,7 @@ impl Context<'_> {
     /// Removes the case's containers, the last started first. Why each
     /// removal that failed did.
     fn remove_containers(&mut self) -> Vec<String> {
-        let Some(d) = &self.docker else {
+        let Some(d) = self.run.docker.docker() else {
             return Vec::new();
         };
         self.containers
@@ -253,9 +242,11 @@ pub fn main(cases: &[Case]) -> ExitCode {
 
 /// Parses `args` (the program's name first), then lists or runs the cases
 /// that match, printing to `out`, and returns the exit code: 0 when at least
-/// one case ran and every one passed, or for `--list`; 1 when a case failed or
-/// none matched; 2 for a usage error or a case name the runner refuses.
-/// Files go under `<start>/target/harness/<label>/`.
+/// one case ran and every one passed, or for `--list`; 1 when a case failed,
+/// none matched, or the run's Docker daemon was not taken down; 2 for a usage
+/// error or a case name the runner refuses. Files go under
+/// `<start>/target/harness/<label>/`. The run's Docker daemon, if a case asked
+/// for it, is taken down after the last case and before the last line.
 pub fn run_with(
     cases: &[Case],
     args: &[String],
@@ -315,10 +306,19 @@ pub fn run_with(
             base.display()
         ),
     );
+    // the record of the cases' machines, then the run's Docker with a record
+    // of its own: a signal takes them down in that order
     let cleanup = Cleanup::new();
-    let mut state = RunState::default();
+    let mut state = RunState {
+        checked: false,
+        docker: DockerRun::new(label, &base),
+    };
     let mut failed = 0;
     for case in &picked {
+        // no case starts once a signal has come
+        if cleanup::stopping().is_some() {
+            cleanup::wait_for_exit();
+        }
         say(out, &format!("start {}", case.name));
         let why = run_case(case, &base, label, providers, &cleanup, &mut state, out);
         // a case whose child was stopped by the signal says nothing: the
@@ -333,15 +333,25 @@ pub fn run_with(
             say(out, &format!("FAIL {}: {}", case.name, why.join("\n  ")));
         }
     }
+    // the last case is over and its containers are removed: the run's Docker
+    // goes down. Its down is no case's, so a failed one fails the run.
+    let mut code = u8::from(failed > 0);
+    if let Err(downs) = state.docker.finish() {
+        for e in &downs.0 {
+            say(out, &e.to_string());
+        }
+        code = 1;
+    }
     say(
         out,
         &format!("{} passed, {failed} failed", picked.len() - failed),
     );
-    u8::from(failed > 0)
+    code
 }
 
-/// Runs one case and takes down what it left up. Every reason it failed,
-/// none when it passed.
+/// Runs one case, then removes its containers and takes down the machine it
+/// left up. The run's Docker stays up. Every reason the case failed, none
+/// when it passed.
 fn run_case(
     case: &Case,
     base: &Path,
@@ -362,7 +372,6 @@ fn run_case(
         providers,
         cleanup,
         run,
-        docker: None,
         containers: Vec::new(),
         release_failed: None,
         out,
@@ -374,8 +383,6 @@ fn run_case(
         Ok(Err(e)) => why.push(e.to_string()),
         Err(p) => why.push(format!("panicked: {}", panic_message(p.as_ref()))),
     }
-    // the containers go before the provider's down, which may take their
-    // daemon with it
     why.extend(cx.remove_containers());
     if let Err(downs) = cleanup.finish() {
         why.extend(downs.0.iter().map(ToString::to_string));

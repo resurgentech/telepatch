@@ -1,0 +1,13 @@
+telepatch docker provider
+check
+up --name <name> --out <dir>
+down --name <name>
+check prints nothing, or the SHA-256 of this text as 64 lowercase hex digits
+up prints one JSON object: {"docker_host": string, "publish_addr": string, "connect_addr": string, "ports": {"first": number, "last": number}}
+name: [a-z0-9][a-z0-9-]*
+docker_host: not empty
+publish_addr, connect_addr: IPv4, not 0.0.0.0
+ports: 1024 to 65535, first not above last
+exit 0 is success; stderr goes to provider.log
+up is called once in a run, and down once, when the run ends
+down exits 0 when nothing is left

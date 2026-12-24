@@ -9,7 +9,7 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use support::{CHILD_DIR, ChildTest, calls, stub};
-use telepatch_harness::{Case, CaseResult, Context, Providers, run_with};
+use telepatch_harness::{Case, CaseResult, Context, Providers, machine_definition_hash, run_with};
 
 const MACHINE: &str = r#"{"dest": "bot@192.0.2.10", "ssh_options": ["IdentitiesOnly=yes"]}"#;
 const LABEL: &str = "20261223t150946z";
@@ -560,4 +560,104 @@ fn sigterm_during_a_case_takes_its_machine_down_and_prints_no_result() {
         ],
         "{out}"
     );
+}
+
+/// A machine provider at `<dir>/printing` whose `check` prints `printed` and
+/// exits 0, and that logs each call to `<dir>/printing.calls`.
+fn provider_printing_at_check(dir: &Path, printed: &str) -> PathBuf {
+    std::fs::write(dir.join("check-prints"), printed).unwrap();
+    let d = dir.display();
+    let body = format!(
+        r#"case "$1" in
+check) cat '{d}/check-prints' ;;
+up) printf '%s' '{MACHINE}' ;;
+esac"#
+    );
+    stub(dir, "printing", &body)
+}
+
+/// A hash that is no definition's.
+const OTHER_HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+#[test]
+fn a_check_that_prints_nothing_or_the_harnesss_hash_lets_the_run_go_on() {
+    let hash = machine_definition_hash();
+    assert_eq!(hash.len(), 64, "{hash:?}");
+    for printed in [String::new(), format!("{hash}\n")] {
+        let d = tempfile::tempdir().unwrap();
+        let s = provider_printing_at_check(d.path(), &printed);
+        let cases = [
+            Case::new("first", with_machine),
+            Case::new("second", with_machine),
+        ];
+        let r = run(&cases, &[], d.path(), &providers(d.path(), &s));
+        assert_eq!(r.code, 0, "{printed:?}: {}", r.out);
+        assert_eq!(
+            log(&s),
+            vec![
+                "check".to_string(),
+                format!("up {}", name("first")),
+                format!("down {}", name("first")),
+                format!("up {}", name("second")),
+                format!("down {}", name("second")),
+            ],
+            "{printed:?}"
+        );
+    }
+}
+
+#[test]
+fn a_check_that_prints_another_hash_fails_each_case_that_asks_and_up_is_not_called() {
+    let d = tempfile::tempdir().unwrap();
+    let s = provider_printing_at_check(d.path(), &format!("{OTHER_HASH}\n"));
+    let cases = [
+        Case::new("first", with_machine),
+        Case::new("needs_none", passes),
+        Case::new("second", with_machine),
+    ];
+    let r = run(&cases, &[], d.path(), &providers(d.path(), &s));
+    assert_eq!(r.code, 1, "{}", r.out);
+    let why = format!(
+        "machine provider {}: check printed the definition hash {OTHER_HASH}, and the harness's is {}: the provider was built for another definition",
+        s.display(),
+        machine_definition_hash()
+    );
+    assert_eq!(
+        r.results(),
+        vec![
+            format!("FAIL first: {why}").as_str(),
+            "PASS needs_none",
+            format!("FAIL second: {why}").as_str(),
+        ],
+        "{}",
+        r.out
+    );
+    // each case that asks gets the same answer from check; up never runs
+    assert_eq!(log(&s), vec!["check", "check"]);
+}
+
+#[test]
+fn a_check_that_prints_anything_else_is_refused_for_each_case_that_asks_and_up_is_not_called() {
+    let d = tempfile::tempdir().unwrap();
+    let s = provider_printing_at_check(d.path(), "ready\n");
+    let cases = [
+        Case::new("first", with_machine),
+        Case::new("second", with_machine),
+    ];
+    let r = run(&cases, &[], d.path(), &providers(d.path(), &s));
+    assert_eq!(r.code, 1, "{}", r.out);
+    let res = r.results();
+    assert_eq!(res.len(), 2, "{}", r.out);
+    for (line, case) in res.iter().zip(["first", "second"]) {
+        assert!(
+            line.starts_with(&format!(
+                "FAIL {case}: machine provider {}: the answer to check is refused: ",
+                s.display()
+            )),
+            "{}",
+            r.out
+        );
+        assert!(line.ends_with(r#"; it printed "ready\n""#), "{}", r.out);
+    }
+    assert_eq!(log(&s), vec!["check", "check"]);
 }

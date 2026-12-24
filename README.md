@@ -262,7 +262,8 @@ the harness in `crates/telepatch-harness`, which gets each from a
 `tests/docker-provider` in the directory you start the tests from. The
 harness makes no machine. It calls the provider, runs the test, and calls the
 provider again to take the machine down. `tests/` is ignored by git, so your
-providers stay out of the repo.
+providers stay out of the repo. A provider can also be a link to a program
+kept elsewhere: `ln -s /path/to/your/provider tests/machine-provider`.
 
 The simplest machine provider serves one machine you made yourself: a fresh
 Ubuntu 24.04 machine you reach over ssh as a user with passwordless sudo.
@@ -274,7 +275,15 @@ cp crates/telepatch-harness/machine-provider.example tests/machine-provider
 chmod +x tests/machine-provider
 ```
 
-Then put your machine's address and key in it, in place of
+The Docker example is copied the same way, for the Docker daemon your own
+`docker` reaches:
+
+```
+cp crates/telepatch-harness/docker-provider.example tests/docker-provider
+chmod +x tests/docker-provider
+```
+
+Put your machine's address and key in the machine example, in place of
 `bot@192.0.2.10` and `/path/to/your/test-key`, and run a test:
 
 ```
@@ -285,14 +294,23 @@ just prove-docker       # the same playbook in an ubuntu:24.04 container, throug
 
 `prove-comparison` also needs `ansible-playbook`, and a provider that hands
 out a fresh machine at each call: the example hands out the same one, so both
-sides land on it. `prove-docker` needs a `docker` client. With a
-`tests/docker-provider` it uses the daemon that provider brings up;
-without one it uses local Docker, as your `docker` command reaches it, and
-says so in its first line:
-`docker: local, as the docker command reaches it (no provider at …)`. With
-no `tests/machine-provider`, a machine test fails with one line,
+sides land on it. `prove-docker` needs a `docker` client and a
+`tests/docker-provider`, the example above or another Docker provider.
+Docker comes from that provider only, never from your own `DOCKER_HOST` or
+`DOCKER_CONTEXT`; whether the provider's daemon is local is the provider's
+business. With none, a Docker test fails with one line,
+`FAIL docker: no docker provider at …/tests/docker-provider`, and no
+`docker` command is run. Likewise with no `tests/machine-provider`, a
+machine test fails with one line,
 `FAIL machine: no machine provider at …/tests/machine-provider`. These are
 proofs, not gates: `just test` runs the same three against stubs.
+
+What each example needs, on the machine that runs it:
+
+- The one-machine example: a machine you made (Ubuntu 24.04, reached over ssh
+  as a user with passwordless sudo), its address and a key.
+- The Docker example: a `docker` client and a Docker daemon you reach without a
+  password.
 
 ## Layout
 

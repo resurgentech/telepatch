@@ -1,0 +1,13 @@
+telepatch machine provider
+check
+up --name <name> --memory-gib <n> [--disk-gib <n>] --out <dir>
+down --name <name>
+check prints nothing, or the SHA-256 of this text as 64 lowercase hex digits
+up prints one JSON object: {"dest": string, "ssh_options": [string]}
+name: [a-z0-9][a-z0-9-]*
+memory-gib, disk-gib: a whole number of GiB, at least 1
+dest: user@host, one @, neither side empty, no whitespace or control character, not starting with -
+ssh_options: each is Key=Value, the key a letter then letters and digits, the value not empty and with no ", \ or control character
+exit 0 is success; stderr goes to provider.log
+up returns when the machine answers ssh and its first boot is over
+down exits 0 when nothing is left

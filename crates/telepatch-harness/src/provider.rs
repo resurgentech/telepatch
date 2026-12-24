@@ -15,6 +15,13 @@
 //! field or any other output is refused. `up` returns when the machine is
 //! ready: the harness does not wait for it.
 //!
+//! The contract's text is one file for each provider, compiled in as
+//! [`MACHINE_DEFINITION`] and [`DOCKER_DEFINITION`]. At `check` a provider
+//! may print the hash of the one it was built for
+//! ([`machine_definition_hash`], [`docker_definition_hash`]): the harness's
+//! hash passes, another hash fails the case before any `up`, and a provider
+//! that prints nothing is not compared.
+//!
 //! `up` and `down` are reached through [`crate::Cleanup`], which records a
 //! name before its `up` and takes it down on every exit. Each call runs in a
 //! process group of its own, and the harness waits for the process to exit,
@@ -31,12 +38,42 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// The variable that hands the machine provider's path to a started process.
 pub const MACHINE_PROVIDER_ENV: &str = "TP_MACHINE_PROVIDER";
 /// The variable that hands the Docker provider's path to a started process.
 pub const DOCKER_PROVIDER_ENV: &str = "TP_DOCKER_PROVIDER";
+
+/// The machine provider's definition: the text of its contract. Its lines
+/// are the provider's name, each call with its flags in the order the harness
+/// passes them, what `check` and `up` print, the rules the harness refuses
+/// on, when `up` returns, and what `down` does when nothing is left.
+pub const MACHINE_DEFINITION: &str = include_str!("../machine-provider.definition");
+/// The Docker provider's definition, with the same lines for its own calls.
+pub const DOCKER_DEFINITION: &str = include_str!("../docker-provider.definition");
+
+/// The hash of [`MACHINE_DEFINITION`]: the SHA-256 of its bytes, as 64
+/// lowercase hex digits. A machine provider built for this contract may
+/// print it at `check`.
+pub fn machine_definition_hash() -> String {
+    definition_hash(MACHINE_DEFINITION)
+}
+
+/// The hash of [`DOCKER_DEFINITION`]: the SHA-256 of its bytes, as 64
+/// lowercase hex digits. A Docker provider built for this contract may print
+/// it at `check`.
+pub fn docker_definition_hash() -> String {
+    definition_hash(DOCKER_DEFINITION)
+}
+
+fn definition_hash(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
 
 const MACHINE_PROVIDER_PATH: &str = "tests/machine-provider";
 const DOCKER_PROVIDER_PATH: &str = "tests/docker-provider";
@@ -95,6 +132,13 @@ impl Providers {
         &self.docker
     }
 
+    fn path(&self, kind: ProviderKind) -> &PathBuf {
+        match kind {
+            ProviderKind::Machine => &self.machine,
+            ProviderKind::Docker => &self.docker,
+        }
+    }
+
     /// Sets both variables on `cmd`, whether or not a file is at either path.
     pub fn set_env<'c>(&self, cmd: &'c mut Command) -> &'c mut Command {
         cmd.env(MACHINE_PROVIDER_ENV, &self.machine)
@@ -131,10 +175,11 @@ impl MachineProvider {
         self.path().is_file()
     }
 
-    /// `check`.
+    /// `check`. Exit 0 says the provider is ready, and what it printed is
+    /// then read: nothing, or the hash of [`MACHINE_DEFINITION`], passes;
+    /// another hash, or anything else, is an error.
     pub fn check(&self, log_dir: &Path) -> Result<(), ProviderError> {
-        self.call(&["check".into()], log_dir, &Running::default())
-            .map(drop)
+        check(&self.providers, ProviderKind::Machine, log_dir)
     }
 
     /// Refuses a name, memory or disk the provider is not to be called with.
@@ -169,30 +214,23 @@ impl MachineProvider {
         running: &Running,
     ) -> Result<Machine, ProviderError> {
         MachineProvider::check_request(name, memory_gib, disk_gib)?;
-        let mut args: Vec<OsString> = vec![
-            "up".into(),
-            "--name".into(),
-            name.into(),
-            "--memory-gib".into(),
-            memory_gib.to_string().into(),
-        ];
-        if let Some(d) = disk_gib {
-            args.push("--disk-gib".into());
-            args.push(d.to_string().into());
+        let args = MachineCall::Up {
+            name,
+            memory_gib,
+            disk_gib,
+            out,
         }
-        args.push("--out".into());
-        args.push(out.into());
+        .args();
         let text = self.call(&args, out, running)?;
-        let bad = |why: String| answer_error(ProviderKind::Machine, self.path(), &args, why, &text);
-        let a: MachineAnswer = serde_json::from_str(&text).map_err(|e| bad(e.to_string()))?;
-        Machine::new(a.dest, a.ssh_options).map_err(bad)
+        Machine::read(&text)
+            .map_err(|why| answer_error(ProviderKind::Machine, self.path(), &args, why, &text))
     }
 
     /// `down --name <name>`.
     pub(crate) fn down(&self, name: &str, log_dir: &Path) -> Result<(), ProviderError> {
         check_name(ProviderKind::Machine, name)?;
         self.call(
-            &["down".into(), "--name".into(), name.into()],
+            &MachineCall::Down { name }.args(),
             log_dir,
             &Running::default(),
         )
@@ -232,10 +270,11 @@ impl DockerProvider {
         self.path().is_file()
     }
 
-    /// `check`.
+    /// `check`. Exit 0 says the provider is ready, and what it printed is
+    /// then read: nothing, or the hash of [`DOCKER_DEFINITION`], passes;
+    /// another hash, or anything else, is an error.
     pub fn check(&self, log_dir: &Path) -> Result<(), ProviderError> {
-        self.call(&["check".into()], log_dir, &Running::default())
-            .map(drop)
+        check(&self.providers, ProviderKind::Docker, log_dir)
     }
 
     /// Refuses a name the provider is not to be called with.
@@ -253,39 +292,17 @@ impl DockerProvider {
         running: &Running,
     ) -> Result<DockerEndpoint, ProviderError> {
         DockerProvider::check_request(name)?;
-        let args: Vec<OsString> = vec![
-            "up".into(),
-            "--name".into(),
-            name.into(),
-            "--out".into(),
-            out.into(),
-        ];
+        let args = DockerCall::Up { name, out }.args();
         let text = self.call(&args, out, running)?;
-        let bad = |why: String| answer_error(ProviderKind::Docker, self.path(), &args, why, &text);
-        let a: DockerAnswer = serde_json::from_str(&text).map_err(|e| bad(e.to_string()))?;
-        let addr = |field: &str, v: &str| match v.parse::<Ipv4Addr>() {
-            Ok(a) => Ok(a),
-            Err(_) => Err(format!("{field} {v:?} is not an IPv4 address")),
-        };
-        let publish = addr("publish_addr", &a.publish_addr).map_err(bad)?;
-        let connect = addr("connect_addr", &a.connect_addr).map_err(bad)?;
-        DockerEndpoint::new(
-            a.docker_host,
-            publish,
-            connect,
-            Ports {
-                first: a.ports.first,
-                last: a.ports.last,
-            },
-        )
-        .map_err(bad)
+        DockerEndpoint::read(&text)
+            .map_err(|why| answer_error(ProviderKind::Docker, self.path(), &args, why, &text))
     }
 
     /// `down --name <name>`.
     pub(crate) fn down(&self, name: &str, log_dir: &Path) -> Result<(), ProviderError> {
         check_name(ProviderKind::Docker, name)?;
         self.call(
-            &["down".into(), "--name".into(), name.into()],
+            &DockerCall::Down { name }.args(),
             log_dir,
             &Running::default(),
         )
@@ -308,10 +325,102 @@ impl DockerProvider {
     }
 }
 
+/// The words of the calls and their flags. Each is spelled here and nowhere
+/// else: [`MachineCall::args`] and [`DockerCall::args`] build every argument
+/// list from them.
+const CHECK: &str = "check";
+const UP: &str = "up";
+const DOWN: &str = "down";
+const NAME_FLAG: &str = "--name";
+const MEMORY_GIB_FLAG: &str = "--memory-gib";
+const DISK_GIB_FLAG: &str = "--disk-gib";
+const OUT_FLAG: &str = "--out";
+
+/// A call of the machine provider, with what the harness passes.
+#[derive(Debug, Clone, Copy)]
+enum MachineCall<'a> {
+    Check,
+    Up {
+        name: &'a str,
+        memory_gib: u32,
+        disk_gib: Option<u32>,
+        out: &'a Path,
+    },
+    Down {
+        name: &'a str,
+    },
+}
+
+impl MachineCall<'_> {
+    /// The call's arguments: the one place the machine provider's are built.
+    /// The calls of `machine-provider.definition` are these, and a test holds
+    /// the two together.
+    fn args(self) -> Vec<OsString> {
+        match self {
+            MachineCall::Check => vec![CHECK.into()],
+            MachineCall::Up {
+                name,
+                memory_gib,
+                disk_gib,
+                out,
+            } => {
+                let mut args: Vec<OsString> = vec![
+                    UP.into(),
+                    NAME_FLAG.into(),
+                    name.into(),
+                    MEMORY_GIB_FLAG.into(),
+                    memory_gib.to_string().into(),
+                ];
+                if let Some(d) = disk_gib {
+                    args.push(DISK_GIB_FLAG.into());
+                    args.push(d.to_string().into());
+                }
+                args.push(OUT_FLAG.into());
+                args.push(out.into());
+                args
+            }
+            MachineCall::Down { name } => vec![DOWN.into(), NAME_FLAG.into(), name.into()],
+        }
+    }
+}
+
+/// A call of the Docker provider, with what the harness passes.
+#[derive(Debug, Clone, Copy)]
+enum DockerCall<'a> {
+    Check,
+    Up { name: &'a str, out: &'a Path },
+    Down { name: &'a str },
+}
+
+impl DockerCall<'_> {
+    /// The call's arguments: the one place the Docker provider's are built.
+    /// The calls of `docker-provider.definition` are these, and a test holds
+    /// the two together.
+    fn args(self) -> Vec<OsString> {
+        match self {
+            DockerCall::Check => vec![CHECK.into()],
+            DockerCall::Up { name, out } => vec![
+                UP.into(),
+                NAME_FLAG.into(),
+                name.into(),
+                OUT_FLAG.into(),
+                out.into(),
+            ],
+            DockerCall::Down { name } => vec![DOWN.into(), NAME_FLAG.into(), name.into()],
+        }
+    }
+}
+
 /// A machine as its provider's `up` named it: the ssh destination
 /// (`user@host`) and the ssh options (`Key=Value`), in order. The harness adds
 /// no option of its own.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// It is the machine provider's answer. `serde_json` prints it as the one
+/// JSON object `up` prints, and the harness reads `up`'s stdout into it. A
+/// value built with [`Machine::new`] or read with `serde` went through the
+/// rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "MachineAnswer")]
 pub struct Machine {
     dest: String,
     ssh_options: Vec<String>,
@@ -358,10 +467,26 @@ impl Machine {
     pub fn ssh_options(&self) -> &[String] {
         &self.ssh_options
     }
+
+    /// The machine `text` names, `up`'s stdout: one JSON object and nothing
+    /// else, with these fields and no other, then the rules of
+    /// [`Machine::new`]. Why it is refused, otherwise.
+    fn read(text: &str) -> Result<Machine, String> {
+        let answer: MachineAnswer = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        Machine::try_from(answer)
+    }
+}
+
+impl TryFrom<MachineAnswer> for Machine {
+    type Error = String;
+
+    fn try_from(a: MachineAnswer) -> Result<Machine, String> {
+        Machine::new(a.dest, a.ssh_options)
+    }
 }
 
 /// A range of TCP ports, each with the same number at both ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Ports {
     pub first: u16,
     pub last: u16,
@@ -370,7 +495,13 @@ pub struct Ports {
 /// A Docker daemon as its provider's `up` named it: the `DOCKER_HOST` that
 /// reaches it, the address a container publishes on, the address this
 /// machine connects to, and the ports a test may publish.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// It is the Docker provider's answer. `serde_json` prints it as the one JSON
+/// object `up` prints, and the harness reads `up`'s stdout into it. A value
+/// built with [`DockerEndpoint::new`] or read with `serde` went through the
+/// rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "DockerAnswer")]
 pub struct DockerEndpoint {
     docker_host: String,
     publish_addr: Ipv4Addr,
@@ -428,8 +559,40 @@ impl DockerEndpoint {
     pub fn ports(&self) -> Ports {
         self.ports
     }
+
+    /// The endpoint `text` names, `up`'s stdout: one JSON object and nothing
+    /// else, with these fields and no other, each address IPv4, then the
+    /// rules of [`DockerEndpoint::new`]. Why it is refused, otherwise.
+    fn read(text: &str) -> Result<DockerEndpoint, String> {
+        let answer: DockerAnswer = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        DockerEndpoint::try_from(answer)
+    }
 }
 
+impl TryFrom<DockerAnswer> for DockerEndpoint {
+    type Error = String;
+
+    fn try_from(a: DockerAnswer) -> Result<DockerEndpoint, String> {
+        let addr = |field: &str, v: &str| match v.parse::<Ipv4Addr>() {
+            Ok(a) => Ok(a),
+            Err(_) => Err(format!("{field} {v:?} is not an IPv4 address")),
+        };
+        let publish = addr("publish_addr", &a.publish_addr)?;
+        let connect = addr("connect_addr", &a.connect_addr)?;
+        DockerEndpoint::new(
+            a.docker_host,
+            publish,
+            connect,
+            Ports {
+                first: a.ports.first,
+                last: a.ports.last,
+            },
+        )
+    }
+}
+
+/// What the harness reads `up`'s stdout into before the rules: the fields of
+/// [`Machine`] as JSON has them, and no other field.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MachineAnswer {
@@ -437,6 +600,8 @@ struct MachineAnswer {
     ssh_options: Vec<String>,
 }
 
+/// The fields of [`DockerEndpoint`] as JSON has them, each address a string,
+/// and no other field.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DockerAnswer {
@@ -460,6 +625,16 @@ pub enum ProviderKind {
     Docker,
 }
 
+impl ProviderKind {
+    /// The hash of this provider's definition.
+    fn definition_hash(self) -> String {
+        match self {
+            ProviderKind::Machine => machine_definition_hash(),
+            ProviderKind::Docker => docker_definition_hash(),
+        }
+    }
+}
+
 impl fmt::Display for ProviderKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -477,6 +652,12 @@ pub enum ProviderError {
     Missing {
         provider: ProviderKind,
         path: PathBuf,
+    },
+    /// The path is a link, and what it points to is not there. One line.
+    DanglingLink {
+        provider: ProviderKind,
+        path: PathBuf,
+        target: PathBuf,
     },
     /// A file is there but could not be started (not executable, say).
     Start {
@@ -502,13 +683,21 @@ pub enum ProviderError {
         tail: String,
         log: PathBuf,
     },
-    /// `up` exited 0 and its stdout was refused.
+    /// `up` or `check` exited 0 and its stdout was refused.
     Answer {
         provider: ProviderKind,
         path: PathBuf,
         call: String,
         why: String,
         text: String,
+    },
+    /// `check` exited 0 and printed the hash of another definition than the
+    /// harness's: the provider was built for another contract.
+    Definition {
+        provider: ProviderKind,
+        path: PathBuf,
+        printed: String,
+        harness: String,
     },
     /// The harness refused the request before calling the provider.
     Request { provider: ProviderKind, why: String },
@@ -522,6 +711,16 @@ impl fmt::Display for ProviderError {
             ProviderError::Missing { provider, path } => {
                 write!(f, "no {provider} at {}", path.display())
             }
+            ProviderError::DanglingLink {
+                provider,
+                path,
+                target,
+            } => write!(
+                f,
+                "{provider} {} is a link to {}, which is not there",
+                path.display(),
+                target.display()
+            ),
             ProviderError::Start {
                 provider,
                 path,
@@ -576,6 +775,16 @@ impl fmt::Display for ProviderError {
                 "{provider} {}: the answer to {call} is refused: {why}; it printed {}",
                 path.display(),
                 quote(text)
+            ),
+            ProviderError::Definition {
+                provider,
+                path,
+                printed,
+                harness,
+            } => write!(
+                f,
+                "{provider} {}: check printed the definition hash {printed}, and the harness's is {harness}: the provider was built for another definition",
+                path.display()
             ),
             ProviderError::Request { provider, why } => {
                 write!(f, "refused before calling the {provider}: {why}")
@@ -633,6 +842,45 @@ fn answer_error(
     }
 }
 
+/// `check` of either provider, and what follows from what it printed. A
+/// `check` that exits non-zero fails by its exit, whatever it printed. On
+/// exit 0, with whitespace around the text not counted: nothing passes, and
+/// nothing is compared; the hash of the provider's definition passes; another
+/// hash is [`ProviderError::Definition`]; anything else is refused as a bad
+/// answer is.
+fn check(providers: &Providers, kind: ProviderKind, log_dir: &Path) -> Result<(), ProviderError> {
+    let args = match kind {
+        ProviderKind::Machine => MachineCall::Check.args(),
+        ProviderKind::Docker => DockerCall::Check.args(),
+    };
+    let text = call(providers, kind, &args, log_dir, &Running::default())?;
+    let printed = text.trim();
+    let harness = kind.definition_hash();
+    if printed.is_empty() || printed == harness {
+        return Ok(());
+    }
+    let path = providers.path(kind);
+    let is_hash = printed.len() == harness.len()
+        && printed
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if is_hash {
+        return Err(ProviderError::Definition {
+            provider: kind,
+            path: path.clone(),
+            printed: printed.to_string(),
+            harness,
+        });
+    }
+    Err(answer_error(
+        kind,
+        path,
+        &args,
+        "check prints nothing, or one line that is the SHA-256 of the provider's definition as 64 lowercase hex digits".to_string(),
+        &text,
+    ))
+}
+
 /// `text` in double quotes with its escapes, cut at [`QUOTE_CHARS`].
 fn quote(text: &str) -> String {
     if text.chars().count() <= QUOTE_CHARS {
@@ -655,14 +903,19 @@ fn call(
     log_dir: &Path,
     running: &Running,
 ) -> Result<String, ProviderError> {
-    let path = match kind {
-        ProviderKind::Machine => &providers.machine,
-        ProviderKind::Docker => &providers.docker,
-    };
+    let path = providers.path(kind);
     if fs::metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
-        return Err(ProviderError::Missing {
-            provider: kind,
-            path: path.clone(),
+        // a link is followed above, so a link whose target is gone lands here
+        return Err(match fs::read_link(path) {
+            Ok(target) => ProviderError::DanglingLink {
+                provider: kind,
+                path: path.clone(),
+                target,
+            },
+            Err(_) => ProviderError::Missing {
+                provider: kind,
+                path: path.clone(),
+            },
         });
     }
     let log = log_dir.join(PROVIDER_LOG);
@@ -1256,6 +1509,128 @@ mod tests {
         );
     }
 
+    /// A link at `<dir>/links/<name>` to `target`.
+    fn link(dir: &Path, name: &str, target: &Path) -> PathBuf {
+        let at = dir.join("links");
+        std::fs::create_dir_all(&at).unwrap();
+        let l = at.join(name);
+        std::os::unix::fs::symlink(target, &l).unwrap();
+        l
+    }
+
+    #[test]
+    fn a_provider_can_be_a_link_to_a_program_kept_elsewhere() {
+        let d = tempfile::tempdir().unwrap();
+        let kept = d.path().join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        let m_real = stub(
+            &kept,
+            "machine",
+            &format!("if [ \"$1\" = up ]; then echo '{GOOD_MACHINE}'; fi"),
+        );
+        let d_real = stub(
+            &kept,
+            "docker",
+            &format!("if [ \"$1\" = up ]; then echo '{GOOD_DOCKER}'; fi"),
+        );
+        let m_link = link(d.path(), "machine-provider", &m_real);
+        let d_link = link(d.path(), "docker-provider", &d_real);
+        let p = Providers::resolve(d.path(), Some(m_link.as_os_str()), Some(d_link.as_os_str()));
+        let out = d.path().join("out");
+        assert_eq!(p.machine_path(), m_link.as_path());
+        assert!(p.machine().is_present());
+        p.machine().check(&out).unwrap();
+        p.machine()
+            .up("case-a", 1, None, &out, &Running::default())
+            .unwrap();
+        p.machine().down("case-a", &out).unwrap();
+        assert_eq!(calls(&m_real).len(), 3);
+        assert!(p.docker().is_present());
+        p.docker().check(&out).unwrap();
+        p.docker().up("case-a", &out, &Running::default()).unwrap();
+        p.docker().down("case-a", &out).unwrap();
+        assert_eq!(calls(&d_real).len(), 3);
+    }
+
+    #[test]
+    fn an_error_through_a_link_names_the_link_and_not_its_target() {
+        let d = tempfile::tempdir().unwrap();
+        let kept = d.path().join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        let real = stub(&kept, "prov", "echo boom >&2; exit 3");
+        let l = link(d.path(), "machine-provider", &real);
+        let p = Providers::resolve(d.path(), Some(l.as_os_str()), Some(l.as_os_str()));
+        for e in [
+            p.machine().check(d.path()).unwrap_err().to_string(),
+            p.docker().check(d.path()).unwrap_err().to_string(),
+        ] {
+            assert!(e.contains(&l.display().to_string()), "{e}");
+            assert!(!e.contains(&real.display().to_string()), "{e}");
+            assert!(e.contains("boom"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_link_whose_target_is_gone_says_so_in_one_line() {
+        let d = tempfile::tempdir().unwrap();
+        let gone = d.path().join("elsewhere/gone");
+        let m = link(d.path(), "machine-provider", &gone);
+        let k = link(d.path(), "docker-provider", &gone);
+        let p = Providers::resolve(d.path(), Some(m.as_os_str()), Some(k.as_os_str()));
+        let out = d.path().join("out");
+        let mut errs = vec![
+            ("machine", m.clone(), p.machine().check(&out).unwrap_err()),
+            (
+                "machine",
+                m.clone(),
+                p.machine()
+                    .up("a", 1, None, &out, &Running::default())
+                    .unwrap_err(),
+            ),
+            (
+                "machine",
+                m.clone(),
+                p.machine().down("a", &out).unwrap_err(),
+            ),
+        ];
+        errs.push(("docker", k.clone(), p.docker().check(&out).unwrap_err()));
+        errs.push((
+            "docker",
+            k.clone(),
+            p.docker().up("a", &out, &Running::default()).unwrap_err(),
+        ));
+        errs.push(("docker", k.clone(), p.docker().down("a", &out).unwrap_err()));
+        for (kind, at, e) in errs {
+            let e = e.to_string();
+            assert!(!e.contains('\n'), "{e}");
+            assert_eq!(
+                e,
+                format!(
+                    "{kind} provider {} is a link to {}, which is not there",
+                    at.display(),
+                    gone.display()
+                )
+            );
+        }
+        assert!(!p.machine().is_present());
+    }
+
+    #[test]
+    fn a_link_holds_what_it_was_made_with_in_the_error() {
+        let d = tempfile::tempdir().unwrap();
+        let l = d.path().join("machine-provider");
+        std::os::unix::fs::symlink("../gone", &l).unwrap();
+        let p = Providers::resolve(d.path(), Some(l.as_os_str()), None);
+        let e = p.machine().check(d.path()).unwrap_err().to_string();
+        assert_eq!(
+            e,
+            format!(
+                "machine provider {} is a link to ../gone, which is not there",
+                l.display()
+            )
+        );
+    }
+
     #[test]
     fn a_provider_that_cannot_be_started_says_so() {
         let d = tempfile::tempdir().unwrap();
@@ -1297,6 +1672,553 @@ mod tests {
             .status()
             .unwrap();
         assert!(!st.success());
+    }
+
+    #[test]
+    fn the_example_docker_provider_runs_through_the_same_code() {
+        let ex = Path::new(env!("CARGO_MANIFEST_DIR")).join("docker-provider.example");
+        let d = tempfile::tempdir().unwrap();
+        let p = Providers::resolve(d.path(), None, Some(ex.as_os_str()));
+        let dp = p.docker();
+        let out = d.path().join("out");
+        dp.check(&out).unwrap();
+        let e = dp.up("case-a", &out, &Running::default()).unwrap();
+        // the daemon the person's docker reaches: DOCKER_HOST, else the socket
+        let want = match std::env::var("DOCKER_HOST") {
+            Ok(v) if !v.is_empty() => v,
+            _ => "unix:///var/run/docker.sock".to_string(),
+        };
+        assert_eq!(e.docker_host(), want);
+        assert_eq!(e.publish_addr(), Ipv4Addr::new(127, 0, 0, 1));
+        assert_eq!(e.connect_addr(), Ipv4Addr::new(127, 0, 0, 1));
+        assert!(e.ports().first <= e.ports().last);
+        dp.down("case-a", &out).unwrap();
+        // with DOCKER_HOST set or unset, up names that daemon
+        for (env, want) in [
+            (Some("tcp://192.0.2.30:2375"), "tcp://192.0.2.30:2375"),
+            (None, "unix:///var/run/docker.sock"),
+        ] {
+            let mut c = std::process::Command::new(&ex);
+            c.args(["up", "--name", "case-a", "--out"]).arg(&out);
+            match env {
+                Some(v) => c.env("DOCKER_HOST", v),
+                None => c.env_remove("DOCKER_HOST"),
+            };
+            let o = c.stdin(std::process::Stdio::null()).output().unwrap();
+            assert!(o.status.success());
+            let text = String::from_utf8(o.stdout).unwrap();
+            assert!(
+                text.contains(&format!("\"docker_host\": \"{want}\"")),
+                "{text}"
+            );
+        }
+        // a call it does not know fails, with a line on stderr
+        let o = std::process::Command::new(&ex)
+            .arg("bogus")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(2));
+        assert!(!o.stderr.is_empty());
+    }
+
+    const BOTH: [ProviderKind; 2] = [ProviderKind::Machine, ProviderKind::Docker];
+    /// A hash that is no definition's.
+    const OTHER_HASH: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn harness_hash(kind: ProviderKind) -> String {
+        match kind {
+            ProviderKind::Machine => machine_definition_hash(),
+            ProviderKind::Docker => docker_definition_hash(),
+        }
+    }
+
+    /// `check` of the `kind` provider, against a stub whose `check` writes a
+    /// line to stderr, prints `printed` and exits with `exit`: the stub's path
+    /// and what the harness made of it. The stub was called once, with `check`.
+    fn check_printing(
+        kind: ProviderKind,
+        printed: &str,
+        exit: u8,
+    ) -> (PathBuf, Result<(), String>) {
+        let d = tempfile::tempdir().unwrap();
+        let text = d.path().join("check-prints");
+        std::fs::write(&text, printed).unwrap();
+        let s = stub(
+            d.path(),
+            "prov",
+            &format!(
+                "if [ \"$1\" = check ]; then echo 'the provider checked itself' >&2; cat '{}'; exit {exit}; fi",
+                text.display()
+            ),
+        );
+        let p = Providers::resolve(d.path(), Some(s.as_os_str()), Some(s.as_os_str()));
+        let log_dir = d.path().join("out");
+        let r = match kind {
+            ProviderKind::Machine => p.machine().check(&log_dir),
+            ProviderKind::Docker => p.docker().check(&log_dir),
+        };
+        assert_eq!(calls(&s), ["[check]"]);
+        (s, r.map_err(|e| e.to_string()))
+    }
+
+    #[test]
+    fn a_definitions_hash_is_the_sha256_of_its_file_as_64_lowercase_hex_digits() {
+        for (file, text, hash) in [
+            (
+                "machine-provider.definition",
+                MACHINE_DEFINITION,
+                machine_definition_hash(),
+            ),
+            (
+                "docker-provider.definition",
+                DOCKER_DEFINITION,
+                docker_definition_hash(),
+            ),
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{file}");
+            assert!(text.ends_with('\n') && !text.contains('\r'), "{file}");
+            // what sha256sum says of the file
+            let o = std::process::Command::new("sha256sum")
+                .arg(&path)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{file}: {o:?}");
+            let said = String::from_utf8(o.stdout).unwrap();
+            assert_eq!(hash, said.split_whitespace().next().unwrap(), "{file}");
+            assert_eq!(hash.len(), 64, "{file}: {hash}");
+            assert!(
+                hash.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "{file}: {hash}"
+            );
+        }
+        assert_ne!(machine_definition_hash(), docker_definition_hash());
+    }
+
+    #[test]
+    fn a_check_that_prints_nothing_passes_with_no_comparison() {
+        for kind in BOTH {
+            for printed in ["", "\n", " \t\n\n"] {
+                let (_, r) = check_printing(kind, printed, 0);
+                assert_eq!(r, Ok(()), "{kind}: {printed:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_check_that_prints_the_harnesss_hash_passes() {
+        for kind in BOTH {
+            let hash = harness_hash(kind);
+            assert_eq!(hash.len(), 64, "{kind}: {hash:?}");
+            for printed in [format!("{hash}\n"), hash.clone()] {
+                let (_, r) = check_printing(kind, &printed, 0);
+                assert_eq!(r, Ok(()), "{kind}: {printed:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_check_that_prints_another_hash_fails_with_the_path_and_both_hashes() {
+        for kind in BOTH {
+            let (path, r) = check_printing(kind, &format!("{OTHER_HASH}\n"), 0);
+            assert_eq!(
+                r.expect_err("another hash"),
+                format!(
+                    "{kind} {}: check printed the definition hash {OTHER_HASH}, and the harness's is {}: the provider was built for another definition",
+                    path.display(),
+                    harness_hash(kind)
+                )
+            );
+        }
+        // the other provider's hash is another hash
+        let (_, r) = check_printing(ProviderKind::Machine, &docker_definition_hash(), 0);
+        let e = r.expect_err("the docker definition's hash");
+        assert!(e.contains("built for another definition"), "{e}");
+    }
+
+    #[test]
+    fn a_check_that_prints_anything_else_is_refused_quoting_it() {
+        for kind in BOTH {
+            let hash = harness_hash(kind);
+            assert_eq!(hash.len(), 64, "{kind}: {hash:?}");
+            for printed in [
+                "ready\n".to_string(),
+                hash.to_uppercase(),
+                format!("{hash}\n{hash}\n"),
+                format!("sha256:{hash}\n"),
+                format!("{hash}  {kind}\n"),
+                hash[..63].to_string(),
+                format!("{hash}0"),
+            ] {
+                let (path, r) = check_printing(kind, &printed, 0);
+                let e = r.expect_err(&printed);
+                assert!(
+                    e.starts_with(&format!(
+                        "{kind} {}: the answer to check is refused: ",
+                        path.display()
+                    )),
+                    "{e}"
+                );
+                assert!(e.ends_with(&format!("; it printed {printed:?}")), "{e}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_check_that_exits_non_zero_fails_by_its_exit_whatever_it_printed() {
+        for kind in BOTH {
+            for printed in [
+                harness_hash(kind),
+                OTHER_HASH.to_string(),
+                "ready".to_string(),
+            ] {
+                let (path, r) = check_printing(kind, &printed, 3);
+                let e = r.expect_err("exit 3");
+                assert!(
+                    e.starts_with(&format!(
+                        "{kind} {}: check failed (exit status: 3)",
+                        path.display()
+                    )),
+                    "{e}"
+                );
+                assert!(e.contains("the provider checked itself"), "{e}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_shell_examples_print_nothing_at_check() {
+        for example in ["machine-provider.example", "docker-provider.example"] {
+            let o = std::process::Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join(example))
+                .arg("check")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{example}: {o:?}");
+            assert!(o.stdout.is_empty(), "{example}: {o:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_built_with_new_and_printed_with_serde_json_is_read_back_equal() {
+        let d = tempfile::tempdir().unwrap();
+        let out = d.path().join("o");
+        let machine = Machine::new(
+            "bot@192.0.2.10",
+            vec!["IdentityFile=/k/key".into(), "IdentitiesOnly=yes".into()],
+        )
+        .unwrap();
+        let text = serde_json::to_string(&machine).unwrap();
+        assert_eq!(
+            text,
+            r#"{"dest":"bot@192.0.2.10","ssh_options":["IdentityFile=/k/key","IdentitiesOnly=yes"]}"#
+        );
+        let endpoint = DockerEndpoint::new(
+            "unix:///run/tp/docker.sock",
+            Ipv4Addr::LOCALHOST,
+            Ipv4Addr::new(192, 0, 2, 20),
+            Ports {
+                first: 42201,
+                last: 42208,
+            },
+        )
+        .unwrap();
+        let docker_text = serde_json::to_string(&endpoint).unwrap();
+        assert_eq!(
+            docker_text,
+            r#"{"docker_host":"unix:///run/tp/docker.sock","publish_addr":"127.0.0.1","connect_addr":"192.0.2.20","ports":{"first":42201,"last":42208}}"#
+        );
+        // a stub provider's up prints the text, on one line or over several
+        for (n, (machine_text, docker_text)) in [
+            (text, docker_text),
+            (
+                serde_json::to_string_pretty(&machine).unwrap(),
+                serde_json::to_string_pretty(&endpoint).unwrap(),
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let p = printing(d.path(), &format!("m{n}"), machine_text);
+            let got = p
+                .machine()
+                .up("case-a", 1, None, &out, &Running::default())
+                .unwrap();
+            assert_eq!(got, machine);
+            let p = printing(d.path(), &format!("dk{n}"), docker_text);
+            let got = p.docker().up("case-a", &out, &Running::default()).unwrap();
+            assert_eq!(got, endpoint);
+        }
+    }
+
+    #[test]
+    fn an_answer_read_with_serde_json_went_through_the_rules() {
+        let m: Machine = serde_json::from_str(GOOD_MACHINE).unwrap();
+        assert_eq!(m.dest(), "bot@192.0.2.10");
+        for bad in [
+            r#"{"dest": "-oProxyCommand=x@h", "ssh_options": []}"#,
+            r#"{"dest": "u@h", "ssh_options": ["Key="]}"#,
+            r#"{"dest": "u@h", "ssh_options": [], "port": 22}"#,
+            r#"{"dest": "u@h"}"#,
+        ] {
+            assert!(serde_json::from_str::<Machine>(bad).is_err(), "{bad}");
+        }
+        let e: DockerEndpoint = serde_json::from_str(GOOD_DOCKER).unwrap();
+        assert_eq!(e.connect_addr(), Ipv4Addr::new(192, 0, 2, 20));
+        for bad in [
+            r#"{"docker_host": "", "publish_addr": "127.0.0.1", "connect_addr": "127.0.0.1", "ports": {"first": 2000, "last": 2001}}"#,
+            r#"{"docker_host": "unix:///s", "publish_addr": "0.0.0.0", "connect_addr": "127.0.0.1", "ports": {"first": 2000, "last": 2001}}"#,
+            r#"{"docker_host": "unix:///s", "publish_addr": "127.0.0.1", "connect_addr": "localhost", "ports": {"first": 2000, "last": 2001}}"#,
+            r#"{"docker_host": "unix:///s", "publish_addr": "127.0.0.1", "connect_addr": "127.0.0.1", "ports": {"first": 80, "last": 2001}}"#,
+            r#"{"docker_host": "unix:///s", "publish_addr": "127.0.0.1", "connect_addr": "127.0.0.1", "ports": {"first": 2000, "last": 2001, "step": 1}}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<DockerEndpoint>(bad).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
+    /// The fields of a JSON text and the JSON type of each, as a definition
+    /// writes them: an object as `{"name": type, ..}` in the text's order, an
+    /// array as `[the type of its items]`.
+    struct Shape(String);
+
+    impl<'de> Deserialize<'de> for Shape {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Shape, D::Error> {
+            struct Types;
+            impl<'de> serde::de::Visitor<'de> for Types {
+                type Value = Shape;
+
+                fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    f.write_str("a string, a number, an array or an object")
+                }
+
+                fn visit_str<E>(self, _: &str) -> Result<Shape, E> {
+                    Ok(Shape("string".to_string()))
+                }
+
+                fn visit_u64<E>(self, _: u64) -> Result<Shape, E> {
+                    Ok(Shape("number".to_string()))
+                }
+
+                fn visit_i64<E>(self, _: i64) -> Result<Shape, E> {
+                    Ok(Shape("number".to_string()))
+                }
+
+                fn visit_f64<E>(self, _: f64) -> Result<Shape, E> {
+                    Ok(Shape("number".to_string()))
+                }
+
+                fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                    self,
+                    mut seq: A,
+                ) -> Result<Shape, A::Error> {
+                    let mut items = Vec::new();
+                    while let Some(Shape(item)) = seq.next_element()? {
+                        items.push(item);
+                    }
+                    items.dedup();
+                    Ok(Shape(format!("[{}]", items.join(", "))))
+                }
+
+                fn visit_map<A: serde::de::MapAccess<'de>>(
+                    self,
+                    mut map: A,
+                ) -> Result<Shape, A::Error> {
+                    let mut fields = Vec::new();
+                    while let Some((name, Shape(value))) = map.next_entry::<String, Shape>()? {
+                        fields.push(format!("{name:?}: {value}"));
+                    }
+                    Ok(Shape(format!("{{{}}}", fields.join(", "))))
+                }
+            }
+            d.deserialize_any(Types)
+        }
+    }
+
+    /// The line of a definition that says what `up` prints, from the answer
+    /// as `serde_json` prints it.
+    fn answer_line<T: serde::Serialize>(answer: &T) -> String {
+        let text = serde_json::to_string(answer).unwrap();
+        let Shape(shape) = serde_json::from_str(&text).unwrap();
+        format!("up prints one JSON object: {shape}")
+    }
+
+    /// The values the definition tests pass, and what a definition calls each.
+    const NAME_VALUE: &str = "a-name";
+    const MEMORY_VALUE: u32 = 3;
+    const DISK_VALUE: u32 = 7;
+    const OUT_VALUE: &str = "/an/out";
+    const PLACEHOLDERS: [(&str, &str); 4] = [
+        (NAME_VALUE, "<name>"),
+        ("3", "<n>"),
+        ("7", "<n>"),
+        (OUT_VALUE, "<dir>"),
+    ];
+
+    /// The line of a definition for one call, from the arguments the harness
+    /// passes with every flag (`all`) and with the optional ones left out
+    /// (`fewest`): the call, then each flag in order with what its value is
+    /// called, a flag that `fewest` lacks in brackets.
+    fn call_line(all: &[OsString], fewest: &[OsString]) -> String {
+        let strings = |args: &[OsString]| -> Vec<String> {
+            args.iter()
+                .map(|a| a.to_str().unwrap().to_string())
+                .collect()
+        };
+        let (all, fewest) = (strings(all), strings(fewest));
+        let mut line = all[0].clone();
+        let mut required = vec![all[0].clone()];
+        for pair in all[1..].chunks(2) {
+            let [flag, value] = pair else {
+                panic!("a flag with no value in {all:?}");
+            };
+            assert!(flag.starts_with("--"), "{flag:?} in {all:?}");
+            let called = PLACEHOLDERS
+                .iter()
+                .find(|(v, _)| v == value)
+                .unwrap_or_else(|| panic!("the value {value:?} in {all:?}"))
+                .1;
+            if fewest.contains(flag) {
+                line.push_str(&format!(" {flag} {called}"));
+                required.extend([flag.clone(), value.clone()]);
+            } else {
+                line.push_str(&format!(" [{flag} {called}]"));
+            }
+        }
+        // with the optional flags left out, the rest keep their order
+        assert_eq!(fewest, required);
+        line
+    }
+
+    /// The lines of a definition that are a call, and the ones that say what
+    /// `up` prints.
+    fn call_and_answer_lines(definition: &str) -> (Vec<&str>, Vec<&str>) {
+        let is_call = |l: &&str| {
+            let mut words = l.split(' ');
+            matches!(words.next(), Some("check" | "up" | "down"))
+                && words
+                    .next()
+                    .is_none_or(|w| w.starts_with("--") || w.starts_with("[--"))
+        };
+        (
+            definition.lines().filter(is_call).collect(),
+            definition
+                .lines()
+                .filter(|l| l.starts_with("up prints "))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_machine_definition_has_the_calls_the_harness_makes_and_the_answer_it_prints() {
+        let lines: Vec<&str> = MACHINE_DEFINITION.lines().collect();
+        assert_eq!(lines[0], format!("telepatch {}", ProviderKind::Machine));
+        let up = |disk_gib| {
+            MachineCall::Up {
+                name: NAME_VALUE,
+                memory_gib: MEMORY_VALUE,
+                disk_gib,
+                out: Path::new(OUT_VALUE),
+            }
+            .args()
+        };
+        let down = MachineCall::Down { name: NAME_VALUE }.args();
+        let check = MachineCall::Check.args();
+        let (calls, answers) = call_and_answer_lines(MACHINE_DEFINITION);
+        assert_eq!(
+            calls,
+            [
+                call_line(&check, &check),
+                call_line(&up(Some(DISK_VALUE)), &up(None)),
+                call_line(&down, &down),
+            ]
+        );
+        // the calls come first, after the name
+        assert_eq!(lines[1..4], calls);
+        let answer = Machine::new("bot@192.0.2.10", vec!["IdentitiesOnly=yes".into()]).unwrap();
+        assert_eq!(answers, [answer_line(&answer)]);
+    }
+
+    #[test]
+    fn the_docker_definition_has_the_calls_the_harness_makes_and_the_answer_it_prints() {
+        let lines: Vec<&str> = DOCKER_DEFINITION.lines().collect();
+        assert_eq!(lines[0], format!("telepatch {}", ProviderKind::Docker));
+        let up = DockerCall::Up {
+            name: NAME_VALUE,
+            out: Path::new(OUT_VALUE),
+        }
+        .args();
+        let down = DockerCall::Down { name: NAME_VALUE }.args();
+        let check = DockerCall::Check.args();
+        let (calls, answers) = call_and_answer_lines(DOCKER_DEFINITION);
+        assert_eq!(
+            calls,
+            [
+                call_line(&check, &check),
+                call_line(&up, &up),
+                call_line(&down, &down),
+            ]
+        );
+        assert_eq!(lines[1..4], calls);
+        let answer = DockerEndpoint::new(
+            "unix:///run/tp/docker.sock",
+            Ipv4Addr::LOCALHOST,
+            Ipv4Addr::LOCALHOST,
+            Ports {
+                first: 42201,
+                last: 42208,
+            },
+        )
+        .unwrap();
+        assert_eq!(answers, [answer_line(&answer)]);
+    }
+
+    #[test]
+    fn the_note_says_what_a_provider_written_in_rust_prints() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let note = std::fs::read_to_string(root.join("docs/execution-model.html")).unwrap();
+        let from = note.find(r#"id="harness""#).unwrap();
+        let harness = &note[from..];
+        let harness = &harness[..harness.find("</section>").unwrap()];
+        for want in [
+            "A provider written in Rust",
+            "<code>serde_json</code>",
+            "<code>Machine::new</code>",
+            "<code>DockerEndpoint::new</code>",
+        ] {
+            assert!(harness.contains(want), "the note lacks {want:?}");
+        }
+        for gone in ["MachineAnswer", "DockerAnswer", "PortsAnswer"] {
+            assert!(!harness.contains(gone), "the note names {gone}");
+        }
+    }
+
+    #[test]
+    fn the_note_names_the_definition_files_and_what_check_may_print() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let note = std::fs::read_to_string(root.join("docs/execution-model.html")).unwrap();
+        let from = note.find(r#"id="harness""#).unwrap();
+        let harness = &note[from..];
+        let harness = &harness[..harness.find("</section>").unwrap()];
+        for want in [
+            "<h3>The definition</h3>",
+            "crates/telepatch-harness/machine-provider.definition",
+            "crates/telepatch-harness/docker-provider.definition",
+            "MACHINE_DEFINITION",
+            "DOCKER_DEFINITION",
+            "64 lowercase hex digits",
+            "the provider was built for another definition",
+        ] {
+            assert!(harness.contains(want), "the note lacks {want:?}");
+        }
+        // the README says nothing of the definition or its hash
+        let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
+        assert!(!readme.contains(".definition"));
     }
 
     #[test]

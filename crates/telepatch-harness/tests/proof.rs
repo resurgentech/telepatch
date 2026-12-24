@@ -226,6 +226,20 @@ fn with_no_machine_provider_the_machine_case_fails_naming_the_path() {
 }
 
 #[test]
+fn with_no_docker_provider_the_docker_case_fails_naming_the_path_and_runs_no_docker() {
+    let (_d, p) = start();
+    docker_stub(&p);
+    let r = run(&p, &["docker"]);
+    assert_eq!(r.code, 1, "{}", r.out);
+    let want = format!(
+        "FAIL docker: no docker provider at {}",
+        p.join("tests/docker-provider").display()
+    );
+    assert!(r.lines().contains(&want.as_str()), "{}", r.out);
+    assert!(calls(&p.join("docker")).is_empty());
+}
+
+#[test]
 fn the_comparison_case_runs_ansible_then_the_site_and_the_verdict_is_same() {
     let (_d, p) = start();
     let provider = p.join("tests/machine-provider");
@@ -280,13 +294,19 @@ fn the_comparison_case_runs_ansible_then_the_site_and_the_verdict_is_same() {
         calls(&p.join("ansible-playbook")),
         vec![ansible.clone(), ansible]
     );
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("proof/ansible")
-        .canonicalize()
-        .unwrap();
-    for pwd in r.read_lines("ansible.pwd") {
+    // Ansible starts in the case's own directory, where the runner wrote the
+    // playbook: the tracked file's text, byte for byte.
+    let dir = case.join("ansible").canonicalize().unwrap();
+    let pwds = r.read_lines("ansible.pwd");
+    assert_eq!(pwds.len(), 2, "{pwds:?}");
+    for pwd in pwds {
         assert_eq!(Path::new(&pwd).canonicalize().unwrap(), dir);
     }
+    let tracked = Path::new(env!("CARGO_MANIFEST_DIR")).join("proof/ansible/site.yml");
+    assert_eq!(
+        std::fs::read(dir.join("site.yml")).unwrap(),
+        std::fs::read(tracked).unwrap()
+    );
     assert_eq!(
         calls(&p.join("site")),
         vec![site_call(&case, 1), site_call(&case, 2)]
@@ -376,15 +396,10 @@ fn the_docker_case_applies_the_playbook_twice_through_docker_exec_and_removes_th
     docker_bed(&p, &sb);
     let r = run(&p, &["docker"]);
     assert_eq!(r.code, 0, "{}", r.out);
-    let source = format!(
-        "docker: the provider at {}",
-        p.join("tests/docker-provider").display()
-    );
     assert_eq!(
         r.lines(),
         vec![
             "start docker",
-            source.as_str(),
             "the first apply changed 1",
             "the second apply changed nothing",
             "PASS docker",
@@ -402,6 +417,24 @@ fn the_docker_case_applies_the_playbook_twice_through_docker_exec_and_removes_th
             "docker rm",
             "down",
         ])
+    );
+    // the daemon is the run's, not the case's: its name, and its directory
+    let daemon = format!("{}-docker", r.label());
+    let daemon_dir = p.join("target/harness").join(r.label()).join("_docker");
+    assert_eq!(
+        calls(&p.join("tests/docker-provider")),
+        vec![
+            "[check]".to_string(),
+            format!("[up][--name][{daemon}][--out][{}]", daemon_dir.display()),
+            format!("[down][--name][{daemon}]"),
+        ]
+    );
+    assert!(daemon_dir.join("provider.log").is_file());
+    assert!(!r.case_dir("docker").join("provider.log").exists());
+    // its down came after the case's result and before the run's last line
+    assert_eq!(
+        r.read_lines("runner.at-down").last().map(String::as_str),
+        Some("PASS docker")
     );
     let docker = calls(&p.join("docker"));
     let name = docker[0]
@@ -490,6 +523,17 @@ fn the_example_site_plans_one_package_op_for_ubuntu_2404() {
     );
     assert!(text.contains(&format!("tp_want=('{pkg}')")), "{text}");
     assert!(!text.contains("warning:"), "{text}");
+}
+
+#[test]
+fn no_path_of_the_build_machine_is_compiled_into_the_runner() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin");
+    let word = ["CARGO", "MANIFEST", "DIR"].join("_");
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains(&word), "{} names {word}", path.display());
+    }
 }
 
 #[test]

@@ -1,26 +1,34 @@
-//! Docker for a case: the daemon the Docker provider brings up, or local
-//! Docker when there is no file at the provider's path.
+//! Docker for a run: the one daemon the Docker provider brings up, and no
+//! other.
 //!
-//! The source is decided at a run's first ask, and the run says which in one
-//! line before anything is started. A provider that is in place and fails, at
-//! `check` or at `up`, fails the case: local Docker is not tried. The harness
-//! checks nothing about the daemon, labels nothing and has no flag that
-//! allows or forbids local Docker; where Docker work runs is decided by
-//! whoever puts the provider in place.
+//! All Docker cases of a run share one daemon. The provider is called at the
+//! run's first ask: `check`, then `up --name <label>-docker --out
+//! <start>/target/harness/<label>/_docker`. Every later ask, in that case or a
+//! later one, gets the same [`Docker`], and the provider is not called. Its
+//! `down` comes once, when the run ends.
+//!
+//! With nothing at the provider's path a case that asks for Docker fails with
+//! one line that names the path, and no `docker` command is run. A provider
+//! that is in place and fails, at `check` or at `up`, fails the case that
+//! asked; each later case that asks fails with the same reason, and the
+//! provider is not called again. The harness checks nothing about the daemon
+//! and labels nothing; whether the daemon is on this machine is the
+//! provider's business.
 //!
 //! Every `docker` command the harness runs is given the endpoint on its
-//! environment ([`Docker::set_env`]), and a case puts it on a process of its
-//! own the same way. A container is started one way only, `docker run -d --rm
-//! --name <name> <image> sleep infinity`, and removed with `docker rm -f`
-//! when the case ends.
+//! environment ([`Docker::set_env`]): `DOCKER_HOST` from the provider's
+//! answer, and `DOCKER_CONTEXT` removed. The runner's own two variables are
+//! never used. A case puts the endpoint on a process of its own the same way.
+//! A container is started one way only, `docker run -d --rm --name <name>
+//! <image> sleep infinity`, and removed with `docker rm -f` when the case
+//! ends.
 
-use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
-use crate::cleanup::Cleanup;
+use crate::cleanup::{Cleanup, DownErrors};
 use crate::provider::{DockerEndpoint, DockerProvider, ProviderError, Providers};
 
 const HOST_ENV: &str = "DOCKER_HOST";
@@ -28,71 +36,28 @@ const CONTEXT_ENV: &str = "DOCKER_CONTEXT";
 /// A failed command's error carries at most this many of the last stderr lines.
 const TAIL_LINES: usize = 10;
 
-/// The Docker a case got: the endpoint a provider's `up` named, or local
-/// Docker.
+/// The Docker a case got: the endpoint the provider's `up` named for the run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Docker {
-    via: Via,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Via {
-    Provider(DockerEndpoint),
-    /// The runner's own `DOCKER_HOST` and `DOCKER_CONTEXT`, as they were at the
-    /// run's first ask; `None` for a variable that was not set.
-    Local {
-        host: Option<OsString>,
-        context: Option<OsString>,
-    },
+    endpoint: DockerEndpoint,
 }
 
 impl Docker {
-    /// Local Docker as a `docker` command with this `DOCKER_HOST` and
-    /// `DOCKER_CONTEXT` reaches it.
-    pub(crate) fn local(host: Option<OsString>, context: Option<OsString>) -> Docker {
-        Docker {
-            via: Via::Local { host, context },
-        }
-    }
-
-    /// Local Docker as this process's `docker` command reaches it.
-    fn local_from_env() -> Docker {
-        Docker::local(std::env::var_os(HOST_ENV), std::env::var_os(CONTEXT_ENV))
-    }
-
     pub(crate) fn provided(endpoint: DockerEndpoint) -> Docker {
-        Docker {
-            via: Via::Provider(endpoint),
-        }
+        Docker { endpoint }
     }
 
-    /// The provider's endpoint; `None` for local Docker, for which nothing
-    /// names a publish address, a connect address or ports.
-    pub fn endpoint(&self) -> Option<&DockerEndpoint> {
-        match &self.via {
-            Via::Provider(e) => Some(e),
-            Via::Local { .. } => None,
-        }
+    /// The provider's endpoint.
+    pub fn endpoint(&self) -> &DockerEndpoint {
+        &self.endpoint
     }
 
-    pub fn is_local(&self) -> bool {
-        matches!(self.via, Via::Local { .. })
-    }
-
-    /// Puts the endpoint on `cmd`'s environment. For a provider's endpoint,
-    /// `DOCKER_HOST` is its `docker_host` and `DOCKER_CONTEXT` is removed. For local
-    /// Docker, each of the two is set to the runner's own value, or removed
-    /// when the runner had none, so the command reaches the daemon the
-    /// person's `docker` reaches: their `DOCKER_HOST`, their context, or the
-    /// default socket.
+    /// Puts the endpoint on `cmd`'s environment: `DOCKER_HOST` is the
+    /// provider's `docker_host` and `DOCKER_CONTEXT` is removed, whatever
+    /// the runner's own variables are.
     pub fn set_env<'c>(&self, cmd: &'c mut Command) -> &'c mut Command {
-        match &self.via {
-            Via::Provider(e) => cmd.env(HOST_ENV, e.docker_host()).env_remove(CONTEXT_ENV),
-            Via::Local { host, context } => {
-                set_or_remove(cmd, HOST_ENV, host.as_deref());
-                set_or_remove(cmd, CONTEXT_ENV, context.as_deref())
-            }
-        }
+        cmd.env(HOST_ENV, self.endpoint.docker_host())
+            .env_remove(CONTEXT_ENV)
     }
 
     /// Runs `docker <args>` with the endpoint, stdin from /dev/null, and
@@ -119,13 +84,6 @@ impl Docker {
     }
 }
 
-fn set_or_remove<'c>(cmd: &'c mut Command, key: &str, value: Option<&OsStr>) -> &'c mut Command {
-    match value {
-        Some(v) => cmd.env(key, v),
-        None => cmd.env_remove(key),
-    }
-}
-
 /// A container a case started through its context. It is removed when the
 /// case ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,11 +97,15 @@ impl Container {
     }
 }
 
-/// Why a container could not be started or removed.
+/// Why a case could not get Docker, or a container could not be started or
+/// removed.
 #[derive(Debug)]
 pub enum DockerError {
-    /// The case could not get its Docker.
+    /// The provider failed when this case asked for the run's Docker.
     Provider(ProviderError),
+    /// The provider failed when an earlier case asked, and was not called
+    /// again; `why` is what that case was told.
+    Earlier { why: String },
     /// The harness refused the request before running `docker`.
     Request { why: String },
     /// `docker` could not be started.
@@ -160,6 +122,7 @@ impl fmt::Display for DockerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DockerError::Provider(e) => write!(f, "{e}"),
+            DockerError::Earlier { why } => write!(f, "{why}"),
             DockerError::Request { why } => write!(f, "refused before running docker: {why}"),
             DockerError::Start { call, error } => {
                 write!(f, "{call}: cannot start docker: {error}")
@@ -188,78 +151,73 @@ impl From<ProviderError> for DockerError {
     }
 }
 
-/// Which Docker a run uses, decided at its first ask, and whether the
-/// provider's `check` passed in the run.
-#[derive(Debug, Default)]
+/// The Docker of a run: the one daemon its cases share.
 pub(crate) struct DockerRun {
-    source: Option<Source>,
-    checked: bool,
+    /// The daemon's name, `<label>-docker`. A machine's name ends in the
+    /// label, so the two never meet.
+    name: String,
+    /// The daemon's directory, `_docker` in the run's: its `--out`, and where
+    /// the provider's calls are logged. A case name starts with a letter or a
+    /// digit, so no case's directory is this one.
+    dir: PathBuf,
+    /// The daemon's own record. The record of the cases' machines is finished
+    /// when each case ends; this one when the run ends.
+    record: Cleanup,
+    /// What the run's one ask of the provider got: the Docker, or why there
+    /// is none. Nothing until a case asks.
+    asked: Option<Result<Docker, String>>,
 }
 
-#[derive(Debug, Clone)]
-enum Source {
-    Provider,
-    Local(Docker),
-}
-
-/// The line a run prints at its first ask: the provider's path, or that no
-/// provider was found there.
-pub(crate) fn source_line(provider: &Path, present: bool) -> String {
-    if present {
-        format!("docker: the provider at {}", provider.display())
-    } else {
-        format!(
-            "docker: local, as the docker command reaches it (no provider at {})",
-            provider.display()
-        )
+impl DockerRun {
+    /// For the run `label`, whose files are under `base`. Nothing is called
+    /// and no directory is made.
+    pub(crate) fn new(label: &str, base: &Path) -> DockerRun {
+        DockerRun {
+            name: format!("{label}-docker"),
+            dir: base.join("_docker"),
+            record: Cleanup::new(),
+            asked: None,
+        }
     }
-}
 
-/// Whether anything is at the provider's path. Only a path where nothing is
-/// found means local Docker; anything else there, a dangling link or a file
-/// that cannot be read, is a provider, whose call then fails.
-fn present(path: &Path) -> bool {
-    !matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
-}
+    /// The run's Docker. The first ask calls the provider: `check`, then `up
+    /// --name <label>-docker --out <dir>` through the record. Every later ask
+    /// gets what the first got, the same Docker or the same reason, and the
+    /// provider is not called. With nothing at the provider's path the reason
+    /// is `no docker provider at <path>`, and no `docker` command is run.
+    pub(crate) fn ask(&mut self, providers: &Providers) -> Result<Docker, DockerError> {
+        match &self.asked {
+            Some(Ok(d)) => return Ok(d.clone()),
+            Some(Err(why)) => return Err(DockerError::Earlier { why: why.clone() }),
+            None => {}
+        }
+        let got = self.bring_up(providers);
+        self.asked = Some(match &got {
+            Ok(d) => Ok(d.clone()),
+            Err(e) => Err(e.to_string()),
+        });
+        got.map_err(DockerError::Provider)
+    }
 
-/// The Docker of a case: at the run's first ask the source is decided and
-/// its line said. With a provider, its `check` runs unless it already passed
-/// in the run, then `up --name <name> --out <dir>` through the record.
-pub(crate) fn ask(
-    run: &mut DockerRun,
-    providers: &Providers,
-    cleanup: &Cleanup,
-    name: &str,
-    dir: &Path,
-    say: &mut dyn FnMut(&str),
-) -> Result<Docker, ProviderError> {
-    let provider = providers.docker();
-    let source = match &run.source {
-        Some(s) => s.clone(),
-        None => {
-            let here = present(provider.path());
-            say(&source_line(provider.path(), here));
-            let s = if here {
-                Source::Provider
-            } else {
-                Source::Local(Docker::local_from_env())
-            };
-            run.source = Some(s.clone());
-            s
-        }
-    };
-    match source {
-        Source::Local(d) => Ok(d),
-        Source::Provider => {
-            DockerProvider::check_request(name)?;
-            if !run.checked {
-                provider.check(dir)?;
-                run.checked = true;
-            }
-            cleanup
-                .docker_up(&provider, name, dir)
-                .map(Docker::provided)
-        }
+    fn bring_up(&self, providers: &Providers) -> Result<Docker, ProviderError> {
+        let provider = providers.docker();
+        DockerProvider::check_request(&self.name)?;
+        provider.check(&self.dir)?;
+        self.record
+            .docker_up(&provider, &self.name, &self.dir)
+            .map(Docker::provided)
+    }
+
+    /// The run's Docker, if a case asked for it and got it.
+    pub(crate) fn docker(&self) -> Option<&Docker> {
+        self.asked.as_ref()?.as_ref().ok()
+    }
+
+    /// Takes the daemon down when the run ends: one `down` if its `up` was
+    /// started, whether or not the `up` succeeded, and none otherwise. A
+    /// `down` that failed is not tried again.
+    pub(crate) fn finish(&self) -> Result<(), DownErrors> {
+        self.record.finish()
     }
 }
 
@@ -329,7 +287,10 @@ mod tests {
         )
         .unwrap();
         let d = Docker::provided(e.clone());
+        // the runner's own values on the command are replaced or removed
         let mut cmd = Command::new("docker");
+        cmd.env(HOST_ENV, "tcp://192.0.2.99:2375")
+            .env(CONTEXT_ENV, "example");
         d.set_env(&mut cmd);
         assert_eq!(
             envs(&cmd),
@@ -341,58 +302,7 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(d.endpoint(), Some(&e));
-        assert!(!d.is_local());
-    }
-
-    #[test]
-    fn local_docker_is_the_runners_own_variables_each_set_or_removed() {
-        let mut cmd = Command::new("docker");
-        cmd.env(HOST_ENV, "tcp://192.0.2.99:2375");
-        Docker::local(None, Some("example".into())).set_env(&mut cmd);
-        assert_eq!(
-            envs(&cmd),
-            vec![
-                (CONTEXT_ENV.to_string(), Some("example".to_string())),
-                (HOST_ENV.to_string(), None),
-            ]
-        );
-        let d = Docker::local(Some("tcp://192.0.2.30:2375".into()), None);
-        let mut cmd = Command::new("docker");
-        d.set_env(&mut cmd);
-        assert_eq!(
-            envs(&cmd),
-            vec![
-                (CONTEXT_ENV.to_string(), None),
-                (
-                    HOST_ENV.to_string(),
-                    Some("tcp://192.0.2.30:2375".to_string())
-                ),
-            ]
-        );
-        assert!(d.is_local() && d.endpoint().is_none());
-    }
-
-    #[test]
-    fn the_line_names_the_absolute_path_for_both_sources() {
-        let p = Path::new("/start/tests/docker-provider");
-        assert_eq!(
-            source_line(p, true),
-            "docker: the provider at /start/tests/docker-provider"
-        );
-        assert_eq!(
-            source_line(p, false),
-            "docker: local, as the docker command reaches it (no provider at /start/tests/docker-provider)"
-        );
-    }
-
-    #[test]
-    fn a_dangling_link_at_the_path_is_a_provider_not_local_docker() {
-        let d = tempfile::tempdir().unwrap();
-        let p = d.path().join("docker-provider");
-        assert!(!present(&p));
-        std::os::unix::fs::symlink(d.path().join("gone"), &p).unwrap();
-        assert!(present(&p));
+        assert_eq!(d.endpoint(), &e);
     }
 
     #[test]
