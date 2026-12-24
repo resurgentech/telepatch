@@ -43,7 +43,9 @@ classify-corpus:
 # named docker_<name> runs in containers on the daemon of the Docker provider
 # at tests/docker-provider in this directory (ignored by git). All Docker
 # cases of a run share that one daemon, and with no provider each fails with
-# one line that names the path. The daemon pulls the images, most cases need
+# one line that names the path. A case named machine_<name> runs the fixture
+# site against a machine of its own, 1 GiB, from the machine provider at
+# tests/machine-provider, and fails the same way with none. The daemon pulls the images, most cases need
 # the network in their container (apt, dnf), the ssh cases need ssh and
 # ssh-keygen here, the OpenBao case needs bao here, which it copies into its
 # container, and the os case reads ../docker_images/docker-bake.hcl.
