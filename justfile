@@ -48,11 +48,16 @@ classify-corpus:
 # ssh-keygen here, the OpenBao case needs bao here, which it copies into its
 # container, and the os case reads ../docker_images/docker-bake.hcl.
 # It builds first and starts the built binary, never cargo run: a process
-# cargo starts carries TP_SANDBOX_REQUIRED=1 (.cargo/config.toml). A run's
-# files are under target/harness/.
+# cargo starts carries TP_SANDBOX_REQUIRED=1 (.cargo/config.toml). It also
+# builds the runner's fixture site, live-site, for x86_64-unknown-linux-musl
+# and copies it beside the runner, over the one a plain cargo build leaves
+# there: one of its playbooks is for a run on the machine itself, so the
+# binary is static. A run's files are under target/harness/.
 [positional-arguments]
 test-live *name:
     cargo build -q -p telepatch-live --bin live
+    cargo build -q --release --target x86_64-unknown-linux-musl -p telepatch-live --bin live-site
+    install -m 755 target/x86_64-unknown-linux-musl/release/live-site target/debug/live-site
     target/debug/live "$@"
 
 # Not a gate. Refreshes crates/telepatch/tests/fixtures/os-release/<distro>
@@ -171,21 +176,22 @@ prove-docker:
     cargo build -q -p telepatch-harness --bin harness-proof
     target/debug/harness-proof docker
 
-# Not a gate, and it starts nothing. Builds the live runner, the proof runner
-# and the proof's site for x86_64-unknown-linux-musl, fails unless all three
-# are static, and copies them to tmp/live/ (ignored by git) as live,
-# harness-proof and examples/proof-site, where the proof runner looks for its
-# site: binaries that start on a machine that did not build them. A run is
-# then tmp/live/live <name> or tmp/live/harness-proof <case>, from the
+# Not a gate, and it starts nothing. Builds the live runner, its fixture
+# site, the proof runner and the proof's site for x86_64-unknown-linux-musl,
+# fails unless all four are static, and copies them to tmp/live/ (ignored by
+# git) as live, live-site beside it, where the live runner looks for its
+# site, harness-proof and examples/proof-site, where the proof runner looks
+# for its own: binaries that start on a machine that did not build them. A
+# run is then tmp/live/live <name> or tmp/live/harness-proof <case>, from the
 # directory that holds the providers.
 live-bin:
     #!/usr/bin/env bash
     set -euo pipefail
     target=x86_64-unknown-linux-musl
     cargo build --release --target "$target" -p telepatch-harness --bin harness-proof --example proof-site
-    cargo build --release --target "$target" -p telepatch-live --bin live
+    cargo build --release --target "$target" -p telepatch-live --bin live --bin live-site
     mkdir -p tmp/live/examples
-    for f in harness-proof examples/proof-site live; do
+    for f in harness-proof examples/proof-site live live-site; do
         install -m 755 "target/$target/release/$f" "tmp/live/$f"
         desc=$(file -b "tmp/live/$f")
         ldd_out=$(ldd "tmp/live/$f" 2>&1 || true)

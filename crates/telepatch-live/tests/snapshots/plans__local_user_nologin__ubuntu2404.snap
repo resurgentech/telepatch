@@ -1,0 +1,41 @@
+---
+source: crates/telepatch-live/tests/plans.rs
+expression: text
+---
+host ubuntu2404 (os: Debian/Ubuntu 24.04)
+blocking reads: 0
+shell helpers: undo fe76955f
+
+window 1 (final)
+role (none)
+  #0 file as login:tpnologin reads [] writes [file:~/file-marker] post [file:~/file-marker=Exists(true)]
+      | [ "${__tp_hv-}" = fe76955f7a14ddf7 ] && declare -F tp_save >/dev/null || { echo "telepatch: shell helpers missing or stale (want fe76955f7a14ddf7)" >&2; exit 125; }
+      | rc=0; changed=0
+      | tp_p=~/'file-marker'
+      | tp_was "$tp_p"
+      | if [ -d "$tp_p" ]; then echo "telepatch: $tp_p is a directory" >&2; rc=1; fi
+      | tp_b='d3JpdHRlbiBieSB0aGUgZmlsZSBvcAo='
+      | if [ "$rc" -eq 0 ] && ! { [ -f "$tp_p" ] && [ "$(printf %s "$tp_b" | base64 -d | sha256sum | cut -d' ' -f1)" = "$(sha256sum < "$tp_p" | cut -d' ' -f1)" ]; }; then
+      |   if [ -e "$tp_p" ] || [ -L "$tp_p" ]; then tp_save "$tp_p" || rc=1; fi
+      |   if [ "$rc" -eq 0 ]; then tp_t=$(mktemp "$tp_p.tpXXXXXX") || rc=$?; fi
+      |   if [ "$rc" -eq 0 ]; then
+      |     if printf %s "$tp_b" | base64 -d > "$tp_t"; then
+      |       if [ -e "$tp_p" ]; then
+      |         chmod --reference="$tp_p" "$tp_t"; chown --reference="$tp_p" "$tp_t" 2>/dev/null
+      |       else
+      |         chmod 644 "$tp_t"
+      |       fi
+      |       mv -f "$tp_t" "$tp_p"; rc=$?
+      |     else
+      |       rc=$?
+      |     fi
+      |     if [ "$rc" -eq 0 ]; then changed=1; else rm -f "$tp_t"; fi
+      |   fi
+      | fi
+  #1 sh as login:tpnologin reads [] writes [*]
+      | rc=0; changed=0; skipped=0
+      | id -un > "$HOME/marker"
+      | rc=$?
+      | if [ "$rc" -eq 0 ]; then changed=1; fi
+
+warning: sh! in a role body at telepatch-live/src/site/local_user.rs:48

@@ -1,6 +1,7 @@
 //! The runner's cases are a committed list: `tests/cases.txt` holds every
-//! name, in the order `live --list` prints them. A case that is added, lost
-//! or renamed fails here, and listing starts no case and no `docker`.
+//! name, in the order `live --list` prints them: the Docker cases, then the
+//! machine cases. A case that is added, lost or renamed fails here, and
+//! listing starts no case, no `docker` and no provider.
 
 mod support;
 
@@ -48,17 +49,35 @@ fn list_prints_the_committed_names_in_their_order_and_starts_nothing() {
 }
 
 #[test]
-fn the_list_has_45_names_and_the_openbao_case_is_one_of_them() {
+fn the_list_has_49_names_and_the_openbao_and_services_cases_are_two_of_them() {
     let names: Vec<&str> = CASES.lines().collect();
-    assert_eq!(names.len(), 45, "{names:#?}");
+    assert_eq!(names.len(), 49, "{names:#?}");
     assert!(names.contains(&"docker_openbao_v1_and_v2_from_a_dev_server"));
+    assert!(names.contains(&"machine_services"));
 }
 
 #[test]
 fn every_name_in_the_list_is_there_once_and_says_what_the_case_needs() {
     let names: Vec<&str> = CASES.lines().collect();
     for (i, n) in names.iter().enumerate() {
-        assert!(n.starts_with("docker_"), "{n} does not start with docker_");
+        assert!(
+            n.starts_with("docker_") || n.starts_with("machine_"),
+            "{n} starts with neither docker_ nor machine_"
+        );
         assert!(!names[..i].contains(n), "{n} is in the list twice");
     }
+}
+
+#[test]
+fn the_docker_cases_come_first_and_the_machine_cases_after_them() {
+    let names: Vec<&str> = CASES.lines().collect();
+    let first_machine = names
+        .iter()
+        .position(|n| n.starts_with("machine_"))
+        .expect("the list has a machine case");
+    let late: Vec<&&str> = names[first_machine..]
+        .iter()
+        .filter(|n| !n.starts_with("machine_"))
+        .collect();
+    assert!(late.is_empty(), "after the first machine case: {late:?}");
 }

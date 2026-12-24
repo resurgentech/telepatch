@@ -2,7 +2,8 @@
 //! on PATH, with the provider's options and none of its own. The calls run in
 //! a child process whose PATH starts with a directory holding a stub `ssh`;
 //! the stub logs its arguments and its stdin, and prints and exits as the
-//! files beside it say.
+//! files beside it say. One test of `put` has stubs that run the remote
+//! command instead, so the file lands in a directory of the test's.
 
 mod support;
 
@@ -186,6 +187,248 @@ fn an_ssh_that_cannot_be_started_is_an_error() {
     // PATH is this empty directory alone: there is no ssh on it.
     let d = tempfile::tempdir().unwrap();
     in_child(d.path(), "child_no_ssh", true);
+}
+
+/// The remote command of `put` for `remote` and `mode`, as ssh gets it in one
+/// argument.
+fn put_command(remote: &str, mode: &str) -> String {
+    format!(
+        r#"sudo -n sh -c 'if [ -d "$1" ]; then echo "$1 is a directory" >&2; exit 1; fi; t=$(mktemp -- "$1.putXXXXXX") || exit 1; if cat > "$t" && chown -- 0:0 "$t" && chmod -- "$2" "$t" && mv -f -- "$t" "$1"; then exit 0; fi; rm -f -- "$t"; exit 1' sh {remote} {mode}"#
+    )
+}
+
+/// The lines of `e` that start with `far line`, trimmed.
+fn far_lines(e: &str) -> Vec<&str> {
+    e.lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("far line"))
+        .collect()
+}
+
+#[test]
+#[ignore = "a child process of put_sends_the_file_on_stdin_and_names_the_path_and_the_mode"]
+fn child_put() {
+    let Some(d) = child_dir() else {
+        return;
+    };
+    let s = d.join("ssh");
+    // Every byte value, NUL and bytes that are no UTF-8 among them, and more
+    // of it than a pipe holds, while ssh also prints a lot.
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(4 << 20).collect();
+    let local = d.join("local.bin");
+    std::fs::write(&local, &bytes).unwrap();
+    std::fs::write(d.join("ssh.out"), "y".repeat(1 << 20)).unwrap();
+    machine(&["IdentitiesOnly=yes"])
+        .put(&local, "/usr/local/bin/site", 0o755)
+        .unwrap();
+    assert_eq!(
+        calls(&s),
+        vec![format!(
+            "[-T][-o][IdentitiesOnly=yes][bot@192.0.2.10][{}]",
+            put_command("/usr/local/bin/site", "0755")
+        )]
+    );
+    let got = std::fs::read(d.join("ssh.stdin")).unwrap();
+    assert!(
+        got == bytes,
+        "the file arrived changed: {} bytes of {}",
+        got.len(),
+        bytes.len()
+    );
+    std::fs::remove_file(d.join("ssh.out")).unwrap();
+
+    machine(&[]).put(&local, "etc/app.conf", 0o600).unwrap();
+    assert_eq!(
+        calls(&s)[1],
+        format!(
+            "[-T][bot@192.0.2.10][{}]",
+            put_command("etc/app.conf", "0600")
+        )
+    );
+
+    // A path the remote shell would split or read is refused, and ssh is
+    // not started.
+    for bad in ["two words", "it's", "a;b", "$HOME", "/tmp/a\nb", ""] {
+        let e = machine(&[])
+            .put(&local, bad, 0o644)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("bot@192.0.2.10"), "{e}");
+        assert!(e.contains(&format!("{bad:?}")), "{e}");
+        assert!(!e.contains('\n'), "{e}");
+    }
+    assert_eq!(calls(&s).len(), 2);
+
+    // A local file that cannot be read, and a directory, are refused by
+    // name, and ssh is not started.
+    let missing = d.join("no-such-file");
+    let e = machine(&[])
+        .put(&missing, "/usr/local/bin/site", 0o755)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains(missing.to_str().unwrap()), "{e}");
+    let e = machine(&[])
+        .put(&d, "/usr/local/bin/site", 0o755)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains(d.to_str().unwrap()), "{e}");
+    assert!(e.contains("directory"), "{e}");
+    assert_eq!(calls(&s).len(), 2);
+
+    // A remote side that exits non-zero is an error with the end of its
+    // stderr: the last ten lines.
+    let err: String = (1..=15).map(|n| format!("far line {n}\n")).collect();
+    std::fs::write(d.join("ssh.err"), err).unwrap();
+    std::fs::write(d.join("ssh.exit"), "3").unwrap();
+    let e = machine(&[])
+        .put(&local, "/usr/local/bin/site", 0o755)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("bot@192.0.2.10"), "{e}");
+    assert!(e.contains("/usr/local/bin/site"), "{e}");
+    assert!(e.contains("exit status: 3"), "{e}");
+    let want: Vec<String> = (6..=15).map(|n| format!("far line {n}")).collect();
+    assert_eq!(far_lines(&e), want, "{e}");
+
+    std::fs::remove_file(d.join("ssh.err")).unwrap();
+    let e = machine(&[])
+        .put(&local, "/usr/local/bin/site", 0o755)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("exit status: 3"), "{e}");
+    assert!(e.contains("nothing to stderr"), "{e}");
+    assert!(!e.contains('\n'), "{e}");
+    assert_eq!(calls(&s).len(), 4);
+}
+
+#[test]
+fn put_sends_the_file_on_stdin_and_names_the_path_and_the_mode() {
+    let d = tempfile::tempdir().unwrap();
+    ssh_stub(d.path());
+    in_child(d.path(), "child_put", false);
+}
+
+/// Stubs in `<dir>` that stand in for the far side. `ssh` runs its last
+/// argument as the machine's login shell would, `sh -c <command>`, with its
+/// own stdin. `sudo` takes `-n` and runs the rest as whoever runs the test.
+/// `chown` changes nothing. Each logs its calls.
+fn far_side_stubs(dir: &Path) {
+    stub(
+        dir,
+        "ssh",
+        "for a in \"$@\"; do remote=$a; done\nsh -c \"$remote\"",
+    );
+    stub(
+        dir,
+        "sudo",
+        "if [ \"$1\" != -n ]; then echo 'stub sudo: no -n' >&2; exit 97; fi\nshift\nexec \"$@\"",
+    );
+    stub(dir, "chown", "exit 0");
+}
+
+/// The names in `dir`, sorted.
+fn names(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    v.sort();
+    v
+}
+
+fn mode_of(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).unwrap().permissions().mode() & 0o7777
+}
+
+#[test]
+#[ignore = "a child process of put_leaves_the_file_at_the_path_with_its_mode"]
+fn child_put_far_side() {
+    let Some(d) = child_dir() else {
+        return;
+    };
+    let far = d.join("far");
+    std::fs::create_dir(&far).unwrap();
+    let remote = far.join("site");
+    let remote_s = remote.to_str().unwrap();
+    let local = d.join("local.bin");
+    let bytes = b"\x00\xff\xfe\x80 a site binary\r\n\x00".repeat(50_000);
+    std::fs::write(&local, &bytes).unwrap();
+
+    machine(&[]).put(&local, remote_s, 0o750).unwrap();
+    assert!(
+        std::fs::read(&remote).unwrap() == bytes,
+        "the file arrived changed"
+    );
+    assert_eq!(mode_of(&remote), 0o750);
+    // Root's ownership is asked for the file that is then moved into place,
+    // and nothing else is left beside it.
+    let chown = calls(&d.join("chown"));
+    assert_eq!(chown.len(), 1, "{chown:?}");
+    assert!(
+        chown[0].starts_with(&format!("[--][0:0][{remote_s}.put")),
+        "{chown:?}"
+    );
+    assert_eq!(names(&far), ["site"]);
+
+    // Over a file that is there: its bytes and its mode are replaced.
+    std::fs::write(&local, b"second\x00\xff").unwrap();
+    machine(&[]).put(&local, remote_s, 0o600).unwrap();
+    assert_eq!(std::fs::read(&remote).unwrap(), b"second\x00\xff");
+    assert_eq!(mode_of(&remote), 0o600);
+    assert_eq!(names(&far), ["site"]);
+
+    // A path that is a directory is not written into.
+    let e = machine(&[])
+        .put(&local, far.to_str().unwrap(), 0o644)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("is a directory"), "{e}");
+    assert_eq!(names(&far), ["site"]);
+
+    // A directory that is not there: the far side's own words come back.
+    let e = machine(&[])
+        .put(&local, far.join("none/site").to_str().unwrap(), 0o644)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("the end of its stderr"), "{e}");
+    assert!(e.contains("none/site"), "{e}");
+
+    // A mode chmod refuses: an error, and no file is left behind.
+    let e = machine(&[])
+        .put(&local, far.join("other").to_str().unwrap(), 0o100644)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("100644"), "{e}");
+    assert_eq!(names(&far), ["site"]);
+    assert_eq!(std::fs::read(&remote).unwrap(), b"second\x00\xff");
+}
+
+#[test]
+fn put_leaves_the_file_at_the_path_with_its_mode() {
+    let d = tempfile::tempdir().unwrap();
+    far_side_stubs(d.path());
+    in_child(d.path(), "child_put_far_side", false);
+}
+
+#[test]
+fn the_note_says_how_a_case_reaches_its_machine() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let note = std::fs::read_to_string(root.join("docs/execution-model.html")).unwrap();
+    let from = note.find(r#"id="harness""#).unwrap();
+    let harness = &note[from..];
+    let harness = &harness[..harness.find("</section>").unwrap()];
+    for want in [
+        "<code>ssh -T -o &lt;option&gt;.. &lt;dest&gt; &lt;command&gt;</code>",
+        "<code>run</code>",
+        "<code>run_script</code>",
+        "<code>sudo -n sh -s</code>",
+        "<code>put</code>",
+        "owned by root",
+        "the end of its stderr",
+    ] {
+        assert!(harness.contains(want), "the note lacks {want:?}");
+    }
 }
 
 #[test]

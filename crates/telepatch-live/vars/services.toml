@@ -1,0 +1,7 @@
+# The vars of the playbook `services`. The values are the playbook's own
+# defaults, so a run with this file is a run with none. A case changes
+# probe_description to change the probe unit's file and nothing else, and
+# probe_conf to change /etc/tp-probe.conf and nothing else.
+[services]
+probe_description = "telepatch services probe"
+probe_conf = "probe=1\n"

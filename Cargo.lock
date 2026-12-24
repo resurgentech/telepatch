@@ -1146,6 +1146,7 @@ dependencies = [
 name = "telepatch-live"
 version = "0.1.0"
 dependencies = [
+ "insta",
  "serde",
  "telepatch",
  "telepatch-harness",

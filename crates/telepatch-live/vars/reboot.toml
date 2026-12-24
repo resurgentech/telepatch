@@ -1,0 +1,7 @@
+# The vars of the playbook `reboot`. The values are the playbook's own
+# defaults, so a run with this file is a run with none. A changed `marked`
+# is a fresh mark: the marked file op changes again. A changed `after` shows
+# whether the op after the barrier ran.
+[reboot]
+marked = "marked=1\n"
+after = "after=1\n"

@@ -7,9 +7,16 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "live"
 path = "src/main.rs"
+
+[[bin]]
+name = "live-site"
+path = "src/bin/live-site.rs"
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
@@ -18,3 +25,6 @@ telepatch-harness = { workspace = true }
 telepatch-openbao = { workspace = true }
 tempfile = "3"
 tokio = { version = "1.54.1", features = ["rt", "time"] }
+
+[dev-dependencies]
+insta = "1"

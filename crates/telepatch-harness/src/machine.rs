@@ -3,18 +3,30 @@
 //!
 //! `run` is `ssh -T -o <option>... <dest> <cmd>`, the remote command one
 //! argument. `run_script` sends a script on ssh's stdin to
-//! `sudo -n sh -s -- <args>`. `site_args` and `ansible_ssh_args` give the
-//! same destination and options to a site binary and to Ansible.
+//! `sudo -n sh -s -- <args>`. `put` sends a local file on ssh's stdin to a
+//! root shell that leaves it at a path. `site_args` and `ansible_ssh_args`
+//! give the same destination and options to a site binary and to Ansible.
 
 use std::fmt;
-use std::io::{self, Write};
-use std::process::{Command, Output, Stdio};
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Output, Stdio};
 
 use crate::provider::Machine;
 
-/// The characters an argument of [`Machine::run_script`] may hold, and an ssh
-/// option may hold unquoted in [`Machine::ansible_ssh_args`]: none of them is
-/// special to a shell.
+/// How many lines of a failed [`Machine::put`]'s stderr its error carries.
+const TAIL_LINES: usize = 10;
+
+/// What the root shell of [`Machine::put`] runs, with the path as `$1` and
+/// the mode as `$2`: its stdin goes to a new file beside the path, which gets
+/// root's ownership and the mode and is then moved over the path. It holds no
+/// single quote, since the command line wraps it in a pair.
+const PUT_SCRIPT: &str = r#"if [ -d "$1" ]; then echo "$1 is a directory" >&2; exit 1; fi; t=$(mktemp -- "$1.putXXXXXX") || exit 1; if cat > "$t" && chown -- 0:0 "$t" && chmod -- "$2" "$t" && mv -f -- "$t" "$1"; then exit 0; fi; rm -f -- "$t"; exit 1"#;
+
+/// The characters an argument of [`Machine::run_script`] and the path of
+/// [`Machine::put`] may hold, and an ssh option may hold unquoted in
+/// [`Machine::ansible_ssh_args`]: none of them is special to a shell.
 fn plain(s: &str) -> bool {
     !s.is_empty()
         && s.chars()
@@ -71,6 +83,88 @@ impl Machine {
         let out = out.map_err(|error| self.io_error(error))?;
         wrote.map_err(|error| self.io_error(error))?;
         Ok(out)
+    }
+
+    /// Puts the bytes of the file `local` at `remote` on the machine, owned
+    /// by root (`0:0`), with `mode`. The bytes go on ssh's stdin, a piece at
+    /// a time, and the remote command is
+    /// `sudo -n sh -c '<script>' sh <remote> <mode>`, the mode in octal. The
+    /// script writes its stdin to a new file beside `remote`, gives it the
+    /// owner and the mode, and moves it over `remote`, so `remote` is never
+    /// there half-written or at another mode, and a program that is running
+    /// from it can be replaced. A relative `remote` is from the login's home
+    /// directory.
+    ///
+    /// A `remote` that is empty or holds a character outside
+    /// `[A-Za-z0-9._/:=@+,-]` is refused, and so is a `local` that cannot be
+    /// opened or is a directory; ssh is then not started. A remote side that
+    /// exits non-zero (ssh's own 255 among them) is an error that carries the
+    /// end of its stderr. The far side cannot tell a connection that was cut
+    /// from the file's end: that is an error here, and `remote` may then hold
+    /// the part that arrived.
+    pub fn put(&self, local: &Path, remote: &str, mode: u32) -> Result<(), MachineError> {
+        if !plain(remote) {
+            return Err(MachineError::RemotePath {
+                dest: self.dest().to_string(),
+                path: remote.to_string(),
+            });
+        }
+        let local_error = |error| MachineError::Local {
+            path: local.to_path_buf(),
+            error,
+        };
+        let mut file = File::open(local).map_err(local_error)?;
+        if file.metadata().map_err(local_error)?.is_dir() {
+            return Err(local_error(io::ErrorKind::IsADirectory.into()));
+        }
+        let cmd = format!("sudo -n sh -c '{PUT_SCRIPT}' sh {remote} {mode:04o}");
+        let mut child = self
+            .ssh(&cmd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| self.start_error(error))?;
+        let mut stdin = child.stdin.take().expect("stdin is piped");
+        // As in `run_script`, the bytes are written from their own thread
+        // while this one reads stdout and stderr. The file is read a piece at
+        // a time and is never whole in memory. `Err(Ok(e))` is a failed read
+        // of the file, `Err(Err(e))` a failed write to ssh.
+        let writer = std::thread::spawn(move || -> Result<(), Result<io::Error, io::Error>> {
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                let n = match file.read(&mut buf) {
+                    Ok(0) => return Ok(()),
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(Ok(e)),
+                };
+                match stdin.write_all(&buf[..n]) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+                    Err(e) => return Err(Err(e)),
+                }
+            }
+        });
+        let out = child.wait_with_output();
+        let wrote = writer.join().expect("the stdin writer does not panic");
+        let out = out.map_err(|error| self.io_error(error))?;
+        match wrote {
+            Ok(()) => {}
+            Err(Ok(error)) => return Err(local_error(error)),
+            Err(Err(error)) => return Err(self.io_error(error)),
+        }
+        if out.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let lines: Vec<&str> = stderr.lines().collect();
+        Err(MachineError::Put {
+            dest: self.dest().to_string(),
+            remote: remote.to_string(),
+            status: out.status,
+            tail: lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n"),
+        })
     }
 
     /// The arguments of a site binary's `run` that reach this machine:
@@ -130,16 +224,30 @@ impl Machine {
     }
 }
 
-/// Why a command did not reach a machine. A remote command that ran and
-/// failed is not one: its status is in the returned [`Output`].
+/// Why a command did not reach a machine, or a file was not put on it. A
+/// remote command of `run` or `run_script` that ran and failed is not one:
+/// its status is in the returned [`Output`]. `put` returns no output, so its
+/// remote side's failure is one.
 #[derive(Debug)]
 pub enum MachineError {
     /// `ssh` could not be started (none on PATH, say).
     Start { dest: String, error: io::Error },
     /// An argument of `run_script` the remote shell would split or read.
     Arg { dest: String, arg: String },
-    /// Sending the script, or reading ssh's output, failed.
+    /// A remote path of `put` the remote shell would split or read.
+    RemotePath { dest: String, path: String },
+    /// The local file of `put` could not be opened or read.
+    Local { path: PathBuf, error: io::Error },
+    /// Sending the script or the file, or reading ssh's output, failed.
     Io { dest: String, error: io::Error },
+    /// The remote side of `put` exited non-zero; `tail` is the end of its
+    /// stderr.
+    Put {
+        dest: String,
+        remote: String,
+        status: ExitStatus,
+        tail: String,
+    },
 }
 
 impl fmt::Display for MachineError {
@@ -152,7 +260,31 @@ impl fmt::Display for MachineError {
                 f,
                 "script argument {arg:?} for {dest} is refused: it must be non-empty and hold only A-Z a-z 0-9 . _ / : = @ + , -"
             ),
+            MachineError::RemotePath { dest, path } => write!(
+                f,
+                "remote path {path:?} for {dest} is refused: it must be non-empty and hold only A-Z a-z 0-9 . _ / : = @ + , -"
+            ),
+            MachineError::Local { path, error } => {
+                write!(f, "cannot read {}: {error}", path.display())
+            }
             MachineError::Io { dest, error } => write!(f, "ssh to {dest}: {error}"),
+            MachineError::Put {
+                dest,
+                remote,
+                status,
+                tail,
+            } => {
+                write!(f, "putting a file at {remote} on {dest} failed ({status})")?;
+                if tail.is_empty() {
+                    write!(f, "; it wrote nothing to stderr")
+                } else {
+                    write!(f, "; the end of its stderr:")?;
+                    for l in tail.lines() {
+                        write!(f, "\n  {l}")?;
+                    }
+                    Ok(())
+                }
+            }
         }
     }
 }
@@ -160,8 +292,12 @@ impl fmt::Display for MachineError {
 impl std::error::Error for MachineError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            MachineError::Start { error, .. } | MachineError::Io { error, .. } => Some(error),
-            MachineError::Arg { .. } => None,
+            MachineError::Start { error, .. }
+            | MachineError::Local { error, .. }
+            | MachineError::Io { error, .. } => Some(error),
+            MachineError::Arg { .. }
+            | MachineError::RemotePath { .. }
+            | MachineError::Put { .. } => None,
         }
     }
 }
