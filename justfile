@@ -197,7 +197,7 @@ live-bin:
         fi
     done
 
-# T124: record the real stage, cache, run dir and every mount point's
+# Record the real stage, cache, run dir and every mount point's
 # `.telepatch` before and after `cargo test --workspace` here and `cargo
 # test --workspace` in ../tp_roles and `cargo test` in ../tp_basic; fail on any difference. Read-only.
 check-sandbox:

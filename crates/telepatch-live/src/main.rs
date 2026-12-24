@@ -11,6 +11,11 @@
 //! package ones, and `live --list` prints the names. `just test-live [name]`
 //! builds the runner and starts it from the root of the repo.
 //!
+//! One more argument is not for a person: `--read-openbao` is how the
+//! OpenBao case starts this binary again as its child, to read through the
+//! backend with the dev server's variables on that process only. It runs no
+//! case.
+//!
 //! No path of the machine that built the runner is compiled in: what a case
 //! reads from a checkout it finds from the directory the runner was started
 //! in.

@@ -357,8 +357,9 @@ case fails with one line, `FAIL <case>: no docker provider at
 …/tests/docker-provider`, and no `docker` command is run. These are not
 gates: the daemon pulls the public images the cases name, and most cases
 install packages in their container, so they need the network. The ssh cases
-also need `ssh` and `ssh-keygen` on your machine, and the `os` case reads the
-image list from `../docker_images/docker-bake.hcl`. A run's files are under
+also need `ssh` and `ssh-keygen` on your machine, the OpenBao case needs
+`bao`, and the `os` case reads the image list from
+`../docker_images/docker-bake.hcl`. A run's files are under
 `target/harness/`.
 
 ## Layout

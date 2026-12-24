@@ -60,8 +60,10 @@ the small-change lane in the orch plugin's `docs/ROLES.md`.
    - `just harness-selftest` when `scripts/harness/` changes.
    - `just skill-check` when the `ansible-port` skill or
      `tp check-understanding` changes.
-   - The `test-live-*` recipes need a docker endpoint and are not
-     gates.
+   - `just test-live [name]` starts cases of the `live` runner
+     (`crates/telepatch-live`) on the daemon of the Docker provider at
+     `tests/docker-provider`, and `just os-fixtures` is one such start.
+     Neither is a gate.
    - A new primitive gets its row and its decided-API entry in
      `docs/execution-model.html` first. `crates/telepatch/tests/note.rs`
      checks the note.
