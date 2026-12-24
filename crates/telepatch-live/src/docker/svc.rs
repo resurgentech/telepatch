@@ -1,6 +1,6 @@
 //! Live: the `svc` primitive on ubuntu:24.04 and rockylinux/rockylinux:10,
 //! plain containers with no init (`sleep infinity` is PID 1), through the
-//! executor over `docker exec`. Run with `just test-live-svc`.
+//! executor over `docker exec`. Run with `just test-live svc_`.
 //!
 //! * Without systemd installed (no `systemctl`): the op is skipped, prepare
 //!   says `no systemctl: skipped`, runs 1 and 2 change nothing.
@@ -13,15 +13,15 @@
 //!   systemd: stop skipped`, `will mask; ...`), twice with nothing changed
 //!   the second time; enabling a masked unit fails.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::facts::os::Family;
 use telepatch::report::{HostStatus, Report};
-use telepatch::transport::docker::DockerTransport;
 use telepatch::{Host, Playbook, PlaybookFuture};
+use telepatch_harness::{Case, Context};
 
-use crate::container::Container;
+use super::{Container, case};
 
 /// `cron` on Debian, `crond` on Red Hat.
 fn unit(h: &Host<()>) -> &'static str {
@@ -55,7 +55,7 @@ fn go(ctr: &Container, name: &'static str, f: fn(Host<()>) -> PlaybookFuture) ->
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: (),
         }],
         RunOpts {
@@ -67,7 +67,8 @@ fn go(ctr: &Container, name: &'static str, f: fn(Host<()>) -> PlaybookFuture) ->
 
 /// `docker exec <ctr> sh -c <script>`: (rc, stdout).
 fn exec(ctr: &Container, script: &str) -> (i32, String) {
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args(["exec", &ctr.name, "sh", "-c", script])
         .stdin(Stdio::null())
         .output()
@@ -84,8 +85,8 @@ fn nothing_changed(r: &Report, what: &str) {
     }
 }
 
-fn twice(image: &str, unit: &str) {
-    let ctr = Container::start(image);
+fn twice(cx: &mut Context, image: &str, unit: &str) {
+    let ctr = Container::start(cx, image);
     let (rc, _) = exec(&ctr, "command -v systemctl");
     assert_ne!(rc, 0, "{image} already has systemctl");
 
@@ -145,16 +146,12 @@ fn twice(image: &str, unit: &str) {
     nothing_changed(&r2, "run 2");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn svc_ubuntu_enable_offline_then_unchanged() {
-    twice("ubuntu:24.04", "cron");
+fn svc_ubuntu_enable_offline_then_unchanged(cx: &mut Context) {
+    twice(cx, "ubuntu:24.04", "cron");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn svc_rocky_enable_offline_then_unchanged() {
-    twice("rockylinux/rockylinux:10", "crond");
+fn svc_rocky_enable_offline_then_unchanged(cx: &mut Context) {
+    twice(cx, "rockylinux/rockylinux:10", "crond");
 }
 
 fn pb_disable(h: Host<()>) -> PlaybookFuture {
@@ -173,8 +170,8 @@ fn pb_mask(h: Host<()>) -> PlaybookFuture {
 
 /// Disable and mask are unit-file operations, so they apply offline; stop
 /// has no running systemd to talk to, so it is skipped and prepare says so.
-fn states(image: &str, unit: &str) {
-    let ctr = Container::start(image);
+fn states(cx: &mut Context, image: &str, unit: &str) {
+    let ctr = Container::start(cx, image);
     let r = go(&ctr, "install", pb_install);
     assert_eq!(r.exit_code(), 0, "install:\n{}", r.render());
     let (rc, out) = exec(&ctr, "test -d /run/systemd/system && echo booted");
@@ -237,14 +234,32 @@ fn states(image: &str, unit: &str) {
     );
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn svc_ubuntu_disable_and_mask_offline() {
-    states("ubuntu:24.04", "cron");
+fn svc_ubuntu_disable_and_mask_offline(cx: &mut Context) {
+    states(cx, "ubuntu:24.04", "cron");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn svc_rocky_disable_and_mask_offline() {
-    states("rockylinux/rockylinux:10", "crond");
+fn svc_rocky_disable_and_mask_offline(cx: &mut Context) {
+    states(cx, "rockylinux/rockylinux:10", "crond");
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![
+        case(
+            "svc_ubuntu_enable_offline_then_unchanged",
+            svc_ubuntu_enable_offline_then_unchanged,
+        ),
+        case(
+            "svc_rocky_enable_offline_then_unchanged",
+            svc_rocky_enable_offline_then_unchanged,
+        ),
+        case(
+            "svc_ubuntu_disable_and_mask_offline",
+            svc_ubuntu_disable_and_mask_offline,
+        ),
+        case(
+            "svc_rocky_disable_and_mask_offline",
+            svc_rocky_disable_and_mask_offline,
+        ),
+    ]
 }

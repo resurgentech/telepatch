@@ -1,6 +1,6 @@
 ---
 source: crates/telepatch/tests/adversarial/two_hosts.rs
-expression: "plan_all(&Playbook { name: \"t\", run }, &hosts)"
+expression: "plan_all(&Playbook::new(\"t\", run), &hosts)"
 ---
 host u1 (os: Debian/Ubuntu 24.04)
 blocking reads: 0
@@ -29,7 +29,7 @@ role web
       | fi
       merged from web #1, tools #4, tools #5
 
-host r1 (os: RedHat/Rocky 10.2)
+host r1 (os: RedHat/Rocky 10.3)
 blocking reads: 0
 
 window 1 (final)

@@ -1143,6 +1143,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "telepatch-live"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "telepatch",
+ "telepatch-harness",
+ "telepatch-openbao",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "telepatch-macros"
 version = "0.1.0"
 dependencies = [

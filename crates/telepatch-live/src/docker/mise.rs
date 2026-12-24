@@ -1,17 +1,17 @@
 //! Live: the `mise` source's system layer in a fresh ubuntu:24.04 container
-//! as root. mise comes from the T41 `InstallerScript`; `curl` and
+//! as root. mise comes from the `InstallerScript`; `curl` and
 //! `ca-certificates` (which that installer needs) come from an `h.pkg` op in
-//! the same playbook. Run with `just test-live-mise`.
+//! the same playbook. Run with `just test-live mise_`.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::ops::pkg::{InstallerScript, Latest};
 use telepatch::report::{HostStatus, Report};
-use telepatch::transport::docker::DockerTransport;
 use telepatch::{Host, Playbook, PlaybookFuture};
+use telepatch_harness::{Case, Context};
 
-use crate::container::Container;
+use super::{Container, case};
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -45,7 +45,7 @@ fn go(ctr: &Container, mode: Mode) -> Report {
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: mode,
         }],
         RunOpts {
@@ -57,7 +57,8 @@ fn go(ctr: &Container, mode: Mode) -> Report {
 
 /// `bash -c cmd` in the container as root: (exit code, stdout+stderr).
 fn dx(ctr: &Container, cmd: &str) -> (i32, String) {
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args(["exec", &ctr.name, "bash", "-c", cmd])
         .stdin(Stdio::null())
         .output()
@@ -67,8 +68,9 @@ fn dx(ctr: &Container, cmd: &str) -> (i32, String) {
     (o.status.code().unwrap_or(-1), s)
 }
 
-fn docker(args: &[&str]) {
-    let st = Command::new("docker")
+fn docker(ctr: &Container, args: &[&str]) {
+    let st = ctr
+        .docker()
         .args(args)
         .stdin(Stdio::null())
         .status()
@@ -105,10 +107,8 @@ fn unchanged(r: &Report, what: &str) {
     }
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn mise_system_layer() {
-    let ctr = Container::start("ubuntu:24.04");
+fn mise_system_layer(cx: &mut Context) {
+    let ctr = Container::start(cx, "ubuntu:24.04");
 
     // Run 1: everything is installed.
     let r1 = go(&ctr, Mode::Present);
@@ -142,7 +142,7 @@ fn mise_system_layer() {
     // Run 2: changed 0. Cache wiped and the network cut first, so a Present
     // probe or template that reached out would fail or change something.
     dx(&ctr, "rm -rf /root/.cache/mise");
-    docker(&["network", "disconnect", "bridge", &ctr.name]);
+    docker(&ctr, &["network", "disconnect", "bridge", &ctr.name]);
     let (_, out) = dx(
         &ctr,
         "curl -sS -m 5 -o /dev/null https://mise.jdx.dev 2>&1; echo rc=$?",
@@ -154,7 +154,7 @@ fn mise_system_layer() {
     unchanged(&r2, "run 2 (network cut)");
     let (_, mtime1) = dx(&ctr, "stat -c %y /etc/mise/config.toml");
     assert_eq!(mtime0, mtime1, "config.toml rewritten on run 2");
-    docker(&["network", "connect", "bridge", &ctr.name]);
+    docker(&ctr, &["network", "connect", "bridge", &ctr.name]);
 
     // Pin: installs 1.36.0 and the shim now runs it.
     let r3 = go(&ctr, Mode::Pin);
@@ -173,4 +173,9 @@ fn mise_system_layer() {
     unchanged(&go(&ctr, Mode::Latest), "latest rerun");
     let (_, out) = dx(&ctr, "cat /etc/mise/config.toml");
     assert!(out.lines().any(|l| l == "just = \"latest\""), "{out}");
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![case("mise_system_layer", mise_system_layer)]
 }

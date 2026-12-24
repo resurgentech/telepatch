@@ -6,7 +6,10 @@
 //! is a stub that writes a recorded log (`TP_PROOF_SITE`), since a real engine
 //! run through a stub `ssh` would act on this machine.
 //!
-//! The Docker case runs the real engine through the stub `docker`: its `docker
+//! The Docker case runs the real engine, in the runner's own process, through
+//! the stub `docker`. The runner is started with a `DOCKER_HOST` and a
+//! `DOCKER_CONTEXT` of its own, and neither reaches a `docker`: the engine's
+//! `docker exec` gets the provider's endpoint from the transport. Its `docker
 //! exec` is a bash on this machine with the test sandbox in its environment
 //! (`TP_SANDBOX_REQUIRED=1`, so the shell refuses any real stage, cache or run
 //! directory), an Ubuntu 24.04 os-release for `cat /etc/os-release`, and stub
@@ -32,6 +35,12 @@ mod playbook;
 const RUNNER: &str = env!("CARGO_BIN_EXE_harness-proof");
 const IMAGE: &str = "ubuntu:24.04";
 const PROVIDER_ENV: &str = "DOCKER_HOST=unix:///run/tp/docker.sock DOCKER_CONTEXT=unset";
+/// What the engine's `docker exec` gets from the transport: the provider's
+/// endpoint, and a context that names none.
+const TRANSPORT_ENV: &str = "DOCKER_HOST=unix:///run/tp/docker.sock DOCKER_CONTEXT=";
+/// The runner's own two variables: another daemon, which no `docker` may get.
+const THEIR_HOST: &str = "tcp://192.0.2.30:2375";
+const THEIR_CONTEXT: &str = "example";
 const STATE: &str = "== packages ==\nbash amd64\nhello amd64\n== pip ==\n";
 const VERSIONS: &str = "== packages ==\nbash amd64 5.2\nhello amd64 2.10\n";
 
@@ -40,6 +49,8 @@ struct Ran {
     code: i32,
     out: String,
     dir: PathBuf,
+    /// The runner's process id.
+    pid: u32,
 }
 
 impl Ran {
@@ -73,8 +84,9 @@ impl Ran {
     }
 }
 
-/// Starts the built proof runner with `args` in `dir`, with `dir` first on PATH
-/// and the stub site at `<dir>/site`, and waits for it.
+/// Starts the built proof runner with `args` in `dir`, with `dir` first on PATH,
+/// the stub site at `<dir>/site` and a `DOCKER_HOST` and `DOCKER_CONTEXT` of its
+/// own, and waits for it.
 fn run(dir: &Path, args: &[&str]) -> Ran {
     let out = dir.join("runner.out");
     let f = std::fs::File::create(&out).unwrap();
@@ -89,8 +101,8 @@ fn run(dir: &Path, args: &[&str]) -> Ran {
         .env("TP_PROOF_SITE", dir.join("site"))
         .env_remove("TP_MACHINE_PROVIDER")
         .env_remove("TP_DOCKER_PROVIDER")
-        .env_remove("DOCKER_HOST")
-        .env_remove("DOCKER_CONTEXT")
+        .env("DOCKER_HOST", THEIR_HOST)
+        .env("DOCKER_CONTEXT", THEIR_CONTEXT)
         .stdin(Stdio::null())
         .stdout(f.try_clone().unwrap())
         .stderr(f)
@@ -114,6 +126,7 @@ fn run(dir: &Path, args: &[&str]) -> Ran {
         code: status.unwrap().code().unwrap_or(-1),
         out: text(),
         dir: dir.to_path_buf(),
+        pid: child.id(),
     }
 }
 
@@ -326,7 +339,8 @@ fn on_path(name: &str) -> PathBuf {
 /// bash on this machine in the sandbox `sb`, with the package stubs and the
 /// os-release answer first on its PATH. The stubs keep the installed packages
 /// in `<dir>/installed`, and each read of the os-release adds a line to
-/// `<dir>/os-release.reads`.
+/// `<dir>/os-release.reads`. Each `docker exec` adds the id of the process
+/// that started it to `<dir>/exec.parents`.
 fn docker_bed(p: &Path, sb: &telepatch::testing::Sandbox) {
     docker_stub(p);
     docker_provider(p);
@@ -383,7 +397,8 @@ exit 0"#
     write_exe(
         &p.join("docker-exec"),
         &format!(
-            "#!/bin/sh\nexport TP_SANDBOX_REQUIRED=1\n{exports}PATH='{}':$PATH\nexport PATH\nexec bash\n",
+            "#!/bin/sh\necho $PPID >> '{}'\nexport TP_SANDBOX_REQUIRED=1\n{exports}PATH='{}':$PATH\nexport PATH\nexec bash\n",
+            p.join("exec.parents").display(),
             bin.display()
         ),
     );
@@ -456,10 +471,19 @@ fn the_docker_case_applies_the_playbook_twice_through_docker_exec_and_removes_th
             format!("[rm][-f][{name}]"),
         ]
     );
-    // the endpoint reached the engine's process, and so its docker exec
+    // every docker got the provider's endpoint, the engine's two from the
+    // transport: the runner's own DOCKER_HOST and DOCKER_CONTEXT reached none
     assert_eq!(
         r.read_lines("docker.env"),
-        vec![PROVIDER_ENV.to_string(); 4]
+        strings(&[PROVIDER_ENV, TRANSPORT_ENV, TRANSPORT_ENV, PROVIDER_ENV])
+    );
+    // the engine ran in the runner's own process: the runner started each
+    // docker exec itself
+    assert_eq!(
+        r.read_lines("exec.parents"),
+        vec![r.pid.to_string(); 2],
+        "the runner is process {}",
+        r.pid
     );
     let installs: Vec<String> = calls(&p.join("container-bin/apt-get"))
         .into_iter()
@@ -480,6 +504,26 @@ fn the_docker_case_applies_the_playbook_twice_through_docker_exec_and_removes_th
     for f in ["apply1.jsonl", "apply1.out", "apply2.jsonl", "apply2.out"] {
         assert!(case.join(f).is_file(), "{f} is not in {}", case.display());
     }
+}
+
+#[test]
+fn the_apply_in_a_container_flag_is_gone_and_is_an_unknown_argument() {
+    let (_d, p) = start();
+    docker_stub(&p);
+    let log = p.join("apply.jsonl");
+    let r = run(
+        &p,
+        &["--apply-in-container", "example", log.to_str().unwrap()],
+    );
+    assert_eq!(r.code, 2, "{}", r.out);
+    assert!(
+        r.out
+            .starts_with("unknown argument \"--apply-in-container\"\nusage: "),
+        "{}",
+        r.out
+    );
+    assert!(calls(&p.join("docker")).is_empty());
+    assert!(!log.exists());
 }
 
 /// The example site as `cargo test` builds it: the examples of the package are

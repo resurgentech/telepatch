@@ -17,9 +17,12 @@ use std::process::{Command, Stdio};
 
 use support::{
     CHILD_DIR, ChildTest, ENDPOINT, WAIT_SECS, calls, docker_provider, docker_stub, stub,
-    wait_until,
+    wait_until, write_exe,
 };
-use telepatch_harness::{Case, CaseResult, Context, Providers, docker_definition_hash, run_with};
+use telepatch_harness::{
+    Case, CaseResult, Container, ContainerRequest, Context, Providers, docker_definition_hash,
+    run_with,
+};
 
 const LABEL: &str = "20261223t150946z";
 const MACHINE: &str = r#"{"dest": "bot@192.0.2.10", "ssh_options": ["IdentitiesOnly=yes"]}"#;
@@ -75,6 +78,132 @@ fn docker_one(cx: &mut Context) -> CaseResult {
         return Err("docker version failed".into());
     }
     Ok(())
+}
+
+/// Runs a `docker exec` of its own with the run's `Docker::command()`, and
+/// sets nothing on it.
+fn own_command(cx: &mut Context) -> CaseResult {
+    let d = cx.docker()?;
+    if !d.command().args(["exec", "example"]).status()?.success() {
+        return Err("docker exec failed".into());
+    }
+    Ok(())
+}
+
+/// The key the request below carries: a placeholder with spaces in it.
+const PUBKEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIStandIn example";
+/// The command the request below carries, as one line.
+const SETUP: &str = "set -e; mkdir -p /run/sshd; exec /usr/sbin/sshd -D -e $TP_SSHD_ARGS";
+
+/// A request shaped as an sshd container's: port 22 published, two
+/// variables, one of them empty, and `bash -c <script>` as the command.
+fn sshd_request() -> ContainerRequest {
+    ContainerRequest::new(IMAGE)
+        .publish(22)
+        .env("TP_PUBKEY", PUBKEY)
+        .env("TP_SSHD_ARGS", "")
+        .command("bash", ["-c", SETUP])
+}
+
+/// Appends to `published`, for each of `ports`, what the case reads back
+/// from `c`: `<case> <container port> <host port> <where to dial>`. Writes
+/// this process's id to `pid`.
+fn record(cx: &Context, c: &Container, ports: &[u16]) -> CaseResult {
+    let mut text = read(&dir(), "published");
+    for p in ports {
+        let host = c
+            .host_port(*p)
+            .ok_or_else(|| format!("{}: no host port for {p}", c.name()))?;
+        let dial = c
+            .dial(*p)
+            .ok_or_else(|| format!("{}: nowhere to dial for {p}", c.name()))?;
+        text.push_str(&format!("{} {p} {host} {dial}\n", cx.name()));
+    }
+    std::fs::write(dir().join("published"), text).unwrap();
+    std::fs::write(dir().join("pid"), std::process::id().to_string()).unwrap();
+    Ok(())
+}
+
+/// Starts the sshd-shaped container and reads back where its port is.
+fn ports_one(cx: &mut Context) -> CaseResult {
+    let c = cx.container_with(&sshd_request())?;
+    record(cx, &c, &[22])
+}
+
+/// Has three containers up at once: two that publish 22, one that publishes
+/// two ports.
+fn ports_two_up(cx: &mut Context) -> CaseResult {
+    let a = cx.container_with(&sshd_request())?;
+    let b = cx.container_with(&sshd_request())?;
+    let c = cx.container_with(&ContainerRequest::new(IMAGE).publish(80).publish(443))?;
+    record(cx, &a, &[22])?;
+    record(cx, &b, &[22])?;
+    record(cx, &c, &[80, 443])?;
+    if c.host_port(22).is_some() || c.dial(22).is_some() {
+        return Err("a port the container does not publish was read back".into());
+    }
+    Ok(())
+}
+
+fn fails_with_a_port(cx: &mut Context) -> CaseResult {
+    let c = cx.container_with(&sshd_request())?;
+    record(cx, &c, &[22])?;
+    Err("the case went wrong".into())
+}
+
+/// Holds every port of the range with one container, is refused one port
+/// more, writes why to `refused`, and starts a container that publishes none.
+fn fills_the_range(cx: &mut Context) -> CaseResult {
+    let mut all = ContainerRequest::new(IMAGE);
+    for port in 8001..=8008 {
+        all = all.publish(port);
+    }
+    let c = cx.container_with(&all)?;
+    record(cx, &c, &[8001, 8008])?;
+    let Err(e) = cx.container_with(&sshd_request()) else {
+        return Err("a ninth port was published from a range of eight".into());
+    };
+    std::fs::write(dir().join("refused"), format!("{e}\n")).unwrap();
+    cx.container(IMAGE)?;
+    Ok(())
+}
+
+/// Writes to `refused` why each of `requests` was refused, one line each,
+/// and fails when one of them was not.
+fn refuse_each(cx: &mut Context, requests: &[ContainerRequest]) -> CaseResult {
+    let mut text = String::new();
+    for r in requests {
+        match cx.container_with(r) {
+            Ok(c) => return Err(format!("{r:?} started {}", c.name()).into()),
+            Err(e) => text.push_str(&format!("{e}\n")),
+        }
+    }
+    std::fs::write(dir().join("refused"), text).unwrap();
+    Ok(())
+}
+
+/// Asks for what the harness refuses whatever the endpoint is.
+fn refused_early(cx: &mut Context) -> CaseResult {
+    let plain = || ContainerRequest::new(IMAGE);
+    refuse_each(
+        cx,
+        &[
+            plain().publish(0),
+            plain().env("", "a value"),
+            plain().env("A=B", "c"),
+            plain().publish(22).publish(80).publish(22),
+            ContainerRequest::new("--privileged"),
+        ],
+    )
+}
+
+/// Asks for one port more than the endpoint's range holds.
+fn refused_for_the_range(cx: &mut Context) -> CaseResult {
+    let mut nine = ContainerRequest::new(IMAGE);
+    for port in 8001..=8009 {
+        nine = nine.publish(port);
+    }
+    refuse_each(cx, &[nine])
 }
 
 fn docker_fails(cx: &mut Context) -> CaseResult {
@@ -174,6 +303,13 @@ fn child_runs_docker_cases() {
         Case::new("after_the_machine", start),
         Case::new("holds_both_and_waits", holds_both_and_waits),
         Case::new("no_docker", no_docker),
+        Case::new("own_command", own_command),
+        Case::new("ports_one", ports_one),
+        Case::new("ports_two_up", ports_two_up),
+        Case::new("fails_with_a_port", fails_with_a_port),
+        Case::new("fills_the_range", fills_the_range),
+        Case::new("refused_early", refused_early),
+        Case::new("refused_for_the_range", refused_for_the_range),
     ];
     let mut args = vec!["docker".to_string()];
     if let Ok(name) = std::fs::read_to_string(d.join("case")) {
@@ -269,6 +405,54 @@ fn run_in_child(d: &Path, case: &str) -> Ran {
         st.success() && child.contains("1 passed"),
         "the child failed:\n{child}"
     );
+    Ran {
+        code: read(d, "runner.code").parse().unwrap(),
+        out: read(d, "runner.out"),
+        d: d.to_path_buf(),
+    }
+}
+
+/// Runs the cases whose names hold `case`, to the end of the run, in a child
+/// like [`start_child`]'s whose stdin is a pipe this test holds open: what a
+/// command of the child inherits is not `/dev/null`.
+fn run_in_child_with_stdin_open(d: &Path, case: &str) -> Ran {
+    std::fs::write(d.join("case"), case).unwrap();
+    let f = File::create(d.join("child.out")).unwrap();
+    let mut paths = vec![d.to_path_buf()];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "child_runs_docker_cases",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD_DIR, d)
+        .env("DOCKER_HOST", THEIR_HOST)
+        .env("DOCKER_CONTEXT", THEIR_CONTEXT)
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .stdin(Stdio::piped())
+        .stdout(f.try_clone().unwrap())
+        .stderr(f)
+        .spawn()
+        .unwrap();
+    let mut status = None;
+    let done = wait_until(WAIT_SECS, || {
+        status = child.try_wait().unwrap();
+        status.is_some()
+    });
+    if !done {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let printed = read(d, "child.out");
+    assert!(
+        status.is_some_and(|s| s.success()) && printed.contains("1 passed"),
+        "the child failed, or ran over {WAIT_SECS} s:\n{printed}"
+    );
+    // the pipe was open for as long as the child ran
+    drop(child.stdin.take());
     Ran {
         code: read(d, "runner.code").parse().unwrap(),
         out: read(d, "runner.out"),
@@ -377,6 +561,39 @@ fn the_first_ask_gets_check_then_up_under_the_runs_name_and_directory_and_down_e
     assert_eq!(calls(&p.join("docker")), want);
     assert_eq!(r.lines("docker.env"), vec![PROVIDER_ENV.to_string(); 3]);
     assert_eq!(r.read("endpoint"), "unix:///run/tp/docker.sock");
+}
+
+#[test]
+fn a_cases_own_docker_command_has_the_endpoint_and_stdin_from_dev_null() {
+    let d = bed(true);
+    let p = d.path();
+    // what `docker exec` becomes: it writes where its stdin comes from
+    write_exe(
+        &p.join("docker-exec"),
+        &format!(
+            "#!/bin/sh\nreadlink /proc/self/fd/0 > '{}'\n",
+            p.join("exec.stdin").display()
+        ),
+    );
+    let r = run_in_child_with_stdin_open(p, "own_command");
+    assert_eq!(r.code, 0, "{}", r.out);
+    assert_eq!(
+        r.out_lines(),
+        vec![
+            "start own_command",
+            "PASS own_command",
+            "1 passed, 0 failed"
+        ]
+    );
+    assert_eq!(
+        r.lines("order"),
+        strings(&["check", "up", "docker exec", "down"])
+    );
+    assert_eq!(calls(&p.join("docker")), strings(&["[exec][example]"]));
+    // the endpoint is on the command, whatever the child's own two variables
+    assert_eq!(r.lines("docker.env"), strings(&[PROVIDER_ENV]));
+    // the child's stdin is a pipe, and the command's is not
+    assert_eq!(r.read("exec.stdin"), "/dev/null\n");
 }
 
 #[test]
@@ -942,6 +1159,376 @@ fn a_signal_while_the_daemons_down_is_running_lets_it_finish_and_does_not_call_i
     // the run was stopping: it printed no last line
     let ran = read(d.path(), "runner.out");
     assert!(ran.ends_with("PASS docker_one\n"), "{ran}\n{out}");
+}
+
+/// The name of `case`'s nth container in the run `r`.
+fn container_name(r: &Ran, case: &str, n: usize) -> String {
+    format!("{}-{LABEL}-{}-{n}", case.replace('_', "-"), r.read("pid"))
+}
+
+/// The argv of the run of [`sshd_request`] as `name`, published on `host`.
+fn sshd_run(name: &str, host: u16) -> String {
+    format!(
+        "[run][-d][--rm][--name][{name}][-p][127.0.0.1:{host}:22][-e][TP_PUBKEY={PUBKEY}][-e][TP_SSHD_ARGS=][{IMAGE}][bash][-c][{SETUP}]"
+    )
+}
+
+fn rm(name: &str) -> String {
+    format!("[rm][-f][{name}]")
+}
+
+#[test]
+fn a_request_with_a_port_two_variables_and_a_command_is_one_run_and_reads_back_where_to_dial() {
+    let d = bed(true);
+    let r = run_in_child(d.path(), "ports_one");
+    assert_eq!(r.code, 0, "{}", r.out);
+    assert_eq!(
+        r.out_lines(),
+        vec!["start ports_one", "PASS ports_one", "1 passed, 0 failed"]
+    );
+    // the first port of the range on the publish address, each variable
+    // after its own -e, and the command in place of sleep infinity; no other
+    // flag
+    let name = container_name(&r, "ports_one", 1);
+    assert_eq!(
+        calls(&d.path().join("docker")),
+        vec![sshd_run(&name, 42201), rm(&name)]
+    );
+    // the host port, and the connect address with it
+    assert_eq!(
+        r.lines("published"),
+        strings(&["ports_one 22 42201 192.0.2.20:42201"])
+    );
+    assert_eq!(
+        r.lines("order"),
+        strings(&["check", "up", "docker run", "docker rm", "down"])
+    );
+    assert_eq!(r.lines("docker.env"), vec![PROVIDER_ENV.to_string(); 2]);
+}
+
+#[test]
+fn a_taken_port_is_passed_over_after_what_the_failed_start_left_is_removed() {
+    let d = bed(true);
+    // Docker's two ways of saying it
+    std::fs::write(d.path().join("docker-ports-allocated"), "42201\n").unwrap();
+    std::fs::write(d.path().join("docker-ports-in-use"), "42202\n").unwrap();
+    let r = run_in_child(d.path(), "ports_one");
+    assert_eq!(r.code, 0, "{}", r.out);
+    let name = container_name(&r, "ports_one", 1);
+    assert_eq!(
+        calls(&d.path().join("docker")),
+        vec![
+            sshd_run(&name, 42201),
+            rm(&name),
+            sshd_run(&name, 42202),
+            rm(&name),
+            sshd_run(&name, 42203),
+            // the case ended
+            rm(&name),
+        ]
+    );
+    assert_eq!(
+        r.lines("published"),
+        strings(&["ports_one 22 42203 192.0.2.20:42203"])
+    );
+}
+
+#[test]
+fn with_every_port_taken_the_case_fails_with_an_error_that_names_the_range() {
+    let d = bed(true);
+    let all: String = (42201..=42208).map(|p| format!("{p}\n")).collect();
+    std::fs::write(d.path().join("docker-ports-allocated"), all).unwrap();
+    let r = run_in_child(d.path(), "ports_one");
+    assert_eq!(r.code, 1, "{}", r.out);
+    assert_eq!(
+        r.why("ports_one"),
+        "every port of the endpoint's range 42201-42208 is taken: 0 by this case's containers, 8 as docker said",
+        "{}",
+        r.out
+    );
+    // each port was tried once, and what each try left was removed
+    assert_eq!(r.count("docker run"), 8, "{:?}", r.lines("order"));
+    assert_eq!(r.count("docker rm"), 9, "{:?}", r.lines("order"));
+    let tried = calls(&d.path().join("docker"));
+    for (i, port) in (42201..=42208).enumerate() {
+        assert!(
+            tried[2 * i].contains(&format!("[-p][127.0.0.1:{port}:22]")),
+            "{tried:#?}"
+        );
+        assert!(tried[2 * i + 1].starts_with("[rm][-f]"), "{tried:#?}");
+    }
+}
+
+#[test]
+fn a_start_that_fails_for_another_reason_fails_at_once_with_the_end_of_its_stderr() {
+    let d = bed(true);
+    touch(d.path(), "docker-run-fails");
+    let r = run_in_child(d.path(), "ports_one");
+    assert_eq!(r.code, 1, "{}", r.out);
+    // the call is one line: the variables' values are not in it
+    let why = r.why("ports_one");
+    let pid = why
+        .split(&format!("ports-one-{LABEL}-"))
+        .nth(1)
+        .and_then(|rest| rest.split('-').next())
+        .unwrap_or_else(|| panic!("no container name in:\n{}", r.out));
+    assert_eq!(
+        why,
+        format!(
+            "docker run -d --rm --name ports-one-{LABEL}-{pid}-1 -p 127.0.0.1:42201:22 -e TP_PUBKEY=... -e TP_SSHD_ARGS=... {IMAGE} bash -c {SETUP} failed (exit status: 125); the end of its stderr:\n  docker said one\n  docker said two"
+        ),
+        "{}",
+        r.out
+    );
+    // one run, no other port tried, and the name given to it is removed
+    assert_eq!(
+        r.lines("order"),
+        strings(&["check", "up", "docker run", "docker rm", "down"])
+    );
+}
+
+#[test]
+fn a_container_that_publishes_nothing_is_not_started_again_when_docker_says_a_port_is_taken() {
+    let d = bed(true);
+    std::fs::write(
+        d.path().join("docker-run-fails"),
+        "docker: Bind for 0.0.0.0:80 failed: port is already allocated.\n",
+    )
+    .unwrap();
+    let r = run_in_child(d.path(), "docker_fails");
+    assert_eq!(r.code, 1, "{}", r.out);
+    assert!(
+        r.why("docker_fails")
+            .ends_with("sleep infinity failed (exit status: 125); the end of its stderr:\n  docker: Bind for 0.0.0.0:80 failed: port is already allocated."),
+        "{}",
+        r.out
+    );
+    assert_eq!(
+        r.lines("order"),
+        strings(&["check", "up", "docker run", "docker rm", "down"])
+    );
+}
+
+#[test]
+fn containers_up_at_once_get_different_ports_and_the_next_case_gets_the_first_again() {
+    let d = bed(true);
+    // ports_one, then ports_two_up
+    let r = run_in_child(d.path(), "ports_");
+    assert_eq!(r.code, 0, "{}", r.out);
+    assert_eq!(
+        r.out_lines(),
+        vec![
+            "start ports_one",
+            "PASS ports_one",
+            "start ports_two_up",
+            "PASS ports_two_up",
+            "2 passed, 0 failed",
+        ]
+    );
+    assert_eq!(
+        r.lines("published"),
+        strings(&[
+            "ports_one 22 42201 192.0.2.20:42201",
+            "ports_two_up 22 42201 192.0.2.20:42201",
+            "ports_two_up 22 42202 192.0.2.20:42202",
+            "ports_two_up 80 42203 192.0.2.20:42203",
+            "ports_two_up 443 42204 192.0.2.20:42204",
+        ])
+    );
+    let one = container_name(&r, "ports_one", 1);
+    let two = |n| container_name(&r, "ports_two_up", n);
+    assert_eq!(
+        calls(&d.path().join("docker")),
+        vec![
+            sshd_run(&one, 42201),
+            rm(&one),
+            sshd_run(&two(1), 42201),
+            sshd_run(&two(2), 42202),
+            format!(
+                "[run][-d][--rm][--name][{}][-p][127.0.0.1:42203:80][-p][127.0.0.1:42204:443][{IMAGE}][sleep][infinity]",
+                two(3)
+            ),
+            // the last started is removed first
+            rm(&two(3)),
+            rm(&two(2)),
+            rm(&two(1)),
+        ]
+    );
+    // docker never had to say a port was taken
+    assert_eq!(r.count("docker run"), 4, "{:?}", r.lines("order"));
+}
+
+#[test]
+fn a_container_with_a_port_is_removed_when_its_case_fails() {
+    let d = bed(true);
+    let r = run_in_child(d.path(), "fails_with_a_port");
+    assert_eq!(r.code, 1, "{}", r.out);
+    assert_eq!(r.why("fails_with_a_port"), "the case went wrong");
+    let name = container_name(&r, "fails_with_a_port", 1);
+    assert_eq!(
+        calls(&d.path().join("docker")),
+        vec![sshd_run(&name, 42201), rm(&name)]
+    );
+}
+
+#[test]
+fn a_failed_removal_of_a_container_with_a_port_fails_the_case_naming_the_container() {
+    let d = bed(true);
+    touch(d.path(), "docker-rm-fails");
+    let r = run_in_child(d.path(), "ports_one");
+    assert_eq!(r.code, 1, "{}", r.out);
+    let name = container_name(&r, "ports_one", 1);
+    assert!(
+        r.why("ports_one").starts_with(&format!(
+            "container {name} was not removed: docker rm -f {name} failed"
+        )),
+        "{}",
+        r.out
+    );
+    assert_eq!(r.lines("published").len(), 1, "{}", r.out);
+}
+
+#[test]
+fn a_case_that_holds_the_whole_range_is_refused_a_port_more_without_a_run_and_gets_a_plain_container()
+ {
+    let d = bed(true);
+    let r = run_in_child(d.path(), "fills_the_range");
+    assert_eq!(r.code, 0, "{}", r.out);
+    assert_eq!(
+        r.lines("published"),
+        strings(&[
+            "fills_the_range 8001 42201 192.0.2.20:42201",
+            "fills_the_range 8008 42208 192.0.2.20:42208",
+        ])
+    );
+    assert_eq!(
+        r.lines("refused"),
+        strings(&[
+            "every port of the endpoint's range 42201-42208 is taken: 8 by this case's containers, 0 as docker said"
+        ])
+    );
+    // two runs: the refused request was never given to docker, and its name
+    // went to the next container
+    let published: String = (1..=8)
+        .map(|n| format!("[-p][127.0.0.1:{}:{}]", 42200 + n, 8000 + n))
+        .collect();
+    let (first, second) = (
+        container_name(&r, "fills_the_range", 1),
+        container_name(&r, "fills_the_range", 2),
+    );
+    assert_eq!(
+        calls(&d.path().join("docker")),
+        vec![
+            format!("[run][-d][--rm][--name][{first}]{published}[{IMAGE}][sleep][infinity]"),
+            format!("[run][-d][--rm][--name][{second}][{IMAGE}][sleep][infinity]"),
+            rm(&second),
+            rm(&first),
+        ]
+    );
+}
+
+#[test]
+fn a_port_of_0_a_bad_variable_name_a_port_given_twice_and_a_flag_as_the_image_are_refused_before_the_provider_is_called()
+ {
+    let d = bed(true);
+    let r = run_in_child(d.path(), "refused_early");
+    assert_eq!(r.code, 0, "{}", r.out);
+    assert_eq!(
+        r.lines("refused"),
+        strings(&[
+            "refused before running docker: port 0 cannot be published",
+            "refused before running docker: a variable has an empty name",
+            "refused before running docker: variable name \"A=B\" holds =",
+            "refused before running docker: container port 22 is published twice",
+            "refused before running docker: image \"--privileged\": not empty, no space or control character, not starting with -",
+        ])
+    );
+    assert!(r.lines("order").is_empty(), "{:?}", r.lines("order"));
+    assert!(calls(&d.path().join("docker")).is_empty());
+}
+
+#[test]
+fn more_ports_than_the_range_holds_is_refused_before_docker_runs() {
+    let d = bed(true);
+    let r = run_in_child(d.path(), "refused_for_the_range");
+    assert_eq!(r.code, 0, "{}", r.out);
+    assert_eq!(
+        r.lines("refused"),
+        strings(&[
+            "refused before running docker: 9 ports to publish, and the endpoint's range 42201-42208 holds 8"
+        ])
+    );
+    // the range is the provider's answer, so the provider was asked
+    assert_eq!(r.lines("order"), strings(&["check", "up", "down"]));
+    assert!(calls(&d.path().join("docker")).is_empty());
+}
+
+#[test]
+fn the_note_says_both_ways_a_case_starts_a_container() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/execution-model.html");
+    let note = std::fs::read_to_string(&path).unwrap();
+    let from = note.find(r#"id="harness""#).unwrap();
+    let harness = &note[from..];
+    let harness = &harness[..harness.find("</section>").unwrap()];
+    for want in [
+        "<code>Context::container(image)</code>",
+        "&lt;image&gt; sleep infinity</code>",
+        "<code>Context::container_with(&amp;request)</code>",
+        "<code>ContainerRequest</code>",
+        "-p &lt;publish_addr&gt;:&lt;P&gt;:&lt;port&gt;",
+        "-e &lt;NAME&gt;=&lt;value&gt;",
+        "<code>port is already allocated</code>",
+        "<code>address already in use</code>",
+        "<code>docker rm -f &lt;name&gt;</code>",
+        "<code>Container::host_port(port)</code>",
+        "<code>Container::dial(port)</code>",
+        "<code>&lt;connect_addr&gt;:&lt;P&gt;</code>",
+        "no field for a privilege, a volume, a network or a raw flag",
+        "every port of the endpoint's range &lt;first&gt;-&lt;last&gt; is taken",
+    ] {
+        assert!(harness.contains(want), "the note lacks {want:?}");
+    }
+    for gone in ["one way only", "It takes no ports"] {
+        assert!(!harness.contains(gone), "the note still says {gone:?}");
+    }
+}
+
+#[test]
+fn the_note_says_how_the_engine_and_a_case_reach_the_runs_daemon() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/execution-model.html");
+    let note = std::fs::read_to_string(&path).unwrap();
+    // how the engine's transport gets its environment, with the other shells
+    let from = note.find(r#"id="ssh""#).unwrap();
+    let shells = &note[from..];
+    let shells = &shells[..shells.find("</section>").unwrap()];
+    for want in [
+        "<code>docker exec -i &lt;container&gt; bash</code>",
+        "inherits the environment of the process the engine runs in",
+        "<code>DockerTransport::env(k, v)</code> adds a variable",
+    ] {
+        assert!(shells.contains(want), "the note lacks {want:?}");
+    }
+    let from = note.find(r#"id="harness""#).unwrap();
+    let harness = &note[from..];
+    let harness = &harness[..harness.find("</section>").unwrap()];
+    for want in [
+        "<code>Docker::command()</code>",
+        "stdin from <code>/dev/null</code>",
+        "<code>Docker::transport()</code>",
+        "an empty <code>DOCKER_CONTEXT</code>",
+        "in the runner's own process",
+        "<code>just live-bin</code>",
+        "<code>x86_64-unknown-linux-musl</code>",
+        "<code>tmp/live/</code>",
+    ] {
+        assert!(harness.contains(want), "the note lacks {want:?}");
+    }
+    for gone in [
+        "starts the proof runner again",
+        "such as one that runs the engine's Docker transport",
+    ] {
+        assert!(!harness.contains(gone), "the note still says {gone:?}");
+    }
 }
 
 #[test]

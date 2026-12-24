@@ -18,21 +18,21 @@
 //!
 //! The site binary is the example `proof-site`, in `examples/` beside this
 //! binary, or the file `TP_PROOF_SITE` names. A site binary has no flag that
-//! targets a container, so the Docker case starts this binary again,
-//! `harness-proof --apply-in-container <container> <log>`, with the case's
-//! Docker endpoint in its environment, and reads the log it writes as a site
+//! targets a container, so the Docker case applies the playbook in this
+//! process, through the transport the run's Docker gives
+//! ([`Docker::transport`]), and reads the log the engine writes as a site
 //! run's.
 
 #[path = "../../examples/proof-site/playbook.rs"]
 mod playbook;
 
-use std::ffi::OsString;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::ExitCode;
+use std::rc::Rc;
 
 use serde_json::json;
-use telepatch::executor::{HostSpec, RunOpts, Target, run};
-use telepatch::transport::docker::DockerTransport;
+use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch_harness::{
     Ansible, Case, CaseError, CaseResult, Comparison, Context, Docker, Site, SiteRun,
 };
@@ -48,14 +48,8 @@ const ANSIBLE_PLAYBOOK: &str = "site.yml";
 const ANSIBLE_PLAYBOOK_TEXT: &str = include_str!("../../proof/ansible/site.yml");
 /// The variable that names another site binary.
 const SITE_ENV: &str = "TP_PROOF_SITE";
-/// The first argument of the apply in a container; no case name starts with `-`.
-const APPLY: &str = "--apply-in-container";
 
 fn main() -> ExitCode {
-    let args: Vec<OsString> = std::env::args_os().collect();
-    if args.get(1).is_some_and(|a| a == APPLY) {
-        return apply_in_container(&args[2..]);
-    }
     telepatch_harness::main(&[
         Case::new("machine", machine),
         Case::new("comparison", comparison),
@@ -153,37 +147,29 @@ fn ansible_dir(cx: &Context) -> Result<PathBuf, CaseError> {
     Ok(dir)
 }
 
-/// The nth apply of the playbook to `container`: this binary started again
-/// with the run's Docker endpoint, its log `apply<n>.jsonl` and what it
-/// printed `apply<n>.out` in the case's directory.
+/// The nth apply of the playbook to `container`, in this process: the engine
+/// runs with the transport of the run's Docker, so its `docker exec` reaches
+/// the run's daemon. The log is `apply<n>.jsonl` in the case's directory, and
+/// what the engine printed, with its report, is `apply<n>.out`.
 fn apply(cx: &Context, docker: &Docker, container: &str, n: u32) -> Result<SiteRun, CaseError> {
     let log = cx.dir().join(format!("apply{n}.jsonl"));
     let out = cx.dir().join(format!("apply{n}.out"));
-    let file =
-        std::fs::File::create(&out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
-    let err = file
-        .try_clone()
-        .map_err(|e| format!("cannot open {} twice: {e}", out.display()))?;
-    let exe =
-        std::env::current_exe().map_err(|e| format!("cannot find this binary's path: {e}"))?;
-    let mut cmd = Command::new(&exe);
-    cmd.arg(APPLY)
-        .arg(container)
-        .arg(&log)
-        .stdin(Stdio::null())
-        .stdout(file)
-        .stderr(err);
-    docker.set_env(&mut cmd);
-    let status = cmd
-        .status()
-        .map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
-    let Some(exit) = status.code() else {
-        return Err(format!(
-            "the apply to {container} was ended by a signal ({status}); what it printed is in {}",
-            out.display()
-        )
-        .into());
+    let host = HostSpec {
+        name: container.to_string(),
+        target: Target::Docker(docker.transport()),
+        groups: Vec::new(),
+        vars: playbook::Vars::default(),
     };
+    let printed = Rc::new(RefCell::new(String::new()));
+    let opts = RunOpts {
+        log: Some(log.clone()),
+        stdout: Stdout::Capture(printed.clone()),
+        ..RunOpts::default()
+    };
+    let report = run(&playbook::playbook(), vec![host], opts);
+    let exit = report.exit_code();
+    let text = format!("{}\n{}\n", printed.borrow(), report.render());
+    std::fs::write(&out, text).map_err(|e| format!("cannot write {}: {e}", out.display()))?;
     if !log.is_file() {
         return Err(format!(
             "the apply to {container} exited {exit} and wrote no log {}; what it printed is in {}",
@@ -193,34 +179,6 @@ fn apply(cx: &Context, docker: &Docker, container: &str, n: u32) -> Result<SiteR
         .into());
     }
     Ok(SiteRun::read(log, out, exit)?)
-}
-
-/// `--apply-in-container <container> <log>`: the playbook applied to the
-/// container through the engine's Docker transport, `docker exec` reaching the
-/// daemon this process's environment names, its events in `<log>`. Exits
-/// with the run's exit code.
-fn apply_in_container(args: &[OsString]) -> ExitCode {
-    let [container, log] = args else {
-        eprintln!("usage: harness-proof {APPLY} <container> <log>");
-        return ExitCode::from(2);
-    };
-    let Some(container) = container.to_str() else {
-        eprintln!("the container name {container:?} is not UTF-8");
-        return ExitCode::from(2);
-    };
-    let host = HostSpec {
-        name: container.to_string(),
-        target: Target::Docker(DockerTransport::new()),
-        groups: Vec::new(),
-        vars: playbook::Vars::default(),
-    };
-    let opts = RunOpts {
-        log: Some(PathBuf::from(log)),
-        ..RunOpts::default()
-    };
-    let report = run(&playbook::playbook(), vec![host], opts);
-    println!("\n{}", report.render());
-    ExitCode::from(u8::try_from(report.exit_code()).unwrap_or(1))
 }
 
 /// `what` exited 0.

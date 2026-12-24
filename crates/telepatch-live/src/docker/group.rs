@@ -1,16 +1,16 @@
 //! Live: the `group` primitive on ubuntu:24.04 and rockylinux/rockylinux:10
 //! through the executor over `docker exec`. Run 1 creates a plain and a
 //! system group (and leaves `root`, which exists, alone); run 2 changes
-//! nothing. Run with `just test-live-user`.
+//! nothing. Run with `just test-live group_`.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::report::{HostStatus, Report};
-use telepatch::transport::docker::DockerTransport;
 use telepatch::{Host, Playbook, PlaybookFuture};
+use telepatch_harness::{Case, Context};
 
-use crate::container::Container;
+use super::{Container, case};
 
 fn pb_run(h: Host<()>) -> PlaybookFuture {
     Box::pin(async move {
@@ -28,7 +28,7 @@ fn go(ctr: &Container) -> Report {
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: (),
         }],
         RunOpts {
@@ -40,7 +40,8 @@ fn go(ctr: &Container) -> Report {
 
 /// `getent group n` in the container: the gid, or `None` when absent.
 fn gid(ctr: &Container, name: &str) -> Option<u32> {
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args(["exec", &ctr.name, "getent", "group", name])
         .stdin(Stdio::null())
         .output()
@@ -52,8 +53,8 @@ fn gid(ctr: &Container, name: &str) -> Option<u32> {
     Some(line.trim().split(':').nth(2).unwrap().parse().unwrap())
 }
 
-fn twice(image: &str) {
-    let ctr = Container::start(image);
+fn twice(cx: &mut Context, image: &str) {
+    let ctr = Container::start(cx, image);
     assert_eq!(gid(&ctr, "tpgroup"), None);
     assert_eq!(gid(&ctr, "tpsys"), None);
     let root_gid = gid(&ctr, "root").expect("root group");
@@ -83,14 +84,18 @@ fn twice(image: &str) {
     assert_eq!(gid(&ctr, "tpsys"), Some(sys));
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn group_ubuntu_twice_unchanged() {
-    twice("ubuntu:24.04");
+fn group_ubuntu_twice_unchanged(cx: &mut Context) {
+    twice(cx, "ubuntu:24.04");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn group_rocky_twice_unchanged() {
-    twice("rockylinux/rockylinux:10");
+fn group_rocky_twice_unchanged(cx: &mut Context) {
+    twice(cx, "rockylinux/rockylinux:10");
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![
+        case("group_ubuntu_twice_unchanged", group_ubuntu_twice_unchanged),
+        case("group_rocky_twice_unchanged", group_rocky_twice_unchanged),
+    ]
 }

@@ -4,18 +4,18 @@
 //! Ubuntu the apt cache is refreshed by the engine because the repo op
 //! wrote `/etc/apt/`; on Rocky dnf fetches the metadata of a repo it has no
 //! cache for. Run 2 changes nothing and says nothing in prepare. Run with
-//! `just test-live-repo`; needs docker and the network.
+//! `just test-live repo_`; needs docker and the network.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::facts::os::Family;
 use telepatch::ops::repo::AptRepo;
 use telepatch::report::{HostStatus, Report};
-use telepatch::transport::docker::DockerTransport;
 use telepatch::{Host, Playbook, PlaybookFuture, TraceError, role};
+use telepatch_harness::{Case, Context};
 
-use crate::container::Container;
+use super::{Container, case};
 
 #[role]
 async fn docker_repo(h: &Host<()>) -> Result<(), TraceError> {
@@ -51,7 +51,7 @@ fn go(ctr: &Container) -> Report {
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: (),
         }],
         RunOpts {
@@ -63,7 +63,8 @@ fn go(ctr: &Container) -> Report {
 
 /// `docker exec <ctr> sh -c script`: (success, stdout).
 fn sh(ctr: &Container, script: &str) -> (bool, String) {
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args(["exec", &ctr.name, "sh", "-c", script])
         .stdin(Stdio::null())
         .output()
@@ -74,8 +75,8 @@ fn sh(ctr: &Container, script: &str) -> (bool, String) {
     )
 }
 
-fn twice(image: &str, name: &str, files: &[&str], from_repo: &str) {
-    let ctr = Container::start(image);
+fn twice(cx: &mut Context, image: &str, name: &str, files: &[&str], from_repo: &str) {
+    let ctr = Container::start(cx, image);
     assert!(!sh(&ctr, "command -v docker").0, "docker not preinstalled");
 
     let r1 = go(&ctr);
@@ -115,10 +116,9 @@ fn twice(image: &str, name: &str, files: &[&str], from_repo: &str) {
     }
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn repo_ubuntu_twice_unchanged() {
+fn repo_ubuntu_twice_unchanged(cx: &mut Context) {
     twice(
+        cx,
         "ubuntu:24.04",
         "docker",
         &[
@@ -129,13 +129,20 @@ fn repo_ubuntu_twice_unchanged() {
     );
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn repo_rocky_twice_unchanged() {
+fn repo_rocky_twice_unchanged(cx: &mut Context) {
     twice(
+        cx,
         "rockylinux/rockylinux:10",
         "docker-ce",
         &["/etc/yum.repos.d/docker-ce.repo"],
         "dnf -q info --installed docker-ce-cli | grep -qi 'From repo *: *docker'",
     );
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![
+        case("repo_ubuntu_twice_unchanged", repo_ubuntu_twice_unchanged),
+        case("repo_rocky_twice_unchanged", repo_rocky_twice_unchanged),
+    ]
 }

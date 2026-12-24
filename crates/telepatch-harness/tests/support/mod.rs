@@ -342,9 +342,13 @@ pub const ENDPOINT: &str = r#"{"docker_host": "unix:///run/tp/docker.sock", "pub
 
 /// The stub `docker` at `<dir>/docker`: logs its arguments to `docker.calls`,
 /// its two variables to `docker.env` and `docker <call>` to `order`. With
-/// `<dir>/docker-<call>-fails` it writes two lines to stderr and exits 125.
-/// With `<dir>/docker-exec`, `docker exec ...` becomes that program, on the
-/// same stdin and stdout.
+/// `<dir>/docker-<call>-fails` it exits 125 after writing that file to stderr,
+/// or two lines of its own when the file is empty. With `<dir>/docker-exec`,
+/// `docker exec ...` becomes that program, on the same stdin and stdout. A
+/// `run` that publishes a host port listed, one to a line, in
+/// `<dir>/docker-ports-allocated` or `<dir>/docker-ports-in-use` fails as
+/// Docker does for a port that is taken, with `port is already allocated` or
+/// `address already in use`, and exits 125.
 pub fn docker_stub(dir: &Path) -> PathBuf {
     let d = dir.display();
     let body = format!(
@@ -352,11 +356,32 @@ pub fn docker_stub(dir: &Path) -> PathBuf {
 echo "docker $1" >> "$d/order"
 printf 'DOCKER_HOST=%s DOCKER_CONTEXT=%s\n' "${{DOCKER_HOST-unset}}" "${{DOCKER_CONTEXT-unset}}" >> "$d/docker.env"
 if [ -f "$d/docker-$1-fails" ]; then
-    printf 'docker said one\ndocker said two\n' >&2
+    if [ -s "$d/docker-$1-fails" ]; then
+        cat "$d/docker-$1-fails" >&2
+    else
+        printf 'docker said one\ndocker said two\n' >&2
+    fi
     exit 125
 fi
 if [ "$1" = exec ] && [ -f "$d/docker-exec" ]; then exec "$d/docker-exec"; fi
-if [ "$1" = run ]; then echo 0123456789ab; fi
+if [ "$1" = run ]; then
+    prev=
+    for a in "$@"; do
+        if [ "$prev" = -p ]; then
+            at=${{a%:*}}
+            if grep -qx "${{at##*:}}" "$d/docker-ports-allocated" 2>/dev/null; then
+                echo "docker: Error response from daemon: driver failed programming external connectivity on endpoint example (0123456789ab): Bind for $at failed: port is already allocated." >&2
+                exit 125
+            fi
+            if grep -qx "${{at##*:}}" "$d/docker-ports-in-use" 2>/dev/null; then
+                echo "docker: Error response from daemon: failed to bind host port for $at:172.17.0.2:${{a##*:}}/tcp: address already in use" >&2
+                exit 125
+            fi
+        fi
+        prev=$a
+    done
+    echo 0123456789ab
+fi
 exit 0"#
     );
     stub(dir, "docker", &body)

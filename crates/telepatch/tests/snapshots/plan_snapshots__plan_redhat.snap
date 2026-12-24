@@ -2,7 +2,7 @@
 source: crates/telepatch/tests/plan_snapshots.rs
 expression: "trace(&playbook(), &host(\"web2\", \"rockylinux9\"))"
 ---
-host web2 (os: RedHat/Rocky 9.8)
+host web2 (os: RedHat/Rocky 9.9)
 blocking reads: 0
 
 role web

@@ -1,6 +1,6 @@
 //! Live: the `unit` primitive on ubuntu:24.04 and rockylinux/rockylinux:10,
 //! plain containers with no init (`sleep infinity` is PID 1), through the
-//! executor over `docker exec`. Run with `just test-live-unit`.
+//! executor over `docker exec`. Run with `just test-live unit_`.
 //!
 //! systemd is installed by a `pkg` op (it brings `systemctl` and
 //! `systemd-analyze`). Then one playbook writes a unit and a drop-in for it
@@ -18,15 +18,15 @@
 //!   fails and the file is not written.
 
 use std::cell::RefCell;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::report::{HostStatus, Report};
-use telepatch::transport::docker::DockerTransport;
 use telepatch::{Host, Playbook, PlaybookFuture};
+use telepatch_harness::{Case, Context};
 
-use crate::container::Container;
+use super::{Container, case};
 
 const UNIT: &str = "[Unit]\nDescription=telepatch live unit\n\n[Service]\nExecStart=/bin/sleep infinity\n\n[Install]\nWantedBy=multi-user.target\n";
 const DROP_IN: &str = "[Service]\nEnvironment=TP_LIVE=1\n";
@@ -77,7 +77,7 @@ fn go(ctr: &Container, name: &'static str, f: fn(Host<()>) -> PlaybookFuture) ->
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: (),
         }],
         RunOpts {
@@ -92,7 +92,8 @@ fn go(ctr: &Container, name: &'static str, f: fn(Host<()>) -> PlaybookFuture) ->
 
 /// `docker exec <ctr> sh -c <script>`: (rc, stdout).
 fn exec(ctr: &Container, script: &str) -> (i32, String) {
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args(["exec", &ctr.name, "sh", "-c", script])
         .stdin(Stdio::null())
         .output()
@@ -103,8 +104,8 @@ fn exec(ctr: &Container, script: &str) -> (i32, String) {
     )
 }
 
-fn unit_and_drop_in(image: &str) {
-    let ctr = Container::start(image);
+fn unit_and_drop_in(cx: &mut Context, image: &str) {
+    let ctr = Container::start(cx, image);
     let (r, _) = go(&ctr, "install", pb_install);
     assert_eq!(r.exit_code(), 0, "install:\n{}", r.render());
     let (rc, out) = exec(&ctr, "test -d /run/systemd/system && echo booted");
@@ -176,14 +177,24 @@ fn unit_and_drop_in(image: &str) {
     assert_ne!(rc, 0, "the refused unit was written");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn unit_ubuntu_unit_and_drop_in_offline() {
-    unit_and_drop_in("ubuntu:24.04");
+fn unit_ubuntu_unit_and_drop_in_offline(cx: &mut Context) {
+    unit_and_drop_in(cx, "ubuntu:24.04");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn unit_rocky_unit_and_drop_in_offline() {
-    unit_and_drop_in("rockylinux/rockylinux:10");
+fn unit_rocky_unit_and_drop_in_offline(cx: &mut Context) {
+    unit_and_drop_in(cx, "rockylinux/rockylinux:10");
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![
+        case(
+            "unit_ubuntu_unit_and_drop_in_offline",
+            unit_ubuntu_unit_and_drop_in_offline,
+        ),
+        case(
+            "unit_rocky_unit_and_drop_in_offline",
+            unit_rocky_unit_and_drop_in_offline,
+        ),
+    ]
 }

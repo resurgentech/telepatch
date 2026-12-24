@@ -6,7 +6,8 @@
 //! name, and `--list`. The cases run in the order given, one at a time,
 //! and each prints `PASS <name>` or `FAIL <name>: <why>`; there is no third
 //! result. A case gets a [`Context`], asks it for a machine, and may hand
-//! the machine back; it may ask for Docker and start containers on it
+//! the machine back; it may ask for Docker and start containers on it,
+//! plain ones or ones that publish ports and take variables and a command
 //! (`docker`). A machine or a container that is still up when the case ends is
 //! taken down. The Docker daemon is the run's: every case that asks gets the
 //! same one, and it is taken down when the run ends.
@@ -25,7 +26,7 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::cleanup::{self, Cleanup, DownError};
-use crate::docker::{self, Container, Docker, DockerError, DockerRun};
+use crate::docker::{Container, ContainerRequest, Containers, Docker, DockerError, DockerRun};
 use crate::provider::{
     DOCKER_PROVIDER_ENV, MACHINE_PROVIDER_ENV, Machine, MachineProvider, ProviderError, Providers,
 };
@@ -80,8 +81,8 @@ pub struct Context<'r> {
     cleanup: &'r Cleanup,
     /// What the run's cases share.
     run: &'r mut RunState,
-    /// The names of the containers the case started, in order.
-    containers: Vec<String>,
+    /// The containers the case started, and the host ports they hold.
+    containers: Containers,
     /// The first hand-back whose `down` failed: it fails the case.
     release_failed: Option<String>,
     /// The run's output, where the case's own lines go.
@@ -166,24 +167,51 @@ impl Context<'_> {
         self.run.docker.ask(self.providers)
     }
 
-    /// Starts a container on the run's Docker ([`Context::docker`]):
-    /// `docker run -d --rm --name <name> <image> sleep infinity`, the one way
-    /// the harness starts one. The name is `<case>-<label>-<pid>-<n>` for the
-    /// case's nth container. It is removed with `docker rm -f <name>` when the
-    /// case ends, passed, failed or panicked; a failed removal fails the case.
-    /// The daemon stays up for the next case.
+    /// Starts a plain container on the run's Docker ([`Context::docker`]):
+    /// `docker run -d --rm --name <name> <image> sleep infinity`. It is
+    /// [`Context::container_with`] for a request that has an image and
+    /// nothing else.
     pub fn container(&mut self, image: &str) -> Result<Container, DockerError> {
-        docker::check_image(image)?;
+        self.container_with(&ContainerRequest::new(image))
+    }
+
+    /// Starts the container `request` asks for on the run's Docker
+    /// ([`Context::docker`]): `docker run -d --rm --name <name> [-p
+    /// <publish_addr>:<P>:<port>]... [-e <NAME>=<value>]... <image>
+    /// <command>`, with `sleep infinity` as the command when the request has
+    /// none. The name is `<case>-<label>-<pid>-<n>` for the nth name the case
+    /// gave to `docker run`.
+    ///
+    /// For each port the request publishes the harness picks `<P>`, the
+    /// lowest port of the endpoint's range that no container of this case is
+    /// on. When Docker says it is taken (`port is already allocated`,
+    /// `address already in use`) the harness removes what the failed start
+    /// left and tries the next port. Any other failure is the case's at once,
+    /// with the end of stderr; with every port taken the error names the
+    /// range. The host port and where to dial are read back with
+    /// [`Container::host_port`] and [`Container::dial`]. Two containers of a
+    /// case that are up at once get different ports, and a port is free again
+    /// for the next case.
+    ///
+    /// A port of 0, a port given twice, a variable whose name is empty or
+    /// holds `=`, an image that is not one plain argument, and more ports
+    /// than the range holds are refused before `docker` runs.
+    ///
+    /// The container is removed with `docker rm -f <name>` when the case
+    /// ends, passed, failed or panicked; a failed removal fails the case. The
+    /// daemon stays up for the next case.
+    pub fn container_with(&mut self, request: &ContainerRequest) -> Result<Container, DockerError> {
+        // before the provider is asked: a request refused whatever the
+        // endpoint is brings no daemon up
+        request.check()?;
         let d = self.docker()?;
         let name = format!(
             "{}-{}-{}",
             self.machine_name(),
             std::process::id(),
-            self.containers.len() + 1
+            self.containers.given() + 1
         );
-        // kept before the run, so a run that failed half way is removed too
-        self.containers.push(name.clone());
-        docker::start(&d, &name, image)
+        self.containers.start(&d, &name, request)
     }
 
     /// Removes the case's containers, the last started first. Why each
@@ -192,15 +220,7 @@ impl Context<'_> {
         let Some(d) = self.run.docker.docker() else {
             return Vec::new();
         };
-        self.containers
-            .drain(..)
-            .rev()
-            .filter_map(|n| {
-                docker::remove(d, &n)
-                    .err()
-                    .map(|e| format!("container {n} was not removed: {e}"))
-            })
-            .collect()
+        self.containers.remove_all(d)
     }
 
     /// Prints one line of the case's own to the run's output, between the
@@ -372,7 +392,7 @@ fn run_case(
         providers,
         cleanup,
         run,
-        containers: Vec::new(),
+        containers: Containers::default(),
         release_failed: None,
         out,
     };

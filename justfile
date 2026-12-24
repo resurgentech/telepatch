@@ -1,17 +1,18 @@
-# The shared test harness (scripts/harness, T180): the machine contract, the
-# docker guard, the oracle and test-vm runners. It names no site, host or VM
-# tool; this justfile is its caller here and exports what it reads
-# (scripts/harness/lib/site.sh). A machine provider comes from TP_MACHINES
-# (lib/machine.sh).
+# The tests of this repo that touch a real system are cases of the Rust
+# harness (crates/telepatch-harness, crates/telepatch-live): test-live,
+# os-fixtures and the prove-* recipes below. What is left here of the bash
+# harness is:
+#   - scripts/harness/ itself, which stays for the repos that call it by path;
+#   - `just harness-selftest`, its own self-test;
+#   - `just compare-proof`, which holds its comparison (lib/compare.sh) to
+#     the Rust one.
+# No other recipe starts a script of it.
 #
 # Local settings (TP_SANDBOX_REPOS, TP_PRIVATE_WORDS) come from .env
 # (gitignored; .env.example shows them).
 set dotenv-load
 
 harness := "scripts/harness"
-export TP_SITE_DIR := justfile_directory()
-# outputs under target/ (gitignored), not a build/ dir of this repo
-export TP_BUILD_DIR := justfile_directory() / "target/harness"
 
 # The gate.
 test:
@@ -35,143 +36,46 @@ classify-corpus:
         cargo run -q -p tp -- classify ../ansible/playbooks/container/$p.yml; echo; \
     done
 
-# Regenerate crates/telepatch/tests/fixtures/os-release/<distro> from the
-# upstream images named in ../docker_images/docker-bake.hcl (needs docker and
-# network; not part of the gate). omarchy's base image is stock Arch plus a
-# pacman repo, so its os-release is Arch's. pop-os and omarchy-host are
-# hand-kept and not touched here.
+# Not a gate. Starts cases of the live runner (crates/telepatch-live): the
+# tests of this repo that touch a real system. With a name it runs the cases
+# whose name contains it (`just test-live pkg_`, `just test-live docker_`),
+# with none all of them, and `just test-live --list` prints the names. A case
+# named docker_<name> runs in containers on the daemon of the Docker provider
+# at tests/docker-provider in this directory (ignored by git). All Docker
+# cases of a run share that one daemon, and with no provider each fails with
+# one line that names the path. The daemon pulls the images, most cases need
+# the network in their container (apt, dnf), the ssh cases need ssh and
+# ssh-keygen here, the OpenBao case needs bao here, which it copies into its
+# container, and the os case reads ../docker_images/docker-bake.hcl.
+# It builds first and starts the built binary, never cargo run: a process
+# cargo starts carries TP_SANDBOX_REQUIRED=1 (.cargo/config.toml). A run's
+# files are under target/harness/.
+[positional-arguments]
+test-live *name:
+    cargo build -q -p telepatch-live --bin live
+    target/debug/live "$@"
+
+# Not a gate. Refreshes crates/telepatch/tests/fixtures/os-release/<distro>
+# from the upstream images: one start of the runner's os case with
+# TP_OS_FIXTURES naming that directory. With it set, the case writes there what
+# each image named in ../docker_images/docker-bake.hcl holds as its os-release,
+# then compares as always, against the fixtures compiled into the runner: a run
+# that changed a fixture ends in FAIL on that distro, and passes once the runner
+# is built again. The table in crates/telepatch/src/facts/os.rs and the plan
+# snapshots then follow the new files. It needs what test-live needs: the Docker
+# provider and the network. omarchy's base image is stock Arch plus a pacman
+# repo, so its os-release is Arch's. pop-os and omarchy-host are hand-kept and
+# not touched: no image stands for them.
 os-fixtures:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    bash {{harness}}/lib/docker-guard.sh
-    out=crates/telepatch/tests/fixtures/os-release
-    mkdir -p "$out"
-    sed -nE 's/^ *([a-z0-9]+) += \{ root = "([^"]+)".*/\1 \2/p' ../docker_images/docker-bake.hcl |
-    while read -r distro image; do
-        echo "$distro <- $image"
-        docker run --rm "$image" sh -c 'cat /etc/os-release 2>/dev/null || cat /usr/lib/os-release' > "$out/$distro"
-    done
+    cargo build -q -p telepatch-live --bin live
+    TP_OS_FIXTURES=crates/telepatch/tests/fixtures/os-release target/debug/live docker_os_
 
-# Every docker recipe below (and os-fixtures) starts with the guard and takes a
-# docker endpoint: DOCKER_HOST reaching a disposable daemon, TP_DOCKER_VM its
-# name, and the label tp-docker-vm=<name> on that daemon; without them it
-# exits 2. The recipes that publish a port also read TP_DOCKER_VM_PUBLISH (the
-# address the daemon's machine publishes on), TP_DOCKER_VM_ADDR (the address to
-# connect to) and TP_DOCKER_VM_PORTS (first-last).
-#
-# Live: start each upstream image in docker, read `os` through the docker
-# transport, compare with the committed fixtures. Needs docker; may pull.
-test-live-os:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored os_
-
-# Live: the package playbook through the executor on ubuntu:24.04 and
-# rockylinux/rockylinux:10 via docker exec; second run must change nothing.
-test-live-pkg:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored --nocapture pkg_
-
-# Live: the mise source's system layer in a fresh ubuntu:24.04 container as
-# root (mise installed with an InstallerScript): run 2 changed 0 with the network
-# cut, root-owned config, system shim, a plain user runs it, pin, latest.
-# Needs docker and the network.
-test-live-mise:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored --nocapture mise_
-
-# Live: the SSH transport against an ubuntu:24.04 sshd container (root
-# shell via sudo, read_os, AuthFailed, ConnectRefused, SudoRefused). Needs
-# docker, ssh, ssh-keygen and the network for apt.
-test-live-ssh:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored --nocapture ssh_
-
-# Live: `run --inventory` over two sshd containers on the docker endpoint, each on
-# its own port of TP_DOCKER_VM_PORTS (named in one inventory as
-# ssh://tp@addr:port, a throwaway known-hosts file); a group var reaches one
-# only. Needs docker, ssh, ssh-keygen and the network for apt.
-test-live-inventory:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored --nocapture inventory::
-
-# Live: the group primitive (and, from T47, the user primitive) on
-# ubuntu:24.04 and rockylinux/rockylinux:10 via docker exec; second run
-# must change nothing. Needs docker.
-test-live-user:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored --nocapture group:: user::
-
-# Live: the repo primitive with Docker's real repositories on ubuntu:24.04
-# (apt, deb822 + keyring) and rockylinux/rockylinux:10 (dnf .repo), each
-# installing docker-ce-cli from it in the same run; second run must change
-# nothing. Needs docker and the network.
-test-live-repo:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored --nocapture repo_
-
-# Live: the svc primitive on ubuntu:24.04 and rockylinux/rockylinux:10 in
-# plain containers with no init: skipped without systemctl; with systemd
-# installed, the unit is enabled offline and the start is skipped; second
-# run must change nothing. Needs docker and the network (apt/dnf).
-test-live-svc:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored --nocapture svc_
-
-# Live: the unit primitive on ubuntu:24.04 and rockylinux/rockylinux:10 in
-# plain containers with no init: systemd installed by a pkg op, then a unit
-# and a drop-in written and checked by systemd-analyze verify, the unit
-# enabled offline (no daemon-reload without a running systemd); second run
-# must change nothing; a unit verify refuses is not written. Needs docker
-# and the network (apt/dnf).
-test-live-unit:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored --nocapture unit_
-
-# Live: the fetch value with .from(..) and .unpack(..).strip(1) on
-# ubuntu:24.04 and rockylinux/rockylinux:10 in plain containers with no init:
-# a python3 http.server on 127.0.0.1 inside the container serves a file and a
-# tar.gz; run 1 downloads, verifies, caches by sha256, places and unpacks;
-# the server is then stopped and run 2 must change nothing and call no
-# network; a wrong checksum blocks before apply. Needs docker and the network
-# (apt/dnf for python3, and curl where the image has none).
-test-live-fetch:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored --nocapture fetch_
-
-# Live: git checkout on ubuntu:24.04. The remote is a bare repo created
-# inside the container. Needs docker and the network (apt install git).
-test-live-git:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored --nocapture git_
-
-# Live: the Terminfo resource on ubuntu:24.04. Run 1 compiles an entry with
-# tic; run 2 changes nothing. Needs docker and the network (apt install
-# ncurses-bin).
-test-live-resource:
-    bash {{harness}}/lib/docker-guard.sh
-    cargo test -p telepatch --test live -- --ignored --nocapture resource_
-
-# Live: OpenBao dev server in a plain debian:13 container on the docker
-# endpoint's daemon. Inherited BAO_* and VAULT_* are dropped here; the test
-# sets its own. Nothing reads .env. Needs the docker endpoint and the network.
-test-live-openbao:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    bash {{harness}}/lib/docker-guard.sh
-    while IFS='=' read -r name _; do
-        case $name in
-            BAO_*|VAULT_*) unset "$name" ;;
-        esac
-    done < <(env)
-    cargo test -p telepatch-openbao --test live -- --ignored --nocapture live_
-
-# The harness's self-tests: the rules every harness script keeps (no site or
-# host name in it), each script's --self-test against a fixture site, and the
-# docker guard refusing every docker recipe of this justfile without a labelled
-# daemon. No VM, no docker, no network: stubs only.
+# The bash harness's own self-test: the rules every script under scripts/harness
+# keeps (no site or host name in it), then each script's --self-test against a
+# fixture site, the Docker guard's among them, with no list of recipes to try.
+# No VM, no docker, no network: stubs only.
 harness-selftest:
     bash {{harness}}/selftest.sh
-    TP_GUARD_TARGETS=scripts/guard.targets bash {{harness}}/lib/docker-guard.sh --self-test
 
 # Build examples/hello for musl and fail unless the binary is static; then
 # smoke-test it.
@@ -266,6 +170,32 @@ prove-comparison:
 prove-docker:
     cargo build -q -p telepatch-harness --bin harness-proof
     target/debug/harness-proof docker
+
+# Not a gate, and it starts nothing. Builds the live runner, the proof runner
+# and the proof's site for x86_64-unknown-linux-musl, fails unless all three
+# are static, and copies them to tmp/live/ (ignored by git) as live,
+# harness-proof and examples/proof-site, where the proof runner looks for its
+# site: binaries that start on a machine that did not build them. A run is
+# then tmp/live/live <name> or tmp/live/harness-proof <case>, from the
+# directory that holds the providers.
+live-bin:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target=x86_64-unknown-linux-musl
+    cargo build --release --target "$target" -p telepatch-harness --bin harness-proof --example proof-site
+    cargo build --release --target "$target" -p telepatch-live --bin live
+    mkdir -p tmp/live/examples
+    for f in harness-proof examples/proof-site live; do
+        install -m 755 "target/$target/release/$f" "tmp/live/$f"
+        desc=$(file -b "tmp/live/$f")
+        ldd_out=$(ldd "tmp/live/$f" 2>&1 || true)
+        if echo "$desc" | grep -Eq 'statically linked|static-pie linked' \
+           || echo "$ldd_out" | grep -Eq 'not a dynamic executable|statically linked'; then
+            echo "tmp/live/$f: static ($desc)"
+        else
+            echo "tmp/live/$f: NOT static ($desc; $ldd_out)" >&2; exit 1
+        fi
+    done
 
 # T124: record the real stage, cache, run dir and every mount point's
 # `.telepatch` before and after `cargo test --workspace` here and `cargo

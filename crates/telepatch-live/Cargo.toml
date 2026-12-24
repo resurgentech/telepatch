@@ -1,0 +1,20 @@
+[package]
+name = "telepatch-live"
+description = "The live runner: the tests that need a real Docker daemon or machine, as cases of the test harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "live"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+telepatch = { workspace = true }
+telepatch-harness = { workspace = true }
+telepatch-openbao = { workspace = true }
+tempfile = "3"
+tokio = { version = "1.54.1", features = ["rt", "time"] }

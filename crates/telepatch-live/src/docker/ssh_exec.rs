@@ -3,16 +3,18 @@
 //! shell, `as_user("alice")` ops and fact reads on alice's `sudo -n -iu`
 //! shell; a second run changes nothing; a user that does not exist, or
 //! whose login shell refuses, blocks the host with nothing applied. Run
-//! with `just test-live-ssh`.
+//! with `just test-live ssh_exec_`.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::report::{HostStatus, Report};
 use telepatch::{Host, Playbook, PlaybookFuture, sh};
+use telepatch_harness::{Case, Context};
 
-use crate::sshd::{SERIAL, Sshd, ssh_processes, transport};
+use super::case;
+use super::sshd_container::{Sshd, ssh_processes, transport};
 
 fn go(d: &Sshd, pb: &Playbook<()>) -> Report {
     let r = run(
@@ -34,7 +36,8 @@ fn go(d: &Sshd, pb: &Playbook<()>) -> Report {
 
 /// `sh -c script` in the container as root; its stdout.
 fn exec(d: &Sshd, script: &str) -> String {
-    let out = Command::new("docker")
+    let out = d
+        .docker()
         .args(["exec", &d.name, "sh", "-c", script])
         .stdin(Stdio::null())
         .output()
@@ -89,11 +92,8 @@ fn blocked_carol(h: Host<()>) -> PlaybookFuture {
     blocked_as(h, "carol")
 }
 
-#[test]
-#[ignore = "needs docker and the network"]
-fn ssh_exec_routes_principals_against_sshd() {
-    let _serial = SERIAL.blocking_lock();
-    let d = Sshd::start();
+fn ssh_exec_routes_principals_against_sshd(cx: &mut Context) {
+    let d = Sshd::start(cx);
     let pb = Playbook::new("alice", alice_pb);
 
     let r1 = go(&d, &pb);
@@ -155,11 +155,8 @@ fn dave_pb(h: Host<()>) -> PlaybookFuture {
 /// An account the run creates is then addressed with `as_user` in the same
 /// run: the engine ends the window after the `user` op, so prepare's
 /// `getent` check and the `sudo -n -iu dave` shell come after `useradd`.
-#[test]
-#[ignore = "needs docker and the network"]
-fn ssh_exec_runs_as_a_user_the_run_creates() {
-    let _serial = SERIAL.blocking_lock();
-    let d = Sshd::start();
+fn ssh_exec_runs_as_a_user_the_run_creates(cx: &mut Context) {
+    let d = Sshd::start(cx);
     assert_eq!(exec(&d, "getent passwd dave || echo none"), "none\n");
     let pb = Playbook::new("dave", dave_pb);
 
@@ -196,12 +193,9 @@ fn timeout_pb(h: Host<()>) -> PlaybookFuture {
 
 /// `.timeout` over a real sshd: the second shell (`sudo -n -H bash`, a
 /// second channel) takes the op's process group down, the shell that ran
-/// the op is still usable, and the next op runs. Run by T104.
-#[test]
-#[ignore = "needs docker and the network"]
-fn ssh_exec_timeout_kills_the_group_and_the_next_op_runs() {
-    let _serial = SERIAL.blocking_lock();
-    let d = Sshd::start();
+/// the op is still usable, and the next op runs.
+fn ssh_exec_timeout_kills_the_group_and_the_next_op_runs(cx: &mut Context) {
+    let d = Sshd::start(cx);
     let pb = Playbook::new("timeout", timeout_pb);
     let r = go(&d, &pb);
     assert_ne!(r.exit_code(), 1, "{}", r.render());
@@ -222,4 +216,22 @@ fn ssh_exec_timeout_kills_the_group_and_the_next_op_runs() {
     );
     assert_eq!(left.trim(), "0", "a sleep outlived its op");
     none_left();
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![
+        case(
+            "ssh_exec_routes_principals_against_sshd",
+            ssh_exec_routes_principals_against_sshd,
+        ),
+        case(
+            "ssh_exec_runs_as_a_user_the_run_creates",
+            ssh_exec_runs_as_a_user_the_run_creates,
+        ),
+        case(
+            "ssh_exec_timeout_kills_the_group_and_the_next_op_runs",
+            ssh_exec_timeout_kills_the_group_and_the_next_op_runs,
+        ),
+    ]
 }

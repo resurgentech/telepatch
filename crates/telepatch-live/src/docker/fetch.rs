@@ -1,6 +1,6 @@
 //! Live: the `fetch` value and `.from(..)` / `.unpack(..).strip(1)` on
 //! ubuntu:24.04 and rockylinux/rockylinux:10, plain containers with no init,
-//! through the executor over `docker exec`. Run with `just test-live-fetch`.
+//! through the executor over `docker exec`. Run with `just test-live fetch_`.
 //!
 //! No network beyond what the distro's manager needs to install `python3`
 //! (and `curl` where the image has none): the files are served by
@@ -28,7 +28,7 @@
 //! [`fetch_after_the_op_that_installs_curl`]).
 //!
 //! And a host with `wget` and no `curl` from the start
-//! (`fetch_*_wget_only`, T86e): GNU wget on Ubuntu; on Rocky, EPEL's
+//! (`fetch_*_wget_only`): GNU wget on Ubuntu; on Rocky, EPEL's
 //! `wget2` (the `wget2-wget` shim is not in Rocky 10 or EPEL 10, so the
 //! setup points `wget` at `wget2`). wget2's libwget leaves
 //! `/tmp/.wget-hsts_lck_<uid>` and `/tmp/.wget-hpkp_lck_<uid>` whenever
@@ -39,16 +39,16 @@
 //! `Sum::json` through that `wget` alone (see [`fetch_with_wget_only`]).
 
 use std::cell::RefCell;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::ops::pkg::{BinaryRelease, Latest, Sum};
 use telepatch::report::{FetchState, HostStatus, Report};
-use telepatch::transport::docker::DockerTransport;
 use telepatch::{Host, Playbook, PlaybookFuture};
+use telepatch_harness::{Case, Context};
 
-use crate::container::Container;
+use super::{Container, case};
 
 const PORT: u16 = 8765;
 
@@ -104,7 +104,7 @@ fn go(
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: v.clone(),
         }],
         RunOpts {
@@ -119,7 +119,8 @@ fn go(
 
 /// `docker exec <ctr> sh -c <script>`: (rc, stdout).
 fn exec(ctr: &Container, script: &str) -> (i32, String) {
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args(["exec", &ctr.name, "sh", "-c", script])
         .stdin(Stdio::null())
         .output()
@@ -130,8 +131,8 @@ fn exec(ctr: &Container, script: &str) -> (i32, String) {
     )
 }
 
-fn fetch_from_a_local_server(image: &str) {
-    let ctr = Container::start(image);
+fn fetch_from_a_local_server(cx: &mut Context, image: &str) {
+    let ctr = Container::start(cx, image);
     // what the image lacks: python3 for the server, curl for the engine
     let (rc, _) = exec(&ctr, "command -v curl");
     let mut v = V {
@@ -161,7 +162,8 @@ fn fetch_from_a_local_server(image: &str) {
     let (_, tgz) = exec(&ctr, "sha256sum /srv/www/dataset.tgz | cut -d' ' -f1");
     v.plain_sum = plain.clone();
     v.tgz_sum = tgz.clone();
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args([
             "exec",
             "-d",
@@ -335,7 +337,7 @@ fn go_b(ctr: &Container) -> (Report, String) {
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: B,
         }],
         RunOpts {
@@ -376,8 +378,8 @@ fn publish(ctr: &Container, arch: &str, v: &str, n: u32) -> (String, String) {
     (t, one)
 }
 
-fn fetch_binary_release_from_a_local_server(image: &str) {
-    let ctr = Container::start(image);
+fn fetch_binary_release_from_a_local_server(cx: &mut Context, image: &str) {
+    let ctr = Container::start(cx, image);
     let (rc, _) = exec(&ctr, "command -v curl");
     let mut v = V {
         install: vec!["python3".into()],
@@ -397,7 +399,8 @@ fn fetch_binary_release_from_a_local_server(image: &str) {
     }
     .to_string();
     let (t1, o1) = publish(&ctr, &arch, "1.2.3", 1);
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args([
             "exec",
             "-d",
@@ -511,31 +514,23 @@ fn fetch_binary_release_from_a_local_server(image: &str) {
     assert_eq!(near, "", "no candidate or old tree left beside a target");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn fetch_ubuntu_binary_release() {
-    fetch_binary_release_from_a_local_server("ubuntu:24.04");
+fn fetch_ubuntu_binary_release(cx: &mut Context) {
+    fetch_binary_release_from_a_local_server(cx, "ubuntu:24.04");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn fetch_rocky_binary_release() {
-    fetch_binary_release_from_a_local_server("rockylinux/rockylinux:10");
+fn fetch_rocky_binary_release(cx: &mut Context) {
+    fetch_binary_release_from_a_local_server(cx, "rockylinux/rockylinux:10");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn fetch_ubuntu_from_a_local_server() {
-    fetch_from_a_local_server("ubuntu:24.04");
+fn fetch_ubuntu_from_a_local_server(cx: &mut Context) {
+    fetch_from_a_local_server(cx, "ubuntu:24.04");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn fetch_rocky_from_a_local_server() {
-    fetch_from_a_local_server("rockylinux/rockylinux:10");
+fn fetch_rocky_from_a_local_server(cx: &mut Context) {
+    fetch_from_a_local_server(cx, "rockylinux/rockylinux:10");
 }
 
-/// A host with no `curl`, `wget` or `cmp` (T83a): one window holds a `pkg`
+/// A host with no `curl`, `wget` or `cmp`: one window holds a `pkg`
 /// op installing `curl`, then a `.from` and a binary release served from
 /// the container. Prepare finds no downloader, so the window splits after
 /// the pkg op: `curl` is installed as window 1, and the download and the
@@ -573,8 +568,8 @@ fn pb_after_curl(h: Host<T>) -> PlaybookFuture {
     })
 }
 
-fn fetch_after_the_op_that_installs_curl(image: &str) {
-    let ctr = Container::start(image);
+fn fetch_after_the_op_that_installs_curl(cx: &mut Context, image: &str) {
+    let ctr = Container::start(cx, image);
     // python3 for the server, installed while the image's own curl (if
     // any) is still there
     let v = V {
@@ -616,7 +611,8 @@ fn fetch_after_the_op_that_installs_curl(image: &str) {
     assert_eq!(rc, 0, "writing the served file: {o}");
     let (_, plain) = exec(&ctr, "sha256sum /srv/www/plain.txt | cut -d' ' -f1");
     let (t1, _) = publish(&ctr, &arch, "1.2.3", 1);
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args([
             "exec",
             "-d",
@@ -648,7 +644,7 @@ fn fetch_after_the_op_that_installs_curl(image: &str) {
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: T {
                 plain_sum: plain.clone(),
             },
@@ -710,16 +706,12 @@ fn fetch_after_the_op_that_installs_curl(image: &str) {
     assert!(!out.contains("command not found"), "{out}");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn fetch_ubuntu_after_the_op_that_installs_curl() {
-    fetch_after_the_op_that_installs_curl("ubuntu:24.04");
+fn fetch_ubuntu_after_the_op_that_installs_curl(cx: &mut Context) {
+    fetch_after_the_op_that_installs_curl(cx, "ubuntu:24.04");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn fetch_rocky_after_the_op_that_installs_curl() {
-    fetch_after_the_op_that_installs_curl("rockylinux/rockylinux:10");
+fn fetch_rocky_after_the_op_that_installs_curl(cx: &mut Context) {
+    fetch_after_the_op_that_installs_curl(cx, "rockylinux/rockylinux:10");
 }
 
 /// Rocky 10's own `wget` is GNU wget. EPEL 10 ships `wget2` as
@@ -756,15 +748,20 @@ chmod 755 /usr/bin/wget
 wget --version | head -n 1 | grep -qi wget2
 "#;
 
-/// A host with `wget` and no `curl` (T86e). `wget_pkg`, when set, is
+/// A host with `wget` and no `curl`. `wget_pkg`, when set, is
 /// installed with `python3` while the image's own tools are still there;
 /// `after` is a shell setup that runs next (Rocky: EPEL `wget2`). Then
 /// every `curl` package is removed (keeping libcurl, which dnf needs),
 /// and `command -v curl` must fail. The `.from` and the binary release
 /// then run through `wget` in a single window (no split: wget was there
 /// from the start), and a second run changes nothing.
-fn fetch_with_wget_only(image: &str, wget_pkg: Option<&str>, after: Option<&str>) {
-    let ctr = Container::start(image);
+fn fetch_with_wget_only(
+    cx: &mut Context,
+    image: &str,
+    wget_pkg: Option<&str>,
+    after: Option<&str>,
+) {
+    let ctr = Container::start(cx, image);
     let mut install = vec!["python3".to_string()];
     if let Some(pkg) = wget_pkg {
         install.push(pkg.to_string());
@@ -811,7 +808,8 @@ fn fetch_with_wget_only(image: &str, wget_pkg: Option<&str>, after: Option<&str>
     assert_eq!(rc, 0, "writing the served file: {o}");
     let (_, plain) = exec(&ctr, "sha256sum /srv/www/plain.txt | cut -d' ' -f1");
     let (t1, _) = publish(&ctr, &arch, "1.2.3", 1);
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args([
             "exec",
             "-d",
@@ -844,7 +842,7 @@ fn fetch_with_wget_only(image: &str, wget_pkg: Option<&str>, after: Option<&str>
             vec![HostSpec {
                 groups: Vec::new(),
                 name: "c".into(),
-                target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+                target: Target::Docker(ctr.transport().container("c", &ctr.name)),
                 vars: T {
                     plain_sum: plain.clone(),
                 },
@@ -970,7 +968,7 @@ fn go_deb(ctr: &Container, name: &'static str, v: &DebVars) -> (Report, String) 
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: v.clone(),
         }],
         RunOpts {
@@ -983,10 +981,8 @@ fn go_deb(ctr: &Container, name: &'static str, v: &DebVars) -> (Report, String) 
     (r, text)
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn fetch_ubuntu_pkg_from_a_deb() {
-    let ctr = Container::start("ubuntu:24.04");
+fn fetch_ubuntu_pkg_from_a_deb(cx: &mut Context) {
+    let ctr = Container::start(cx, "ubuntu:24.04");
     let (rc, _) = exec(&ctr, "command -v curl");
     let mut install = vec!["python3".to_string()];
     if rc != 0 {
@@ -1025,7 +1021,8 @@ fn fetch_ubuntu_pkg_from_a_deb() {
     assert_eq!(rc, 0, "sha256: {sum}");
     assert_eq!(sum.len(), 64, "{sum}");
 
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args([
             "exec",
             "-d",
@@ -1090,14 +1087,37 @@ fn fetch_ubuntu_pkg_from_a_deb() {
     assert_eq!(tmp_after, tmp_before, "nothing left in /tmp");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn fetch_ubuntu_wget_only() {
-    fetch_with_wget_only("ubuntu:24.04", Some("wget"), None);
+fn fetch_ubuntu_wget_only(cx: &mut Context) {
+    fetch_with_wget_only(cx, "ubuntu:24.04", Some("wget"), None);
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn fetch_rocky_wget_only() {
-    fetch_with_wget_only("rockylinux/rockylinux:10", None, Some(ROCKY_WGET2));
+fn fetch_rocky_wget_only(cx: &mut Context) {
+    fetch_with_wget_only(cx, "rockylinux/rockylinux:10", None, Some(ROCKY_WGET2));
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![
+        case("fetch_ubuntu_binary_release", fetch_ubuntu_binary_release),
+        case("fetch_rocky_binary_release", fetch_rocky_binary_release),
+        case(
+            "fetch_ubuntu_from_a_local_server",
+            fetch_ubuntu_from_a_local_server,
+        ),
+        case(
+            "fetch_rocky_from_a_local_server",
+            fetch_rocky_from_a_local_server,
+        ),
+        case(
+            "fetch_ubuntu_after_the_op_that_installs_curl",
+            fetch_ubuntu_after_the_op_that_installs_curl,
+        ),
+        case(
+            "fetch_rocky_after_the_op_that_installs_curl",
+            fetch_rocky_after_the_op_that_installs_curl,
+        ),
+        case("fetch_ubuntu_pkg_from_a_deb", fetch_ubuntu_pkg_from_a_deb),
+        case("fetch_ubuntu_wget_only", fetch_ubuntu_wget_only),
+        case("fetch_rocky_wget_only", fetch_rocky_wget_only),
+    ]
 }

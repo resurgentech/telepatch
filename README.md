@@ -244,9 +244,7 @@ are needed only for the live tests.
 ```
 just test            # cargo test --workspace: the gate
 just lint            # clippy with -D warnings, rustfmt check
-just test-live-os    # read `os` through docker exec on all the upstream images
-just test-live-pkg   # the package playbook end to end on ubuntu:24.04 and rockylinux:10
-just test-live-ssh   # the SSH transport against an sshd container: root and user shells, auth and sudo failures
+just test-live pkg_  # the live tests whose name contains pkg_, on a Docker daemon from your provider (below)
 just musl-example    # build examples/hello static for x86_64-unknown-linux-musl
 ```
 
@@ -338,6 +336,31 @@ What each example needs, on the machine that runs it:
 - The Docker example: a `docker` client and a Docker daemon you reach without a
   password.
 
+### The live tests
+
+The engine's own tests that touch a real system are cases of one runner,
+`live`, in `crates/telepatch-live`. A case's name starts with what it needs.
+A `docker_` case runs in containers on the daemon your Docker provider
+names, and every Docker case of a run shares that one daemon: the provider is
+asked once, and the daemon is taken down when the run ends.
+
+```
+just test-live --list    # the names
+just test-live docker_   # every Docker case, one at a time
+just test-live pkg_      # the cases whose name contains pkg_
+```
+
+The name is matched as a substring, and with none every case runs. The
+recipe builds the runner and starts it here, so the provider is
+`tests/docker-provider` in this directory. With none in place each Docker
+case fails with one line, `FAIL <case>: no docker provider at
+…/tests/docker-provider`, and no `docker` command is run. These are not
+gates: the daemon pulls the public images the cases name, and most cases
+install packages in their container, so they need the network. The ssh cases
+also need `ssh` and `ssh-keygen` on your machine, and the `os` case reads the
+image list from `../docker_images/docker-bake.hcl`. A run's files are under
+`target/harness/`.
+
 ## Layout
 
 ```
@@ -345,6 +368,7 @@ crates/telepatch           the engine: trace, resolver, optimizer, executor, pre
 crates/telepatch/examples  hello: the smallest playbook binary
 crates/telepatch-macros    sh! and #[role]
 crates/telepatch-harness   the test harness: tests that get a machine or Docker from a provider
+crates/telepatch-live      the live runner: the engine's tests that need a real Docker daemon
 crates/tp                  classify, import, check-understanding
 .claude/skills/            the ansible-port skill
 docs/execution-model.html  the design note; the contract for the engine, the primitives and the shell protocol

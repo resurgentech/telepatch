@@ -5,6 +5,7 @@ members = [
     "crates/telepatch-macros",
     "crates/telepatch-openbao",
     "crates/telepatch-harness",
+    "crates/telepatch-live",
     "crates/tp",
     "crates/tp/tests/emitted",
 ]

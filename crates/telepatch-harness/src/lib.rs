@@ -5,8 +5,10 @@
 //! type, and the harness reads it into the same one (`provider`). The
 //! contract's text is the two definition files, [`MACHINE_DEFINITION`] and
 //! [`DOCKER_DEFINITION`]. Docker comes from the Docker provider only: with
-//! none in place a Docker case fails with one line that names the path
-//! (`docker`). A test binary's `main` calls [`main`] with its cases, which
+//! none in place a Docker case fails with one line that names the path. A case
+//! starts a container from a [`ContainerRequest`], which can publish ports
+//! and carry variables and a command, and nothing else (`docker`). A test
+//! binary's `main` calls [`main`] with its cases, which
 //! runs them one at a time (`runner`). A case starts a site binary and reads
 //! its run log back into the engine's event type (`site`). A comparison runs
 //! Ansible on one machine and the site on the next, and compares what the two
@@ -24,7 +26,7 @@ pub mod site;
 pub use ansible::{Ansible, AnsibleError, AnsibleRun};
 pub use cleanup::{Cleanup, DownError, DownErrors};
 pub use comparison::{Compared, Comparison};
-pub use docker::{Container, Docker, DockerError};
+pub use docker::{Container, ContainerRequest, Docker, DockerError};
 pub use machine::MachineError;
 pub use provider::{
     DOCKER_DEFINITION, DOCKER_PROVIDER_ENV, DockerEndpoint, DockerProvider, MACHINE_DEFINITION,

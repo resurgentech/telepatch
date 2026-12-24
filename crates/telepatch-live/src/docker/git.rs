@@ -1,19 +1,19 @@
 //! Live: `git` checkout on ubuntu:24.04. The remote is a bare repo created
-//! inside the container. Run with `just test-live-git`.
+//! inside the container. Run with `just test-live git_`.
 //!
 //! `as_user` is not executed here: the docker transport cannot open a user
 //! shell. The trace test covers `login:tpdev` and `~/` expanding as `$HOME`.
 
 use std::cell::RefCell;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::report::{HostStatus, Report};
-use telepatch::transport::docker::DockerTransport;
 use telepatch::{Host, Playbook, PlaybookFuture};
+use telepatch_harness::{Case, Context};
 
-use crate::container::Container;
+use super::{Container, case};
 
 #[derive(Clone)]
 struct G {
@@ -59,7 +59,7 @@ fn go(
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: v.clone(),
         }],
         RunOpts {
@@ -74,7 +74,8 @@ fn go(
 
 /// (rc, stdout, stderr), both trimmed.
 fn exec(ctr: &Container, script: &str) -> (i32, String, String) {
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args(["exec", &ctr.name, "bash", "-lc", script])
         .stdin(Stdio::null())
         .output()
@@ -93,10 +94,8 @@ fn why(r: &Report) -> String {
     }
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn git_ubuntu_checkout() {
-    let ctr = Container::start("ubuntu:24.04");
+fn git_ubuntu_checkout(cx: &mut Context) {
+    let ctr = Container::start(cx, "ubuntu:24.04");
     let (rc, o, e) = exec(
         &ctr,
         "export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y git",
@@ -206,4 +205,9 @@ fn git_ubuntu_checkout() {
     assert!(msg.contains("remote"), "{msg}");
     let (_, head, _) = exec(&ctr, "git -C /srv/checkout rev-parse HEAD");
     assert_eq!(head, first);
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![case("git_ubuntu_checkout", git_ubuntu_checkout)]
 }

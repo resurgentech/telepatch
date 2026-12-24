@@ -3,16 +3,16 @@
 //! creates `tpdev` (home, shell, group, password hash) and fixes the shell
 //! and groups of a pre-existing `tpbot` without touching its password; run
 //! 2 changes nothing. The hash is a throwaway fixture generated here. Run
-//! with `just test-live-user`.
+//! with `just test-live user_`.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::report::{HostStatus, Report};
-use telepatch::transport::docker::DockerTransport;
 use telepatch::{Host, Playbook, PlaybookFuture, Secret};
+use telepatch_harness::{Case, Context};
 
-use crate::container::Container;
+use super::{Container, case};
 
 fn pb_run(h: Host<String>) -> PlaybookFuture {
     Box::pin(async move {
@@ -37,7 +37,7 @@ fn go(ctr: &Container, hash: &str) -> Report {
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: hash.to_string(),
         }],
         RunOpts {
@@ -49,7 +49,8 @@ fn go(ctr: &Container, hash: &str) -> Report {
 
 /// `docker exec <ctr> sh -c script`: (success, stdout).
 fn sh(ctr: &Container, script: &str) -> (bool, String) {
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args(["exec", &ctr.name, "sh", "-c", script])
         .stdin(Stdio::null())
         .output()
@@ -82,8 +83,8 @@ fn fixture_hash() -> String {
     )
 }
 
-fn twice(image: &str) {
-    let ctr = Container::start(image);
+fn twice(cx: &mut Context, image: &str) {
+    let ctr = Container::start(cx, image);
     let hash = fixture_hash();
     assert_eq!(field(&ctr, "passwd", "tpdev", 7), None);
     // tpbot exists before telepatch runs, with another shell.
@@ -155,14 +156,18 @@ fn twice(image: &str) {
     );
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn user_ubuntu_twice_unchanged() {
-    twice("ubuntu:24.04");
+fn user_ubuntu_twice_unchanged(cx: &mut Context) {
+    twice(cx, "ubuntu:24.04");
 }
 
-#[test]
-#[ignore = "needs docker"]
-fn user_rocky_twice_unchanged() {
-    twice("rockylinux/rockylinux:10");
+fn user_rocky_twice_unchanged(cx: &mut Context) {
+    twice(cx, "rockylinux/rockylinux:10");
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![
+        case("user_ubuntu_twice_unchanged", user_ubuntu_twice_unchanged),
+        case("user_rocky_twice_unchanged", user_rocky_twice_unchanged),
+    ]
 }

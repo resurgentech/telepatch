@@ -1,16 +1,16 @@
 //! Live: the decided `Terminfo` resource on ubuntu:24.04. Run 1 compiles an
-//! entry with `tic`. Run 2 changes nothing. `just test-live-resource`.
+//! entry with `tic`. Run 2 changes nothing. `just test-live resource_`.
 
 use std::cell::RefCell;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::report::{HostStatus, Report};
-use telepatch::transport::docker::DockerTransport;
 use telepatch::{Host, Playbook, PlaybookFuture, Terminfo};
+use telepatch_harness::{Case, Context};
 
-use crate::container::Container;
+use super::{Container, case};
 
 const ENTRY: &str = "xterm-ghostty|ghostty,\n\tam, cols#80, lines#24,\n";
 
@@ -37,7 +37,7 @@ fn go(ctr: &Container, v: &V) -> (Report, String) {
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: v.clone(),
         }],
         RunOpts {
@@ -51,7 +51,8 @@ fn go(ctr: &Container, v: &V) -> (Report, String) {
 }
 
 fn exec(ctr: &Container, script: &str) -> (i32, String, String) {
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args(["exec", &ctr.name, "bash", "-lc", script])
         .stdin(Stdio::null())
         .output()
@@ -63,10 +64,8 @@ fn exec(ctr: &Container, script: &str) -> (i32, String, String) {
     )
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn resource_ubuntu_terminfo() {
-    let ctr = Container::start("ubuntu:24.04");
+fn resource_ubuntu_terminfo(cx: &mut Context) {
+    let ctr = Container::start(cx, "ubuntu:24.04");
     let (rc, o, e) = exec(
         &ctr,
         "export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y ncurses-bin",
@@ -99,4 +98,9 @@ fn resource_ubuntu_terminfo() {
     assert_eq!(r2.hosts[0].status, HostStatus::Ok, "{}", r2.render());
     assert!(!out2.contains("will compile"), "{out2}");
     assert!(!out2.contains("will replace"), "{out2}");
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![case("resource_ubuntu_terminfo", resource_ubuntu_terminfo)]
 }

@@ -1,18 +1,18 @@
 //! Live package playbook through the real executor over `docker exec`:
 //! two packages, a dnf group (EL) or an apt build-dep (Ubuntu), then a
-//! re-run that must change nothing. Run with `just test-live-pkg`.
+//! re-run that must change nothing. Run with `just test-live pkg_`.
 
 use std::cell::RefCell;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 
 use telepatch::executor::{HostSpec, RunOpts, Stdout, Target, run};
 use telepatch::facts::os::Family;
 use telepatch::report::{HostStatus, Report};
-use telepatch::transport::docker::DockerTransport;
 use telepatch::{Host, Playbook, PlaybookFuture, TraceError, role, sh};
+use telepatch_harness::{Case, Context};
 
-use crate::container::Container;
+use super::{Container, case};
 
 const SOURCES: &str = "/etc/apt/sources.list.d/ubuntu.sources";
 
@@ -56,7 +56,7 @@ fn go(ctr: &Container) -> Report {
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: (),
         }],
         RunOpts {
@@ -66,8 +66,8 @@ fn go(ctr: &Container) -> Report {
     )
 }
 
-fn twice(image: &str) {
-    let ctr = Container::start(image);
+fn twice(cx: &mut Context, image: &str) {
+    let ctr = Container::start(cx, image);
     let r1 = go(&ctr);
     println!("{}", r1.render());
     assert_eq!(r1.exit_code(), 0, "run 1:\n{}", r1.render());
@@ -83,19 +83,15 @@ fn twice(image: &str) {
     assert_eq!(r2.hosts[0].status, HostStatus::Ok);
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_ubuntu_twice_unchanged() {
-    twice("ubuntu:24.04");
+fn pkg_ubuntu_twice_unchanged(cx: &mut Context) {
+    twice(cx, "ubuntu:24.04");
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_rocky_twice_unchanged() {
-    twice("rockylinux/rockylinux:10");
+fn pkg_rocky_twice_unchanged(cx: &mut Context) {
+    twice(cx, "rockylinux/rockylinux:10");
 }
 
-// ---- `.pin(v)` and `.latest()` on the distro manager (T79) ----
+// ---- `.pin(v)` and `.latest()` on the distro manager ----
 
 /// What a versioned playbook wants of `tree`: `Some(v)` pins, `None` is
 /// `.latest()`.
@@ -123,7 +119,7 @@ fn go_versioned(ctr: &Container, pin: Option<&str>) -> Report {
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: Want {
                 pin: pin.map(str::to_string),
             },
@@ -137,7 +133,8 @@ fn go_versioned(ctr: &Container, pin: Option<&str>) -> Report {
 
 /// `docker exec <ctr> sh -c script`: (success, trimmed stdout).
 fn exec(ctr: &Container, script: &str) -> (bool, String) {
-    let o = Command::new("docker")
+    let o = ctr
+        .docker()
         .args(["exec", &ctr.name, "sh", "-c", script])
         .stdin(Stdio::null())
         .output()
@@ -175,8 +172,8 @@ fn assert_unchanged(r: &Report, what: &str) {
 /// Pin at the repo's current version: run 1 installs, run 2 changes
 /// nothing, and the host's version is the pin. Then `.latest()` on the
 /// now-installed package changes nothing either.
-fn pin_then_latest(image: &str, query: &str, installed_version: &str) {
-    let ctr = Container::start(image);
+fn pin_then_latest(cx: &mut Context, image: &str, query: &str, installed_version: &str) {
+    let ctr = Container::start(cx, image);
     let v = repo_version(&ctr, query);
     let r1 = go_versioned(&ctr, Some(&v));
     println!("{}", r1.render());
@@ -189,8 +186,8 @@ fn pin_then_latest(image: &str, query: &str, installed_version: &str) {
 }
 
 /// `.latest()` on a fresh container installs; run 2 changes nothing.
-fn latest_twice(image: &str, refresh: &str) {
-    let ctr = Container::start(image);
+fn latest_twice(cx: &mut Context, image: &str, refresh: &str) {
+    let ctr = Container::start(cx, image);
     if !refresh.is_empty() {
         assert!(exec(&ctr, refresh).0, "refresh");
     }
@@ -205,50 +202,36 @@ const DPKG_VERSION: &str = "dpkg-query -W -f='${Version}' tree";
 const RPM_VERSION: &str = "rpm -q --qf '%{VERSION}-%{RELEASE}' tree";
 const PACMAN_VERSION: &str = "pacman -Q tree | cut -d' ' -f2";
 
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_pin_ubuntu() {
-    pin_then_latest("ubuntu:24.04", APT_QUERY, DPKG_VERSION);
+fn pkg_pin_ubuntu(cx: &mut Context) {
+    pin_then_latest(cx, "ubuntu:24.04", APT_QUERY, DPKG_VERSION);
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_pin_rocky() {
-    pin_then_latest("rockylinux/rockylinux:10", DNF_QUERY, RPM_VERSION);
+fn pkg_pin_rocky(cx: &mut Context) {
+    pin_then_latest(cx, "rockylinux/rockylinux:10", DNF_QUERY, RPM_VERSION);
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_pin_arch() {
-    pin_then_latest("archlinux:latest", PACMAN_QUERY, PACMAN_VERSION);
+fn pkg_pin_arch(cx: &mut Context) {
+    pin_then_latest(cx, "archlinux:latest", PACMAN_QUERY, PACMAN_VERSION);
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_latest_ubuntu() {
-    latest_twice("ubuntu:24.04", "");
+fn pkg_latest_ubuntu(cx: &mut Context) {
+    latest_twice(cx, "ubuntu:24.04", "");
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_latest_rocky() {
-    latest_twice("rockylinux/rockylinux:10", "");
+fn pkg_latest_rocky(cx: &mut Context) {
+    latest_twice(cx, "rockylinux/rockylinux:10", "");
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_latest_arch() {
+fn pkg_latest_arch(cx: &mut Context) {
     // The image ships without sync databases.
-    latest_twice("archlinux:latest", "pacman -Sy --noconfirm");
+    latest_twice(cx, "archlinux:latest", "pacman -Sy --noconfirm");
 }
 
 /// Arch holds one version per package: a pin that is not the repo's blocks
 /// the host in prepare, naming the package, the pin and the repo version,
 /// with nothing installed.
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_pin_arch_wrong_version_blocks_in_prepare() {
-    let ctr = Container::start("archlinux:latest");
+fn pkg_pin_arch_wrong_version_blocks_in_prepare(cx: &mut Context) {
+    let ctr = Container::start(cx, "archlinux:latest");
     let repo = repo_version(&ctr, PACMAN_QUERY);
     let r = go_versioned(&ctr, Some("0.0.1-1"));
     println!("{}", r.render());
@@ -265,7 +248,7 @@ fn pkg_pin_arch_wrong_version_blocks_in_prepare() {
     );
 }
 
-// ---- removal (T92) ----
+// ---- removal ----
 
 #[role]
 async fn remove_named(h: &Host<()>) -> Result<(), TraceError> {
@@ -300,7 +283,7 @@ fn go_pb(
         vec![HostSpec {
             groups: Vec::new(),
             name: "c".into(),
-            target: Target::Docker(DockerTransport::new().container("c", &ctr.name)),
+            target: Target::Docker(ctr.transport().container("c", &ctr.name)),
             vars: (),
         }],
         out.clone(),
@@ -332,8 +315,8 @@ fn removed_names(r: &Report) -> Vec<String> {
 
 /// Install `tree`, remove it plus a name that is not installed, then run
 /// again. Only `tree` is removed; run 2 changes nothing.
-fn absent_twice(image: &str, install: &str, still_there: &str) {
-    let ctr = Container::start(image);
+fn absent_twice(cx: &mut Context, image: &str, install: &str, still_there: &str) {
+    let ctr = Container::start(cx, image);
     assert!(exec(&ctr, install).0, "install tree");
     assert!(exec(&ctr, still_there).0, "tree installed before");
     let (r1, out1) = go_pb(&ctr, remove_run, "pkg-absent");
@@ -359,20 +342,18 @@ fn absent_twice(image: &str, install: &str, still_there: &str) {
     assert_eq!(r2.hosts[0].status, HostStatus::Ok);
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_absent_ubuntu() {
+fn pkg_absent_ubuntu(cx: &mut Context) {
     absent_twice(
+        cx,
         "ubuntu:24.04",
         "apt-get update >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y tree",
         "dpkg-query -W -f='${db:Status-Status}' tree | grep -qx installed",
     );
 }
 
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_absent_rocky() {
+fn pkg_absent_rocky(cx: &mut Context) {
     absent_twice(
+        cx,
         "rockylinux/rockylinux:10",
         "dnf install -y tree",
         "rpm -q tree >/dev/null",
@@ -380,10 +361,8 @@ fn pkg_absent_rocky() {
 }
 
 /// `purge` drops the conffile `remove` would leave.
-#[test]
-#[ignore = "needs docker and network"]
-fn pkg_purge_ubuntu() {
-    let ctr = Container::start("ubuntu:24.04");
+fn pkg_purge_ubuntu(cx: &mut Context) {
+    let ctr = Container::start(cx, "ubuntu:24.04");
     assert!(
         exec(
             &ctr,
@@ -428,4 +407,25 @@ fn pkg_purge_ubuntu() {
     assert_eq!(r2.exit_code(), 0, "purge run 2:\n{}", r2.render());
     assert!(r2.hosts[0].ops.iter().all(|o| !o.changed));
     assert_eq!(r2.hosts[0].status, HostStatus::Ok);
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![
+        case("pkg_ubuntu_twice_unchanged", pkg_ubuntu_twice_unchanged),
+        case("pkg_rocky_twice_unchanged", pkg_rocky_twice_unchanged),
+        case("pkg_pin_ubuntu", pkg_pin_ubuntu),
+        case("pkg_pin_rocky", pkg_pin_rocky),
+        case("pkg_pin_arch", pkg_pin_arch),
+        case("pkg_latest_ubuntu", pkg_latest_ubuntu),
+        case("pkg_latest_rocky", pkg_latest_rocky),
+        case("pkg_latest_arch", pkg_latest_arch),
+        case(
+            "pkg_pin_arch_wrong_version_blocks_in_prepare",
+            pkg_pin_arch_wrong_version_blocks_in_prepare,
+        ),
+        case("pkg_absent_ubuntu", pkg_absent_ubuntu),
+        case("pkg_absent_rocky", pkg_absent_rocky),
+        case("pkg_purge_ubuntu", pkg_purge_ubuntu),
+    ]
 }

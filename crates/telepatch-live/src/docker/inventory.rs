@@ -1,11 +1,12 @@
-//! Live inventory: two sshd containers in the docker VM, each published on
-//! its own port of `TP_DOCKER_VM_PORTS` (`Sshd::start`, `endpoint.rs`), one
-//! `inventory.toml` naming both as `ssh://tp@<addr>:<port>` (on a remote VM
-//! host both are `127.0.0.1` and differ only by port), and the real
+//! Live inventory: two sshd containers on the run's daemon, each published on
+//! its own host port, which the harness picks from the endpoint's range
+//! (`Sshd::start`), one `inventory.toml` naming both as
+//! `ssh://tp@<addr>:<port>` (the address is the endpoint's connect address
+//! for both, so they differ only by port), and the real
 //! `run --inventory` of the playbook runner against them. ssh trusts the
 //! host keys through a throwaway known-hosts file (`accept-new`), so
-//! `[127.0.0.1]:<port>` entries of another run cannot collide. A group's
-//! var reaches one container only. Run with `just test-live-inventory`.
+//! `[<addr>]:<port>` entries of another run cannot collide. A group's
+//! var reaches one container only. Run with `just test-live inventory_`.
 
 use std::time::Duration;
 
@@ -14,8 +15,10 @@ use telepatch::cli::run_with_args;
 use telepatch::transport::local::LocalTransport;
 use telepatch::transport::ssh::SshTransport;
 use telepatch::{Host, Playbook, PlaybookFuture};
+use telepatch_harness::{Case, Context};
 
-use crate::sshd::{SERIAL, Sshd, ssh_processes};
+use super::case;
+use super::sshd_container::{Sshd, ssh_processes};
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -59,12 +62,9 @@ fn absent(d: &Sshd, path: &str) -> bool {
     d.exec(&format!("test -e {path} && echo present || echo absent")) == "absent\n"
 }
 
-#[test]
-#[ignore = "needs docker and the network"]
-fn inventory_runs_two_containers_and_a_group_var_reaches_one() {
-    let _serial = SERIAL.blocking_lock();
-    let a = Sshd::start();
-    let b = Sshd::start_sharing_key(&a);
+fn inventory_runs_two_containers_and_a_group_var_reaches_one(cx: &mut Context) {
+    let a = Sshd::start(cx);
+    let b = Sshd::start_sharing_key(cx, &a);
     assert_eq!(a.host, b.host);
     assert_ne!(a.port, b.port, "two containers, two ports");
     let (da, db) = (a.dest("tp"), b.dest("tp"));
@@ -87,7 +87,7 @@ fn inventory_runs_two_containers_and_a_group_var_reaches_one() {
     let known_opt = format!("UserKnownHostsFile={}", known.display());
     let pbs = vec![Playbook::new("inv", entry)];
     // No `--local` here, so the local factory never opens a shell; it is
-    // sandboxed anyway (T128), so a later `--local` case cannot reach the
+    // sandboxed anyway, so a later `--local` case cannot reach the
     // real stage.
     let sb = telepatch::testing::sandbox();
     let go = |extra: &[&str]| -> (String, i32) {
@@ -163,4 +163,12 @@ fn inventory_runs_two_containers_and_a_group_var_reaches_one() {
         "the host outside the limit is not touched"
     );
     none_left();
+}
+
+/// The cases of this file, in the order they run.
+pub fn cases() -> Vec<Case> {
+    vec![case(
+        "inventory_runs_two_containers_and_a_group_var_reaches_one",
+        inventory_runs_two_containers_and_a_group_var_reaches_one,
+    )]
 }
