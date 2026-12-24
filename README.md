@@ -275,6 +275,25 @@ cp crates/telepatch-harness/machine-provider.example tests/machine-provider
 chmod +x tests/machine-provider
 ```
 
+Put your machine's address and key in it, in place of `bot@192.0.2.10` and
+`/path/to/your/test-key`.
+
+On a machine with libvirt, the libvirt example needs no editing. It makes a
+fresh VM for each test from the public Ubuntu 24.04 cloud image, which its
+first `up` downloads, and removes the VM afterwards. Every VM and volume it
+names starts with `telepatch-test-`, and it writes only in its cache directory
+and through libvirt. `virt-install --cloud-init`, which it calls, builds and
+places its seed image on its own: it keeps it for a moment in
+`virt-manager/boot` under your cache directory, may make one storage pool,
+`boot-scratch`, and removes its seed volume once the VM has started. Copy it
+the same way:
+
+```
+mkdir -p tests
+cp crates/telepatch-harness/machine-provider.libvirt.example tests/machine-provider
+chmod +x tests/machine-provider
+```
+
 The Docker example is copied the same way, for the Docker daemon your own
 `docker` reaches:
 
@@ -283,8 +302,7 @@ cp crates/telepatch-harness/docker-provider.example tests/docker-provider
 chmod +x tests/docker-provider
 ```
 
-Put your machine's address and key in the machine example, in place of
-`bot@192.0.2.10` and `/path/to/your/test-key`, and run a test:
+With a provider in place, run a test:
 
 ```
 just prove-machine      # the example site installs one package twice; the second run changes nothing
@@ -293,10 +311,11 @@ just prove-docker       # the same playbook in an ubuntu:24.04 container, throug
 ```
 
 `prove-comparison` also needs `ansible-playbook`, and a provider that hands
-out a fresh machine at each call: the example hands out the same one, so both
-sides land on it. `prove-docker` needs a `docker` client and a
-`tests/docker-provider`, the example above or another Docker provider.
-Docker comes from that provider only, never from your own `DOCKER_HOST` or
+out a fresh machine at each call. The one-machine example hands out the same
+one, so both sides land on it. `just prove-comparison` works with the libvirt
+example, because each `up` is a fresh VM. `prove-docker` needs a `docker`
+client and a `tests/docker-provider`, the example above or another Docker
+provider. Docker comes from that provider only, never from your own `DOCKER_HOST` or
 `DOCKER_CONTEXT`; whether the provider's daemon is local is the provider's
 business. With none, a Docker test fails with one line,
 `FAIL docker: no docker provider at …/tests/docker-provider`, and no
@@ -309,6 +328,13 @@ What each example needs, on the machine that runs it:
 
 - The one-machine example: a machine you made (Ubuntu 24.04, reached over ssh
   as a user with passwordless sudo), its address and a key.
+- The libvirt example: an x86_64 machine with a working system libvirt
+  (`qemu:///system`) that you use without a password, and its `default`
+  network and `default` storage pool, both active; `virsh`, `curl`,
+  `sha256sum`, `ssh` and `ssh-keygen`; `virt-install` 3.0 or later, and one of
+  `xorrisofs`, `genisoimage` or `mkisofs`; and room for the image, under 1 GB,
+  in your cache directory and again in the pool. Its `check` names the first
+  of these that is missing.
 - The Docker example: a `docker` client and a Docker daemon you reach without a
   password.
 

@@ -1,0 +1,125 @@
+#!/bin/sh
+# A machine provider for a machine with libvirt. Every up makes a fresh VM
+# from the public Ubuntu 24.04 cloud image and returns when its first boot is
+# over; down removes that VM and its disk. Copy it to tests/machine-provider
+# in the directory you start the tests from, and keep it executable. The
+# harness calls it as below. Exit 0 is success, up prints one JSON object on
+# stdout and nothing else, and stderr goes to the run's provider.log.
+#
+#   machine-provider check
+#   machine-provider up --name <name> --memory-gib <n> [--disk-gib <n>] --out <dir>
+#   machine-provider down --name <name>
+#
+# It assumes, and check tests: an x86_64 machine; virsh, curl, sha256sum, ssh
+# and ssh-keygen on PATH; virt-install 3.0 or later, the first with
+# --cloud-init, and one of xorrisofs, genisoimage or mkisofs, which that
+# option calls; the libvirt connection qemu:///system, usable by you without
+# a password; its network "default" and storage pool "default", both active.
+# It uses no sudo and asks you nothing.
+#
+# Every VM and volume it names starts with telepatch-test-: the VM for --name <name>
+# is telepatch-test-<name>, its disk is a volume of that name, and the image is one
+# more volume, which stays. It writes only in the cache directory below and through
+# libvirt. virt-install --cloud-init builds its seed image on its own: it keeps it
+# for a moment in virt-manager/boot under your cache directory, may make one storage
+# pool, boot-scratch, and removes its seed volume once the VM has started.
+
+set -eu
+export LC_ALL=C
+exec 3>&1 >&2 </dev/null # stdout is for up's answer, as 3; the rest goes to stderr
+prefix=telepatch-test-
+image=noble-server-cloudimg-amd64.img
+url=https://cloud-images.ubuntu.com/noble/current
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/telepatch-machine-provider
+key=$cache/id_ed25519
+fail() { printf 'machine-provider: %s\n' "$*" >&2; exit 1; }
+libvirt() { virsh --quiet --connect qemu:///system "$@"; }
+# has <name>: whether the listing on stdin has <name> in its first column
+has() { awk -v name="$1" '$1 == name { found = 1 } END { exit !found }'; }
+
+call=${1-}
+[ $# -eq 0 ] || shift
+name='' memory='' disk=10
+while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || fail "$1 needs a value"
+    case $1 in
+    --name) name=$2 ;;
+    --memory-gib) memory=$2 ;;
+    --disk-gib) disk=$2 ;;
+    --out) ;; # the run's directory: nothing is kept there
+    *) fail "unknown flag: $1" ;;
+    esac
+    shift 2
+done
+
+case $call in
+check)
+    [ "$(uname -m)" = x86_64 ] || fail "this machine is not x86_64"
+    for tool in virsh curl sha256sum ssh ssh-keygen virt-install; do
+        command -v "$tool" >/dev/null || fail "$tool is not on PATH"
+    done
+    version=$(virt-install --version 2>/dev/null || true)
+    [ "${version%%.*}" -ge 3 ] 2>/dev/null || fail "virt-install $version is older than 3.0"
+    command -v xorrisofs >/dev/null || command -v genisoimage >/dev/null || command -v mkisofs >/dev/null ||
+        fail "virt-install --cloud-init needs one of xorrisofs, genisoimage or mkisofs on PATH"
+    libvirt uri >/dev/null 2>&1 || fail "virsh cannot use qemu:///system: it must work without a password"
+    libvirt net-list | has default || fail "the network default of qemu:///system is not active"
+    libvirt pool-list | has default || fail "the storage pool default of qemu:///system is not active"
+    exit 0 ;;
+up | down) ;;
+*) fail "unknown call: $call" ;;
+esac
+# Nothing was called so far, and nothing is called with a name that is not one plain word.
+case $name in '' | -* | *[!a-z0-9-]*) fail "--name must be [a-z0-9][a-z0-9-]*" ;; esac
+vm=$prefix$name
+image_volume=$prefix$image
+
+if [ "$call" = down ]; then
+    libvirt uri >/dev/null # fail here when libvirt cannot be reached, not quietly below
+    if libvirt list --name | has "$vm"; then libvirt destroy "$vm"; fi # running: power off
+    if libvirt list --all --name | has "$vm"; then libvirt undefine "$vm" --nvram; fi
+    if libvirt vol-list default | has "$vm"; then libvirt vol-delete --pool default "$vm"; fi
+    exit 0
+fi
+
+[ "$memory" -ge 1 ] 2>/dev/null || fail "up needs --memory-gib <n>"
+[ "$disk" -ge 4 ] 2>/dev/null || fail "--disk-gib must be 4 or more: the image needs that"
+! libvirt list --all --name | has "$vm" || fail "$vm exists already: down --name $name removes it"
+mkdir -p "$cache"
+[ -f "$key" ] || ssh-keygen -q -t ed25519 -N '' -C "${prefix}key" -f "$key"
+
+# The image is downloaded once and checked, then goes into the pool once.
+if ! libvirt vol-list default | has "$image_volume"; then
+    [ -f "$cache/$image" ] || for f in SHA256SUMS "$image"; do curl -fsSL -o "$cache/$f" "$url/$f"; done
+    sum=$(sha256sum "$cache/$image")
+    if ! grep -qx "${sum%% *} [ *]$image" "$cache/SHA256SUMS"; then
+        rm -f "$cache/$image" "$cache/SHA256SUMS"
+        fail "$image does not match SHA256SUMS: the download was removed"
+    fi
+    libvirt vol-create-as default "$image_volume" "$(wc -c <"$cache/$image")" --format qcow2
+    libvirt vol-upload --pool default "$image_volume" "$cache/$image"
+fi
+
+# The VM's disk is a volume backed by the image. cloud-init gives the image's
+# login, ubuntu, which has passwordless sudo, the key, and refreshes the package lists.
+libvirt vol-create-as default "$vm" "${disk}GiB" --format qcow2 \
+    --backing-vol "$image_volume" --backing-vol-format qcow2
+printf '#cloud-config\nssh_authorized_keys:\n  - %s\npackage_update: true\n' "$(cat "$key.pub")" >"$cache/user-data"
+virt-install --connect qemu:///system --name "$vm" --memory "$((memory * 1024))" --vcpus 2 \
+    --import --disk "vol=default/$vm,bus=virtio" --network network=default,model=virtio \
+    --os-variant generic --graphics none --noautoconsole --cloud-init "user-data=$cache/user-data"
+
+# Wait, five minutes at most, for its address, then for ssh, then for cloud-init.
+on_vm() {
+    ssh -i "$key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        -o BatchMode=yes -o ConnectTimeout=5 "ubuntu@$addr" "$@"
+}
+deadline=$(($(date +%s) + 300))
+again() { [ "$(date +%s)" -lt "$deadline" ] || fail "$vm was not ready in five minutes"; sleep 2; }
+until addr=$(libvirt domifaddr "$vm" | awk '$3 == "ipv4" { sub("/.*", "", $4); print $4; exit }') &&
+    [ -n "$addr" ]; do again; done
+until on_vm true; do again; done
+# cloud-init exits 2 when it ended with warnings: the first boot is over then too. What it prints is dropped.
+until on_vm "timeout 10 cloud-init status --wait >/dev/null 2>&1" || [ $? -eq 2 ]; do again; done
+printf '{"dest": "ubuntu@%s", "ssh_options": ["IdentityFile=%s", "IdentitiesOnly=yes", "StrictHostKeyChecking=no", "UserKnownHostsFile=/dev/null"]}\n' \
+    "$addr" "$key" >&3

@@ -396,3 +396,204 @@ esac"#
     std::fs::create_dir_all(dir.join("tests")).unwrap();
     stub(&dir.join("tests"), "docker-provider", &body)
 }
+
+/// The VMs the stub `virsh` of [`libvirt_stubs`] lists that the libvirt example
+/// did not make. One has the name a test gives `--name`, without the
+/// example's prefix.
+pub const FOREIGN_VMS: [&str; 3] = ["case-a", "web-1", "scratch"];
+
+/// The volumes that stub lists in the pool `default` that are not the
+/// example's: one named as a test's `--name`, one as the image's file.
+pub const FOREIGN_VOLS: [&str; 2] = ["case-a", "noble-server-cloudimg-amd64.img"];
+
+/// Stub `virsh`, `virt-install`, `curl`, `ssh`, `ssh-keygen`, `uname` and
+/// `xorrisofs` in `<dir>`, for the libvirt example provider. Each logs its
+/// calls to `<dir>/<name>.calls`, and each prints a line on stdout where the
+/// real one does. What libvirt holds is kept in files between calls: a VM is
+/// `<dir>/vms/<name>` (`running` or `shut off`), its address is
+/// `<dir>/addrs/<name>`, and a volume of the pool `default` is
+/// `<dir>/vols/<name>`. It starts with [`FOREIGN_VMS`] and [`FOREIGN_VOLS`].
+///
+/// - `virsh` takes only calls on `--quiet --connect qemu:///system`, and
+///   fails a command it does not know. `uri` fails with
+///   `<dir>/virsh-refuses`. `net-list` and `pool-list` list what is active:
+///   one of another name, and `default` when `<dir>/net-default` and
+///   `<dir>/pool-default` say `active`, as they do at first. The
+///   other commands read and change the files as libvirt would: a volume
+///   made twice, a removal of what is not there, a `destroy` of a VM that is
+///   not running and an `undefine` of one that is running all fail.
+/// - `virt-install --version` prints `<dir>/virt-install.version` (`4.1.0`).
+///   Any other call makes the VM after `--name` running, with the next
+///   address from 192.0.2.11, when its `--disk` volume is there, and copies
+///   the `user-data` file to `<dir>/user-data.<name>`.
+/// - `curl` writes, to the path after `-o`, a small stand-in for the image
+///   or a `SHA256SUMS` that lists it among other files. With
+///   `<dir>/wrong-sum` the list gives the image another file's hash. Any
+///   other URL fails.
+/// - `ssh-keygen` writes the key after `-f` and its `.pub`, and fails when
+///   the key is there, where the real one would ask.
+/// - `ssh` exits 0. A `cloud-init` command is run as the VM's shell would run
+///   it, with a `timeout` that prints a status line on stdout and the lines a
+///   killed `cloud-init status` leaves on stderr, and exits with the number in
+///   `<dir>/cloud-init-exit` when there is one: what the caller sees of it is
+///   what the command's own redirections let through.
+///   With `<dir>/ssh-not-yet` its next call fails, once; with
+///   `<dir>/no-address-yet` the next `virsh domifaddr` prints no address,
+///   once.
+/// - `uname` prints `<dir>/machine` (`x86_64`).
+pub fn libvirt_stubs(dir: &Path) {
+    for sub in ["vms", "vols", "addrs"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    for (vm, state) in FOREIGN_VMS.iter().zip(["running", "running", "shut off"]) {
+        std::fs::write(dir.join("vms").join(vm), format!("{state}\n")).unwrap();
+    }
+    for vol in FOREIGN_VOLS {
+        std::fs::write(dir.join("vols").join(vol), "not the example's\n").unwrap();
+    }
+    for (file, text) in [
+        ("net-default", "active"),
+        ("pool-default", "active"),
+        ("virt-install.version", "4.1.0"),
+        ("machine", "x86_64"),
+        ("next-addr", "11"),
+    ] {
+        std::fs::write(dir.join(file), format!("{text}\n")).unwrap();
+    }
+    let d = format!("d='{}'\n", dir.display());
+    stub(dir, "virsh", &format!("{d}{LIBVIRT_VIRSH}"));
+    stub(dir, "virt-install", &format!("{d}{LIBVIRT_VIRT_INSTALL}"));
+    stub(dir, "curl", &format!("{d}{LIBVIRT_CURL}"));
+    stub(dir, "ssh-keygen", LIBVIRT_SSH_KEYGEN);
+    stub(dir, "ssh", &format!("{d}{LIBVIRT_SSH}"));
+    stub(dir, "uname", &format!("{d}cat \"$d/machine\""));
+    stub(dir, "xorrisofs", "exit 0");
+}
+
+const LIBVIRT_VIRSH: &str = r#"case "$1 $2 $3" in
+"--quiet --connect qemu:///system") shift 3 ;;
+*) echo "stub virsh: a call that is not --quiet --connect qemu:///system: $*" >&2; exit 1 ;;
+esac
+cmd=$1
+shift
+say() { echo "error: $*" >&2; exit 1; }
+state() { if [ -f "$d/vms/$1" ]; then cat "$d/vms/$1"; else echo none; fi; }
+case $cmd in
+uri)
+    if [ -f "$d/virsh-refuses" ]; then say "authentication unavailable: no polkit agent available"; fi
+    echo qemu:///system ;;
+net-list)
+    echo " isolated   active   no    yes"
+    if [ "$(cat "$d/net-default")" = active ]; then echo " default    active   yes   yes"; fi ;;
+pool-list)
+    echo " isos       active   no"
+    if [ "$(cat "$d/pool-default")" = active ]; then echo " default    active   yes"; fi ;;
+list)
+    for f in "$d"/vms/*; do
+        [ -f "$f" ] || continue
+        case "$*" in *--all*) ;; *) [ "$(cat "$f")" = running ] || continue ;; esac
+        echo "${f##*/}"
+    done
+    echo ;;
+vol-list)
+    for f in "$d"/vols/*; do
+        [ -f "$f" ] || continue
+        printf ' %-48s /var/lib/libvirt/images/%s\n' "${f##*/}" "${f##*/}"
+    done
+    echo ;;
+vol-create-as)
+    [ ! -e "$d/vols/$2" ] || say "storage vol '$2' exists already"
+    if [ "${6-}" = --backing-vol ]; then [ -f "$d/vols/$7" ] || say "no storage vol '$7' to back '$2'"; fi
+    echo "capacity $3" > "$d/vols/$2"
+    echo "Vol $2 created" ;;
+vol-upload)
+    [ -f "$d/vols/$3" ] || say "failed to get vol '$3'"
+    cat "$4" > "$d/vols/$3" || exit 1 ;;
+vol-delete)
+    [ -f "$d/vols/$3" ] || say "failed to get vol '$3'"
+    rm "$d/vols/$3"
+    echo "Vol $3 deleted" ;;
+destroy)
+    [ "$(state "$1")" = running ] || say "domain '$1' is not running"
+    echo "shut off" > "$d/vms/$1"
+    echo "Domain '$1' destroyed" ;;
+undefine)
+    [ "$(state "$1")" = "shut off" ] || say "domain '$1' is not there, or is still running"
+    rm "$d/vms/$1"
+    echo "Domain '$1' has been undefined" ;;
+domifaddr)
+    [ "$(state "$1")" = running ] || say "domain '$1' is not running"
+    if [ -f "$d/no-address-yet" ]; then rm "$d/no-address-yet"; exit 0; fi
+    printf ' vnet0      52:54:00:00:00:01    ipv4         %s/24\n' "$(cat "$d/addrs/$1")" ;;
+*) say "stub virsh: unknown command: $cmd" ;;
+esac"#;
+
+const LIBVIRT_VIRT_INSTALL: &str = r#"if [ "$1" = --version ]; then cat "$d/virt-install.version"; exit 0; fi
+name= disk= userdata= prev=
+for a in "$@"; do
+    case $prev in
+    --name) name=$a ;;
+    --disk) disk=$a ;;
+    --cloud-init) userdata=${a#user-data=} ;;
+    esac
+    prev=$a
+done
+vol=${disk#vol=default/}
+vol=${vol%%,*}
+if [ -z "$name" ] || [ -e "$d/vms/$name" ]; then echo "ERROR    Guest name '$name' is already in use." >&2; exit 1; fi
+if [ ! -f "$d/vols/$vol" ]; then echo "ERROR    no volume '$vol' in the pool default" >&2; exit 1; fi
+cat "$userdata" > "$d/user-data.$name" || exit 1
+n=$(cat "$d/next-addr")
+echo $((n + 1)) > "$d/next-addr"
+echo "192.0.2.$n" > "$d/addrs/$name"
+echo running > "$d/vms/$name"
+printf '\nStarting install...\nDomain is still running. Installation may be in progress.\n'"#;
+
+const LIBVIRT_CURL: &str = r#"out= url= prev=
+for a in "$@"; do
+    if [ "$prev" = -o ]; then out=$a; fi
+    prev=$a
+    url=$a
+done
+image='a stand-in for the image'
+case $url in
+https://cloud-images.ubuntu.com/noble/current/SHA256SUMS)
+    sum=$(printf '%s\n' "$image" | sha256sum)
+    sum=${sum%% *}
+    other=$(printf 'another file\n' | sha256sum)
+    other=${other%% *}
+    if [ -f "$d/wrong-sum" ]; then
+        printf '%s *noble-server-cloudimg-amd64.img\n%s *noble-server-cloudimg-arm64.img\n' "$other" "$sum" > "$out"
+    else
+        printf '%s *noble-server-cloudimg-amd64-root.tar.xz\n%s *noble-server-cloudimg-amd64.img\n%s *noble-server-cloudimg-arm64.img\n' "$other" "$sum" "$other" > "$out"
+    fi ;;
+https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img) printf '%s\n' "$image" > "$out" ;;
+*) echo "curl: (22) The requested URL returned error: 404 ($url)" >&2; exit 22 ;;
+esac"#;
+
+const LIBVIRT_SSH: &str = r#"if [ -f "$d/ssh-not-yet" ]; then
+    rm "$d/ssh-not-yet"
+    echo "ssh: connect to host 192.0.2.11 port 22: Connection refused" >&2
+    exit 255
+fi
+case "$*" in
+*cloud-init*)
+    for a in "$@"; do remote=$a; done
+    timeout() {
+        echo "status: running"
+        printf 'Traceback (most recent call last):\nReceived signal 15 resulting in exit\nFailed to write to /dev/console\n' >&2
+        if [ -f "$d/cloud-init-exit" ]; then return "$(cat "$d/cloud-init-exit")"; fi
+    }
+    eval "$remote"
+    exit $? ;;
+esac"#;
+
+const LIBVIRT_SSH_KEYGEN: &str = r#"f= prev=
+for a in "$@"; do
+    if [ "$prev" = -f ]; then f=$a; fi
+    prev=$a
+done
+if [ -e "$f" ]; then echo "stub ssh-keygen: $f is there, and the real one would ask" >&2; exit 1; fi
+echo "a stand-in for a private key" > "$f"
+echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIStandIn telepatch-test-key" > "$f.pub"
+echo "Your identification has been saved in $f""#;

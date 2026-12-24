@@ -240,16 +240,18 @@ compare-proof captures *differences:
 # directory (ignored by git). A run's files are under target/harness/.
 #
 # prove-machine needs a machine provider (copy
-# crates/telepatch-harness/machine-provider.example for a machine you made) and
-# ssh on PATH. The first run must exit 0.
+# crates/telepatch-harness/machine-provider.example for a machine you made, or
+# crates/telepatch-harness/machine-provider.libvirt.example for a fresh VM at
+# each up on a machine with libvirt) and ssh on PATH. The first run must exit 0.
 # A proof, not a gate: the site twice on one machine; the second changes nothing.
 prove-machine:
     cargo build -q -p telepatch-harness --bin harness-proof --example proof-site
     target/debug/harness-proof machine
 
 # prove-comparison needs a machine provider that hands out a fresh machine at
-# each up, and ssh and ansible-playbook on PATH. The machines are up one at a
-# time, Ansible's first.
+# each up, as crates/telepatch-harness/machine-provider.libvirt.example does
+# (the one-machine example hands out the same one), and ssh and
+# ansible-playbook on PATH. The machines are up one at a time, Ansible's first.
 # A proof, not a gate: Ansible on one machine, the site on a second; same state.
 prove-comparison:
     cargo build -q -p telepatch-harness --bin harness-proof --example proof-site
