@@ -152,10 +152,12 @@ table that names its binary:
 bin = "rust_build"
 ```
 
-In a site, `tp` is the command. It asks cargo which project the directory is
-in, has cargo build the site's binary when anything changed (a debug build),
-and becomes that binary, with everything after the command's name passed on
-as typed:
+In a site, `tp` is the command. To get it, run
+`cargo install --locked --path crates/tp` in a checkout of this repo, which
+leaves `tp` in cargo's bin directory. It asks cargo which project the
+directory is in, has cargo build the site's binary when anything changed (a
+debug build), and becomes that binary, with everything after the command's
+name passed on as typed:
 
 ```
 tp list                                     # playbook names
