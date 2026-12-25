@@ -149,9 +149,13 @@ ubuntu 24.04
   <span class="chg">hello</span>   pkg tmux   <span class="chg">install</span>
 
 1 package install. No host contacted.</div>
-    <figcaption><code>tp new</code> writes a small crate: one role, one playbook, a dependency on telepatch. The first plan is a debug build, so the sitting is not a release compile.</figcaption>
+    <figcaption><code>tp new</code> writes a small crate: one role, one playbook, a dependency on telepatch, and the table that makes it a site. The first plan is a debug build, so the sitting is not a release compile.</figcaption>
   </figure>
-  <p>An existing site is the same command. <code>tp</code> walks up from the current directory for a project that depends on telepatch. <code>-C</code> starts that walk in another directory. The arguments after <code>plan</code> or <code>run</code> pass straight through.</p>
+  <p>An existing site is the same command. <code>tp</code> asks cargo which project the current directory is in, and a site is a package whose <code>Cargo.toml</code> has a <code>[package.metadata.telepatch]</code> table naming its binary. <code>-C</code> starts in another directory. The arguments after <code>plan</code> or <code>run</code> pass straight through.</p>
+  <figure>
+    <pre class="src"><code>[package.metadata.telepatch]
+bin = "my-site"</code></pre>
+  </figure>
   <div class="pair">
     <figure>
       <div class="term"><span class="dim">$</span> cd tp_basic

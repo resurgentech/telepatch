@@ -1,6 +1,6 @@
 [package]
 name = "tp"
-description = "telepatch tooling: classify, check-understanding, import, capture, compare, match"
+description = "telepatch tooling: plan, run, list, cache and build for the site you are in; classify, check-understanding, import, capture, compare, match"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,4 +17,8 @@ similar = "2.7.0"
 [dev-dependencies]
 assert_cmd = "2"
 insta = "1.49.0"
+# For one check: a failure `tp` prints as JSON reads back as the engine's
+# `error` event. `tp` itself does not depend on the engine, and a line of
+# `just lint` holds it to that.
+telepatch = { workspace = true }
 tempfile = "3"

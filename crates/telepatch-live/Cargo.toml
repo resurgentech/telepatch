@@ -18,6 +18,12 @@ path = "src/main.rs"
 name = "live-site"
 path = "src/bin/live-site.rs"
 
+# `tp` reads this table to find the site of a directory: a package that has
+# it is a site, and `bin` names the binary that is the site's program. This
+# package has two binaries, and the fixture site is this one.
+[package.metadata.telepatch]
+bin = "live-site"
+
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 telepatch = { workspace = true }

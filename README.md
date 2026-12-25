@@ -127,7 +127,7 @@ fn entry(h: Host<Vars>) -> PlaybookFuture {
 }
 
 fn main() -> ExitCode {
-    telepatch::cli::main(&[Playbook { name: "rust_build", run: entry }])
+    telepatch::cli::main(&[Playbook::new("rust_build", entry)]).run()
 }
 ```
 
@@ -144,13 +144,49 @@ yet, with shell-quoted interpolation and `unless`, `creates` and
 `changed_if`. The decided rule is that a role body has no shell: each `sh!`
 carries a `// HACK(<primitive>)` comment and is to be reported as a warning.
 
-The binary it builds has three commands:
+The crate that holds it is a *site*, once its `Cargo.toml` says so with a
+table that names its binary:
+
+```toml
+[package.metadata.telepatch]
+bin = "rust_build"
+```
+
+In a site, `tp` is the command. It asks cargo which project the directory is
+in, has cargo build the site's binary when anything changed (a debug build),
+and becomes that binary, with everything after the command's name passed on
+as typed:
 
 ```
-rust_build list                                     # playbook names
-rust_build plan rust_build --distro rockylinux10    # the optimized plan, nothing applied
-rust_build run  rust_build --local --vars v.toml    # apply to this machine
-rust_build run  rust_build --host bot@10.0.0.7 --host bot@10.0.0.8 --vars v.toml --log run.jsonl
+tp list                                     # playbook names
+tp plan rust_build --distro rockylinux10    # the optimized plan, nothing applied
+tp run  rust_build --local --vars v.toml    # apply to this machine
+tp run  rust_build --host bot@10.0.0.7 --host bot@10.0.0.8 --vars v.toml --log run.jsonl
+tp -C ../other-site plan site --distro debian13   # the same, for the site in another directory
+```
+
+Cargo's progress and errors are on stderr, as cargo prints them, and stdout
+is the site's alone. `tp plan --help` is the site's help. The binary cargo
+builds has the same commands under its own name, and is what runs on a
+machine that has neither `tp` nor cargo:
+
+```
+rust_build list
+rust_build plan rust_build --distro rockylinux10
+rust_build run  rust_build --local --vars v.toml
+```
+
+`tp build` leaves that binary in the form you copy: a release build by
+cargo, static, for the Linux musl target of your processor, or for the one
+`--target <triple>` names. It prints the binary's path on stdout and nothing
+else, so the line can be handed straight on, and `--json` prints the path,
+the target and the size in bytes as one object instead. `tp` reads the file
+and fails unless it is static. It copies nothing: the file stays where cargo
+left it.
+
+```
+scp "$(tp build)" bot@10.0.0.7:    # the site's static binary, onto a machine
+tp build --json                    # {"path":"…/rust_build","target":"x86_64-unknown-linux-musl","size":…}
 ```
 
 `plan --distro` renders against an embedded os-release fixture for any of
@@ -403,7 +439,7 @@ crates/telepatch/examples  hello: the smallest playbook binary
 crates/telepatch-macros    sh! and #[role]
 crates/telepatch-harness   the test harness: tests that get a machine or Docker from a provider
 crates/telepatch-live      the live runner: the engine's tests that need a real Docker daemon or a machine
-crates/tp                  classify, import, check-understanding, capture, compare, match
+crates/tp                  tp: plan, run, list, cache and build for the site you are in; classify, import, check-understanding, capture, compare, match
 .claude/skills/            the ansible-port skill
 docs/execution-model.html  the design note; the contract for the engine, the primitives and the shell protocol
 ```

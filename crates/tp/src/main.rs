@@ -1,21 +1,102 @@
+use std::ffi::OsString;
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use tp::check_understanding;
 use tp::classify::{Options, classify_playbook};
-use tp::{capture, compare, import, matching};
+use tp::{capture, compare, import, matching, site};
 
-/// telepatch tooling: understand and port Ansible roles.
+/// telepatch tooling: run and build the site you are in; understand and
+/// port Ansible roles.
 #[derive(Parser)]
 #[command(name = "tp", version, about)]
 struct Cli {
+    /// Change to this directory before anything else.
+    #[arg(short = 'C', value_name = "DIR")]
+    dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
 }
 
+/// The commands that go to the site the directory is in. `tp` builds the
+/// site's binary with cargo, a debug build, and becomes it. Everything after
+/// the command's name is the site's, unread and in order: clap is not shown
+/// it (see [`site_arguments`]), so these have no arguments here.
+#[derive(Subcommand, Clone, Copy)]
+enum SiteCommand {
+    /// Build the site you are in and start its `plan`. Everything after
+    /// `plan` goes to the site as typed, `--help` included.
+    #[command(
+        disable_help_flag = true,
+        override_usage = "tp [-C <DIR>] plan [ARGS]..."
+    )]
+    Plan,
+    /// Build the site you are in and start its `run`. Everything after
+    /// `run` goes to the site as typed, `--help` included.
+    #[command(
+        disable_help_flag = true,
+        override_usage = "tp [-C <DIR>] run [ARGS]..."
+    )]
+    Run,
+    /// Build the site you are in and start its `list`. Everything after
+    /// `list` goes to the site as typed, `--help` included.
+    #[command(
+        disable_help_flag = true,
+        override_usage = "tp [-C <DIR>] list [ARGS]..."
+    )]
+    List,
+    /// Build the site you are in and start its `cache`. Everything after
+    /// `cache` goes to the site as typed, `--help` included.
+    #[command(
+        disable_help_flag = true,
+        override_usage = "tp [-C <DIR>] cache [ARGS]..."
+    )]
+    Cache,
+}
+
+impl SiteCommand {
+    const ALL: [SiteCommand; 4] = [
+        SiteCommand::Plan,
+        SiteCommand::Run,
+        SiteCommand::List,
+        SiteCommand::Cache,
+    ];
+
+    /// The command's name: the word typed, and the site's own command.
+    fn name(self) -> &'static str {
+        match self {
+            SiteCommand::Plan => "plan",
+            SiteCommand::Run => "run",
+            SiteCommand::List => "list",
+            SiteCommand::Cache => "cache",
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
+    #[command(flatten)]
+    Site(SiteCommand),
+    /// Build the site you are in as a static binary, the one that is copied
+    /// to a machine or into an image, and print its path: a release build
+    /// by cargo for a Linux musl target. stdout is the path on one line and
+    /// nothing else; cargo's progress and errors are on stderr. A file that
+    /// is not static, or a build that fails, exits 1; no site to build
+    /// exits 2. It copies nothing.
+    Build {
+        /// The target triple cargo builds for. Default: the Linux musl
+        /// target of the processor `tp` runs on.
+        #[arg(long, value_name = "TRIPLE")]
+        target: Option<String>,
+        /// Print the report as one JSON object on one line instead: the
+        /// path, the target, the size in bytes.
+        #[arg(long)]
+        json: bool,
+    },
     /// Classify a playbook's tasks into the design's patterns and print the
     /// "Current method" section.
     Classify {
@@ -149,10 +230,145 @@ enum Command {
     },
 }
 
+/// Where the arguments of a site command start in the command line: the
+/// place after the command's name, when the first word after `tp` and its
+/// `-C` is one of the four. Everything from there on is the site's, and no
+/// parser reads it: one would take the first bare `--` for itself and answer
+/// `--help`.
+fn site_arguments(args: &[OsString]) -> Option<usize> {
+    let mut at = 1;
+    loop {
+        let arg = args.get(at)?;
+        if arg == "-C" {
+            // The directory is the next word.
+            at += 2;
+        } else if arg.as_encoded_bytes().starts_with(b"-C") {
+            // The directory is joined to the flag.
+            at += 1;
+        } else {
+            let site = SiteCommand::ALL.iter().any(|c| arg == c.name());
+            return site.then_some(at + 1);
+        }
+    }
+}
+
+/// The `error` object of the run log, which the engine prints for a usage
+/// error of `run --json` and `plan --json`: the same three keys in the same
+/// order. `tp` does not link the engine, so the shape is written here, and a
+/// test reads the line back as the engine's event.
+#[derive(serde::Serialize)]
+struct ErrorEvent<'a> {
+    ev: &'static str,
+    exit: u8,
+    message: &'a str,
+}
+
+/// A failure of `tp`'s own in a command that finds a site. In the JSON
+/// face it is one `error` object on stdout and nothing on stderr; in the
+/// text face, `tp <command>: <message>` on stderr and nothing on stdout.
+fn failure(command: &str, json: bool, exit: u8, message: &str) -> ExitCode {
+    if json {
+        let event = ErrorEvent {
+            ev: "error",
+            exit,
+            message,
+        };
+        println!(
+            "{}",
+            serde_json::to_string(&event).expect("an event always serializes")
+        );
+    } else {
+        eprintln!("tp {command}: {message}");
+    }
+    ExitCode::from(exit)
+}
+
+/// A failure of `tp`'s own in a site command: the site was not started.
+/// The face is the JSON one with `--json` among the site's arguments.
+fn site_failure(command: SiteCommand, args: &[OsString], exit: u8, message: &str) -> ExitCode {
+    let json = args.iter().any(|a| a == "--json");
+    failure(command.name(), json, exit, message)
+}
+
+/// Builds the site the current directory is in and becomes its binary, in
+/// the current directory, with the command's name and `args` as typed. It
+/// returns only when the site was not started.
+fn start_site(command: SiteCommand, args: &[OsString]) -> ExitCode {
+    let built = site::build(&site::BuildRequest {
+        dir: PathBuf::from("."),
+        static_build: None,
+    });
+    let report = match built {
+        Ok(report) => report,
+        Err(e) => return site_failure(command, args, e.exit_code(), &e.message()),
+    };
+    let e = std::process::Command::new(&report.path)
+        .arg(command.name())
+        .args(args)
+        .exec();
+    let message = format!("{} could not be started: {e}", report.path.display());
+    site_failure(command, args, 1, &message)
+}
+
+/// Builds the site the current directory is in as a static binary and
+/// prints where cargo left it: the path on one line, or with `json` the
+/// report as one object on one line. Nothing else goes to stdout, and
+/// nothing of `tp`'s to stderr when the build works.
+fn build_site(target: Option<String>, json: bool) -> ExitCode {
+    let built = site::build(&site::BuildRequest {
+        dir: PathBuf::from("."),
+        static_build: Some(site::StaticBuild { target }),
+    });
+    let report = match built {
+        Ok(report) => report,
+        Err(e) => return failure("build", json, e.exit_code(), &e.message()),
+    };
+    let mut line = if json {
+        match serde_json::to_vec(&report) {
+            Ok(line) => line,
+            // A path that is not UTF-8 is no JSON string.
+            Err(e) => {
+                let message = format!("the report is not JSON: {e}");
+                return failure("build", json, 1, &message);
+            }
+        }
+    } else {
+        // The path as the system has it, byte for byte.
+        report.path.as_os_str().as_bytes().to_vec()
+    };
+    line.push(b'\n');
+    match std::io::stdout().write_all(&line) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("tp build: the path could not be written to stdout: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    // clap reads the command line up to the name of a site command, and no
+    // further: what follows is the site's.
+    let args: Vec<OsString> = std::env::args_os().collect();
+    let (ours, the_sites) = args.split_at(site_arguments(&args).unwrap_or(args.len()));
+    let cli = Cli::parse_from(ours);
+    if let Some(dir) = &cli.dir
+        && let Err(e) = std::env::set_current_dir(dir)
+    {
+        let message = format!("-C {}: {e}", dir.display());
+        return match cli.command {
+            Some(Command::Site(command)) => site_failure(command, the_sites, 2, &message),
+            Some(Command::Build { json, .. }) => failure("build", json, 2, &message),
+            _ => {
+                eprintln!("tp: {message}");
+                ExitCode::from(2)
+            }
+        };
+    }
     match cli.command {
         None => ExitCode::SUCCESS,
+        Some(Command::Site(command)) => start_site(command, the_sites),
+        Some(Command::Build { target, json }) => build_site(target, json),
         Some(Command::Capture {
             host,
             ssh_options,

@@ -24,6 +24,9 @@ lint:
     # The engine crate stays free of HTTP and TLS. ureq and rustls live in
     # telepatch-openbao only.
     ! cargo tree -p telepatch --prefix none -e normal,build | grep -E '^(ureq|rustls) '
+    # tp is a launcher for a site: outside its tests it depends on no crate
+    # of the engine, so it works with a site on any engine version.
+    ! cargo tree -p tp --prefix none -e normal | grep -E '^telepatch'
 
 # tp check-understanding passes the good fixture and fails the bad one.
 skill-check:
@@ -182,6 +185,99 @@ prove-comparison:
 prove-docker:
     cargo build -q -p telepatch-harness --bin harness-proof
     target/debug/harness-proof docker
+
+# Not a gate. `tp plan` on this repo's fixture site, with the real cargo. It
+# builds tp and starts the built binary, never cargo run:
+#   tp -C crates/telepatch-live plan services --distro ubuntu2404
+# twice, and then the binary cargo built for the site, live-site, with the same
+# arguments in the same directory. It passes when both calls print on stdout
+# what the binary prints and the second call's stderr holds no Compiling line.
+# It prints the seconds each of the three took; the first call's hold whatever
+# cargo had to compile. What each printed is left under target/prove-tp-plan/.
+prove-tp-plan:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -q -p tp
+    tp=target/debug/tp
+    site=crates/telepatch-live
+    out=$PWD/target/prove-tp-plan
+    mkdir -p "$out"
+    TIMEFORMAT='  %R s'
+    # start <name> <command>..: its stdout and stderr go to files of that name.
+    start() {
+        local name=$1
+        shift
+        echo "$name: $*"
+        if ! { time "$@" >"$out/$name.stdout" 2>"$out/$name.stderr"; }; then
+            cat "$out/$name.stderr" >&2
+            echo "prove-tp-plan: FAIL: $name did not exit 0" >&2
+            exit 1
+        fi
+    }
+    start first "$tp" -C "$site" plan services --distro ubuntu2404
+    start second "$tp" -C "$site" plan services --distro ubuntu2404
+    start binary env -C "$site" "$PWD/target/debug/live-site" plan services --distro ubuntu2404
+    for call in first second; do
+        if ! cmp "$out/$call.stdout" "$out/binary.stdout"; then
+            echo "prove-tp-plan: FAIL: the $call call did not print what the binary prints" >&2
+            exit 1
+        fi
+    done
+    if [ ! -s "$out/binary.stdout" ]; then
+        echo "prove-tp-plan: FAIL: the binary printed no plan" >&2
+        exit 1
+    fi
+    if grep Compiling "$out/second.stderr" >&2; then
+        echo "prove-tp-plan: FAIL: the second call compiled" >&2
+        exit 1
+    fi
+    echo "prove-tp-plan: ok: $(wc -l <"$out/binary.stdout") lines of plan, the same from tp twice and from the binary; the second call compiled nothing"
+
+# Not a gate. `tp build` on this repo's fixture site, with the real cargo. It
+# builds tp and starts the built binary, never cargo run:
+#   tp -C crates/telepatch-live build
+# which is a release build of the fixture site for the Linux musl target of
+# this processor, and takes as long as cargo needs for what is not built yet.
+# It passes when stdout is one line, a file is at the path the line names, and
+# that file, started with `list`, exits 0 and prints the playbooks' names. It
+# prints the seconds the build took. What each printed is left under
+# target/prove-tp-build/.
+prove-tp-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -q -p tp
+    tp=target/debug/tp
+    site=crates/telepatch-live
+    out=$PWD/target/prove-tp-build
+    mkdir -p "$out"
+    TIMEFORMAT='  %R s'
+    echo "build: $tp -C $site build"
+    if ! { time "$tp" -C "$site" build >"$out/build.stdout" 2>"$out/build.stderr"; }; then
+        cat "$out/build.stderr" >&2
+        echo "prove-tp-build: FAIL: tp build did not exit 0" >&2
+        exit 1
+    fi
+    if [ "$(wc -l <"$out/build.stdout")" != 1 ]; then
+        cat "$out/build.stdout" >&2
+        echo "prove-tp-build: FAIL: stdout is not one line" >&2
+        exit 1
+    fi
+    path=$(cat "$out/build.stdout")
+    if [ ! -f "$path" ]; then
+        echo "prove-tp-build: FAIL: no file at the printed path, $path" >&2
+        exit 1
+    fi
+    echo "list: $path list"
+    if ! "$path" list >"$out/list.stdout" 2>"$out/list.stderr"; then
+        cat "$out/list.stderr" >&2
+        echo "prove-tp-build: FAIL: the file at the printed path did not answer list" >&2
+        exit 1
+    fi
+    if [ ! -s "$out/list.stdout" ]; then
+        echo "prove-tp-build: FAIL: list printed no name" >&2
+        exit 1
+    fi
+    echo "prove-tp-build: ok: $path, $(stat -c %s "$path") bytes, answers list with $(wc -l <"$out/list.stdout") names"
 
 # Not a gate, and it starts nothing. Builds the live runner, its fixture
 # site, the proof runner and the proof's site for x86_64-unknown-linux-musl,

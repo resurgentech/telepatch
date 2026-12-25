@@ -147,6 +147,7 @@ nav.toc a:hover { text-decoration: underline; }
     <li><a href="#errors">Error handling</a></li>
     <li><a href="#semantics">Semantics to pin down</a></li>
     <li><a href="#compare">Proving a port: tp capture, tp compare, tp match</a></li>
+    <li><a href="#site">The site commands: tp plan, tp run, tp list, tp cache, tp build</a></li>
     <li><a href="#later">Later: speculation</a></li>
     <li><a href="#prototype">What to prototype first</a></li>
   </ol>
@@ -1799,7 +1800,7 @@ $ tp-basic run nosuch --host bot@web1 --json
     <tr><td><code>reboot</code></td><td><code>down_s</code>, <code>old_boot_id</code>, <code>new_boot_id</code>, <code>items</code> (the subjects)</td><td>a reboot at a barrier, or at the end with <code>--reboot auto</code></td></tr>
     <tr><td><code>run</code></td><td>no <code>host</code>; <code>exit</code>, <code>hosts</code> (each <code>{name, status, ok, changed, failed, not_run, detail}</code>)</td><td>the last line of an apply</td></tr>
     <tr><td><code>check</code></td><td>no <code>host</code>; <code>exit</code>, <code>will_change</code>, <code>ok</code>, <code>blocked</code>, <code>hosts</code> (each <code>{name, status, will_change, ok, blocked, detail}</code>)</td><td>the last line of a check</td></tr>
-    <tr><td><code>error</code></td><td>no <code>host</code>; <code>exit</code> (2), <code>message</code></td><td><code>run --json</code> and <code>plan --json</code>, a usage error found after the arguments parse or a plan that panicked; the only line</td></tr>
+    <tr><td><code>error</code></td><td>no <code>host</code>; <code>exit</code> (2 from a site; 2 or 1 from <code>tp</code>), <code>message</code></td><td><code>run --json</code> and <code>plan --json</code>, a usage error found after the arguments parse or a plan that panicked; the only line. <code>tp</code> prints the object too, for a failure of its own in a <a href="#site">site command</a> with <code>--json</code> among its arguments, and in <code>tp build --json</code>: <code>exit</code> 2 when there is no one site to start or to build, and 1 when the failure is cargo's, so 1 for a site that did not build, or when the file <code>tp build</code> left is not static</td></tr>
     <tr><td><code>plan_op</code></td><td><code>window</code>, <code>id</code>, <code>role</code>, <code>desc</code> (as the op's <code>op_start</code> would carry them)</td><td><code>plan --json</code>, one per op, in the order the run sends them; no log</td></tr>
     <tr><td><code>plan</code></td><td><code>exit</code> (0) first, then <code>host</code>; <code>os</code>, <code>blocking_reads</code>, <code>local</code>, <code>warnings</code></td><td>the last line of <code>plan --json</code>; no log</td></tr>
   </tbody>
@@ -1923,6 +1924,82 @@ Take it out of the differences file, or find out why it stopped.</code></pre>
   </tbody>
 </table>
 <p>Exit 2 is one message on stderr and nothing on stdout, with <code>--json</code> too. A capture directory without one machine's state is a missing side: one line that names the file and the call that makes it, <code>tp capture --host &lt;dest&gt; --side ansible|telepatch --out &lt;dir&gt;</code>. Every other unreadable input, and a differences file that is malformed or refused, gets the message <code>tp compare</code> gives.</p>
+</section>
+
+<section class="prose" id="site">
+<h2>The site commands: <code>tp plan</code>, <code>tp run</code>, <code>tp list</code>, <code>tp cache</code>, <code>tp build</code></h2>
+<p>A site is a program of its own: a crate whose <code>main</code> hands its playbooks to the engine's command line, which gives the binary <code>list</code>, <code>plan</code>, <code>run</code> and <code>cache</code>. <code>tp</code> is the launcher for it. <code>tp plan</code> finds the site of the directory it is started in, has cargo build it, and becomes the site's binary with the arguments as typed, so a person types neither <code>cargo</code> nor the binary's name to see a plan. <code>tp</code> links neither the engine nor a site, so one <code>tp</code> works with a site on any engine version, and it parses no <code>Cargo.toml</code>: what it knows of a project it asks cargo.</p>
+<p class="status">Status: <strong>built</strong>: <code>tp::site</code>, <code>tp plan</code>, <code>tp run</code>, <code>tp list</code>, <code>tp cache</code>, <code>tp build</code>.</p>
+<pre><code>$ tp [-C &lt;dir&gt;] plan|run|list|cache &lt;args&gt;..
+$ tp [-C &lt;dir&gt;] build [--target &lt;triple&gt;] [--json]</code></pre>
+<h3>A site and its table</h3>
+<p>A site is a package that says so in its <code>Cargo.toml</code>, with a table that names its binary:</p>
+<pre><code>[package.metadata.telepatch]
+bin = "my-site"</code></pre>
+<p>Cargo carries <code>package.metadata</code> and ignores it. The table holds <code>bin</code> and no other key. <code>bin</code> is required, also when the package has one binary, and names a binary target of that package. Nothing else makes a package a site: not a dependency on telepatch, and not <code>default-run</code>, which is not read. A table with no <code>bin</code>, with a <code>bin</code> that is not a string or is no binary of the package, or with a key <code>tp</code> does not know is a wrong table. Nothing is guessed in its place.</p>
+<h3>Finding the site</h3>
+<p><code>-C &lt;dir&gt;</code> is a change of directory before anything else, for every command of <code>tp</code>. Without it the directory is the one <code>tp</code> was started in. There <code>tp</code> starts <code>cargo metadata --no-deps --format-version 1</code>, with the <code>cargo</code> on <code>PATH</code>, and reads the object cargo prints. The call needs no network and writes no file. Of the packages cargo names, the site is the one with the table whose directory is nearest at or above that directory. With none there, it is the only package of the project that has the table, so a workspace with one site is run from its root and from its other members. <code>tp</code> looks no further up than the project cargo reports. It is one function, <code>tp::site::find(&amp;FindRequest) -&gt; Result&lt;Site, SiteError&gt;</code>, that prints nothing and writes nothing. A <code>Site</code> is the package's directory, its manifest, its name and the binary's name. Request and answer convert to and from JSON.</p>
+<h3>The build</h3>
+<p>Every call asks cargo for a build. Cargo is what knows whether the site, a roles library beside it or the engine under it changed, and when nothing did it answers in a fraction of a second. <code>tp</code> starts</p>
+<pre><code>cargo build --bin &lt;bin&gt; --message-format=json-render-diagnostics --manifest-path &lt;the site's Cargo.toml&gt;</code></pre>
+<p>in the site package's directory, so the site's own cargo settings and toolchain file apply wherever in the project <code>tp</code> was started. It is a debug build. With that format cargo prints one JSON object per line on its stdout; <code>tp</code> reads them and shows none. The binary is the path that cargo's <code>compiler-artifact</code> line for the site's binary names as its <code>executable</code>. <code>tp</code> composes no path under <code>target/</code>, so a site that builds into another directory works, and it never starts <code>cargo run</code>. It is one function, <code>tp::site::build(&amp;BuildRequest) -&gt; Result&lt;BuildReport, SiteError&gt;</code>, which finds the site first and prints nothing of its own. For a site command the request is the directory and the report is the binary's path; both convert to and from JSON.</p>
+<h3>What passes through</h3>
+<p><code>tp</code> then replaces itself with the binary (<code>exec</code>), in the current directory, which is <code>-C</code>'s when one was given, so a path among the arguments means what it means to the binary started there. The binary gets the command's name and then everything typed after it, unread and in order: a bare <code>--</code>, a value with a space, <code>--help</code> and <code>--version</code> included, so <code>tp plan --help</code> is the site's help. No argument parser of <code>tp</code> is shown those words. The one thing <code>tp</code> looks for among them is <code>--json</code>, and only to choose the face of a failure of its own. From the <code>exec</code> on, the process is the site: stdin, stdout, stderr, the exit code and signals are the site's.</p>
+<pre><code>$ tp plan site --distro debian12 --json
+$ tp -C ../my-site run site --inventory inventories/site.toml --vars vars/site.toml</code></pre>
+<h3>What stderr holds</h3>
+<p>Cargo's stderr is the terminal's: its progress, warnings and errors arrive as cargo wrote them, and with nothing to build that is cargo's one <code>Finished</code> line. <code>tp</code> has no progress lines and writes nothing of its own when the build works. stdout is the site's alone, so a pipe and <code>--json</code> are safe.</p>
+<p>When <code>tp</code> fails, the site is not started and stdout stays empty. stderr gets <code>tp &lt;command&gt;: </code> and the failure's line, then its next step: the lines to add to a manifest, the table as it should read, or a <code>-C</code> for each site. Between the two comes the reason, when it holds words that are not <code>tp</code>'s and that nothing else shows: cargo's own, whole, for a project cargo cannot read, and the system's when cargo cannot be started. A site that does not compile gets cargo's errors, as cargo printed them, and then one line from <code>tp</code>.</p>
+<pre><code>$ tp plan site --distro debian12
+tp plan: no site in the cargo project at /srv/my-site: no package there has a [package.metadata.telepatch] table
+add the table to the manifest of the package that is the site:
+  /srv/my-site/Cargo.toml
+    [package.metadata.telepatch]
+    bin = "my-site"</code></pre>
+<p>With <code>--json</code> anywhere among the arguments, a failure of <code>tp</code>'s own is one <code>error</code> object on stdout and nothing else there: the object of <a href="#events">the run log</a>, with the same three keys in the same order. <code>exit</code> is the exit code. <code>message</code> is what the text face writes after <code>tp &lt;command&gt;: </code>, its lines joined by newlines. <code>tp</code> then writes no line on stderr; cargo still does.</p>
+<pre><code>$ tp plan site --distro debian12 --json
+{"ev":"error","exit":2,"message":"no cargo project at /srv/empty\nstart in a site's directory, or name one with -C &lt;dir&gt;"}</code></pre>
+<p>A failure is a value, <code>tp::site::SiteError</code>, that converts to and from JSON: its <code>kind</code>, its one line as <code>text</code>, and the <code>reason</code> and the <code>next</code> step as fields of their own. Its <code>exit_code()</code> and <code>message()</code> are what the command line prints of it.</p>
+<h3>The static binary: <code>tp build</code></h3>
+<p><code>tp plan</code> and <code>tp run</code> use a debug build. <code>tp build</code> is the separate step that leaves the binary that is copied onto a machine or into an image. That machine has neither <code>tp</code> nor cargo, and need not have the libraries of the machine that built the file, so the file has to be static. <code>tp build</code> starts no site. It finds the site as the other commands do and asks cargo for the same build with two flags more:</p>
+<pre><code>cargo build --release --target &lt;triple&gt; --bin &lt;bin&gt; --message-format=json-render-diagnostics --manifest-path &lt;the site's Cargo.toml&gt;</code></pre>
+<p>The triple is <code>--target</code>'s. With none it is the Linux musl target of the processor <code>tp</code> runs on, <code>x86_64-unknown-linux-musl</code> or <code>aarch64-unknown-linux-musl</code>; on any other processor the target has to be named. <code>tp</code> then reads the file cargo names as the executable and fails unless it is a static ELF file: one with no interpreter entry among its program headers, so that the kernel starts it as it is, with no loader and no library looked for on the machine. <code>tp</code> reads the bytes itself and starts neither <code>file</code> nor <code>ldd</code>. It copies nothing and starts nothing but cargo: the file stays where cargo left it.</p>
+<p>stdout is the binary's path on one line and nothing else, so the line can be handed straight to another command. Cargo's progress, warnings and errors are on stderr, as for a site command, and <code>tp</code> adds nothing to them when the build works. With <code>--json</code> stdout is the report instead, one object on one line: the path, the target, and the size of the file in bytes.</p>
+<pre><code>$ scp "$(tp build)" admin@host.example:
+$ tp build --json
+{"path":"/srv/my-site/target/x86_64-unknown-linux-musl/release/my-site","target":"x86_64-unknown-linux-musl","size":6291456}</code></pre>
+<p>It is the same function, <code>tp::site::build</code>, with a static request: a <code>BuildRequest</code> whose <code>static</code> is there, holding the <code>target</code> or nothing for the processor's own. The report then has <code>target</code> and <code>size</code> beside <code>path</code>. A request without <code>static</code> is the debug build of the site commands, and its report is the path alone.</p>
+<p>A failure has the two faces a site command's has: <code>tp build: </code> and the message on stderr with stdout empty, or with <code>--json</code> one <code>error</code> object on stdout and no line of <code>tp</code>'s on stderr. A file that is not static is named, with the loader it asks for, and the next step is the musl target. A build that fails gets cargo's errors, then one line from <code>tp</code> that names the target, then the rustup command that adds it. <code>tp</code> does not read cargo's stderr, so it gives that command after every static build that failed, also one that failed over the site's own code.</p>
+<pre><code>$ tp build --target x86_64-unknown-linux-gnu
+    Finished `release` profile [optimized] target(s) in 41.07s
+tp build: /srv/my-site/target/x86_64-unknown-linux-gnu/release/my-site is not static: it is an ELF file with an interpreter entry, /lib64/ld-linux-x86-64.so.2
+build for a target that links static, as a Linux musl target does: tp build --target x86_64-unknown-linux-musl
+$ tp build --target riscv64gc-unknown-linux-musl
+error[E0463]: can't find crate for `std`
+  = note: the `riscv64gc-unknown-linux-musl` target may not be installed
+tp build: the site in /srv/my-site did not build for riscv64gc-unknown-linux-musl; cargo said why on stderr
+when cargo says the target is not installed, add it: rustup target add riscv64gc-unknown-linux-musl</code></pre>
+<h3>The exit codes of a site command</h3>
+<p>Once the site is started, the exit code is the site's. A failure of <code>tp</code>'s own exits 2 when there is no one site to start, as a site's own usage errors do, and 1 when the failure is cargo's, the code a check gives for a host that is blocked. <code>tp build</code> exits 0 when the static binary is there, and fails with the same codes: 2 when there is no one build to ask for, 1 when the build failed or the file it left is not static.</p>
+<table>
+  <thead><tr><th>what happened</th><th><code>kind</code></th><th>exit</th><th>after <code>tp &lt;command&gt;: </code></th></tr></thead>
+  <tbody>
+    <tr><td>no <code>Cargo.toml</code> at or above the directory, or no such directory</td><td><code>no_project</code></td><td>2</td><td>the line, the next step</td></tr>
+    <tr><td>no package of the project has the table</td><td><code>not_a_site</code></td><td>2</td><td>the line, then the lines to add, under the manifest of each package that depends on telepatch and has a binary</td></tr>
+    <tr><td>several packages have the table and the directory is in none of them</td><td><code>several_sites</code></td><td>2</td><td>the line, then a <code>-C</code> for each</td></tr>
+    <tr><td>the table is wrong</td><td><code>wrong_table</code></td><td>2</td><td>the line, then the table as it should read</td></tr>
+    <tr><td><code>-C</code> names a directory that cannot be entered</td><td>none</td><td>2</td><td>one line, with the system's words</td></tr>
+    <tr><td>cargo could not read the project</td><td><code>cargo_failed</code></td><td>1</td><td>the line, cargo's words, the next step</td></tr>
+    <tr><td>cargo's answer could not be read</td><td><code>cargo_answer</code></td><td>1</td><td>the line, the reason, the next step</td></tr>
+    <tr><td>no <code>cargo</code> on <code>PATH</code>, or it could not be started</td><td><code>no_cargo</code></td><td>1</td><td>the line, the reason, the next step</td></tr>
+    <tr><td>the site did not build</td><td><code>build_failed</code></td><td>1</td><td>one line, after cargo's errors</td></tr>
+    <tr><td><code>tp build</code> with no <code>--target</code>, on a processor <code>tp</code> knows no Linux musl target for</td><td><code>no_static_target</code></td><td>2</td><td>the line, the next step</td></tr>
+    <tr><td><code>tp build</code>: the site did not build for the target</td><td><code>static_build_failed</code></td><td>1</td><td>the line, after cargo's errors, then the rustup command that adds the target</td></tr>
+    <tr><td><code>tp build</code>: the file cargo left is not a static ELF file</td><td><code>not_static</code></td><td>1</td><td>the line, then the target to build for</td></tr>
+    <tr><td>the binary cargo built could not be started</td><td>none</td><td>1</td><td>one line, with the system's words</td></tr>
+  </tbody>
+</table>
+<p>The gate holds this on real builds: <code>crates/tp/tests/site_find.rs</code>, <code>crates/tp/tests/site_run.rs</code> and <code>crates/tp/tests/site_build.rs</code> start the real cargo, with no network, on crates with no dependency that they write into a temp directory, and use no stub cargo and no stub binary. The last builds its crate on an x86_64 Linux machine for the musl target, which must give one path and a static file that runs, for the gnu target, which must be refused as not static, and for a target the toolchain has no standard library for. <code>just prove-tp-plan</code>, not a gate, starts <code>tp -C crates/telepatch-live plan services --distro ubuntu2404</code> on this repo's fixture site and passes when stdout is what the site's binary prints for the same arguments and a second call compiles nothing. <code>just prove-tp-build</code>, not a gate either, starts <code>tp -C crates/telepatch-live build</code> and passes when the file at the printed path answers <code>list</code>.</p>
 </section>
 
 <section class="prose" id="harness">
