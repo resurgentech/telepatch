@@ -9,12 +9,24 @@
 //! log is not there yet. Nothing is written in the Ansible directory. A run
 //! that exits non-zero is an error; a run that exits 0 gives the `changed=` of
 //! the machine's line in the `PLAY RECAP`.
+//!
+//! The Ansible directory is one a person gives ([`Ansible::new`]), or the
+//! export of one commit of a checkout ([`Ansible::at_commit`]).
+//! [`Ansible::prepare`] makes the export, `<case dir>/ansible-src`, with
+//! `git archive` piped to `tar`: the checkout is read and nothing in it is
+//! changed, and the export is that commit whatever the checkout's work tree
+//! holds. A commit the checkout does not have is refused, and nothing is
+//! fetched. The playbook is a file of the export, or one the harness writes
+//! there from a list of roles, `harness-playbook.yml`. A run then starts in
+//! the export, and its inventory is written inside it, as
+//! `harness-inventory.yml` in the directory the case names, so that Ansible
+//! reads the group vars beside it.
 
 use std::fmt;
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, Read, Seek};
 use std::os::unix::process::ExitStatusExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::provider::Machine;
@@ -22,6 +34,24 @@ use crate::runner::Context;
 
 /// How many of the log's `fatal` and `FAILED` lines an error carries: the last.
 const FAILED_LINES: usize = 10;
+
+/// The export of a commit, in a case's directory.
+const EXPORT_DIR: &str = "ansible-src";
+
+/// Where an export is made, in a case's directory, before it has that name.
+const EXPORT_NEW: &str = "ansible-src.new";
+
+/// The playbook written into an export from a list of roles.
+const WRITTEN_PLAYBOOK: &str = "harness-playbook.yml";
+
+/// The inventory's name in the directory of an export that the case names.
+const EXPORT_INVENTORY: &str = "harness-inventory.yml";
+
+const COMMIT_RULE: &str = "a commit is not empty, holds no whitespace and does not start with -";
+const PLAY_RULE: &str = "a play name is not empty and holds no control character";
+const ROLE_RULE: &str =
+    "a role name is letters, digits, _, - and ., and starts with a letter, a digit or _";
+const PATH_RULE: &str = "it is a path inside the export, not from / and with no . or .. in it";
 
 /// The inventory of one machine: the host is `host`, reached at the machine's
 /// destination split into `ansible_host` and `ansible_user`, as root through
@@ -79,17 +109,80 @@ pub fn recap_changed(log: &Path, host: &str) -> Result<usize, AnsibleError> {
         })
 }
 
-/// A playbook in an Ansible directory, with the extra vars it is given.
+/// What the Ansible side made from a commit runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Playbook {
+    /// A playbook of the commit, by its path in the export.
+    File(String),
+    /// A playbook the harness writes into the export: one play named `play`,
+    /// on all hosts, as root, with `roles` in order.
+    Roles { play: String, roles: Vec<String> },
+}
+
+/// The playbook written for a list of roles: one play, all hosts, as root.
+/// The play's name is a double-quoted YAML string, so a quote or a colon in
+/// it is text; each role is quoted too, so none is read as a number or a
+/// boolean.
+fn role_playbook(play: &str, roles: &[String]) -> String {
+    let mut s = format!(
+        "---\n# Written by the test harness: the playbook of one case, for one run.\n\
+         - name: {}\n  hosts: all\n  become: true\n  roles:\n",
+        serde_json::Value::from(play)
+    );
+    for role in roles {
+        s.push_str(&format!("    - \"{role}\"\n"));
+    }
+    s
+}
+
+/// Whether a role name can be written in a playbook as it is.
+fn role_ok(role: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    role.starts_with(word) && role.chars().all(|c| word(c) || c == '-' || c == '.')
+}
+
+/// Whether `path` stays inside the directory it is joined to.
+fn inside(path: &str) -> bool {
+    !path.is_empty()
+        && Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+}
+
+fn refused(what: &'static str, value: &str, rule: &'static str) -> AnsibleError {
+    AnsibleError::Refused {
+        what,
+        value: value.to_string(),
+        rule,
+    }
+}
+
+/// A playbook in an Ansible directory, with the extra vars it is given. The
+/// directory is one a person gave, or the export of a commit of a checkout.
 #[derive(Debug, Clone)]
 pub struct Ansible {
     dir: PathBuf,
     playbook: String,
     extra_vars: serde_json::Value,
+    /// The commit of `dir` to export, when `dir` is a checkout.
+    commit: Option<Commit>,
+}
+
+/// What [`Ansible::at_commit`] was given beyond the checkout and the playbook.
+#[derive(Debug, Clone)]
+struct Commit {
+    /// The commit, as it was given.
+    commit: String,
+    /// The directory of the export that the inventory is written in.
+    inventory_dir: String,
+    /// The playbook to write into the export, when the case gave roles.
+    written: Option<String>,
 }
 
 impl Ansible {
     /// `playbook` is taken from `dir`, where `ansible-playbook` starts. The extra
-    /// vars are a JSON object; any other value is refused.
+    /// vars are a JSON object; any other value is refused. Nothing is written
+    /// in `dir`: the inventory goes in the case's directory.
     pub fn new(
         dir: impl Into<PathBuf>,
         playbook: impl Into<String>,
@@ -106,15 +199,266 @@ impl Ansible {
             dir: dir.into(),
             playbook,
             extra_vars,
+            commit: None,
         })
     }
 
+    /// The Ansible side from `commit` of the git checkout at `checkout`.
+    /// [`Ansible::prepare`] exports the commit into the case's directory, and
+    /// `ansible-playbook` starts in the export; the checkout is only read.
+    ///
+    /// `commit` is anything the checkout resolves to one commit: a hash, a
+    /// tag, a branch. With [`Playbook::File`] the playbook is that file of
+    /// the export. With [`Playbook::Roles`] it is `harness-playbook.yml`,
+    /// which the harness writes at the top of the export: one play of that
+    /// name, on all hosts, with `become: true`, and the roles in order. The
+    /// inventory is written inside the export too, as `harness-inventory.yml`
+    /// in `inventory_dir`, so the group vars beside it are read.
+    ///
+    /// Nothing is looked up here. What cannot be used is refused: a commit
+    /// that is empty, holds whitespace or starts with `-`; a play name that
+    /// is empty or holds a control character; a play with no role; a role
+    /// name that is not letters, digits, `_`, `-` and `.`; a playbook path or
+    /// an inventory directory that is empty, absolute or holds `.` or `..`;
+    /// and extra vars that are not a JSON object.
+    pub fn at_commit(
+        checkout: impl Into<PathBuf>,
+        commit: impl Into<String>,
+        playbook: Playbook,
+        inventory_dir: impl Into<String>,
+        extra_vars: serde_json::Value,
+    ) -> Result<Ansible, AnsibleError> {
+        let (commit, inventory_dir) = (commit.into(), inventory_dir.into());
+        if commit.is_empty() || commit.starts_with('-') || commit.contains(char::is_whitespace) {
+            return Err(refused("commit", &commit, COMMIT_RULE));
+        }
+        let (playbook, written) = match playbook {
+            Playbook::File(path) => {
+                if !inside(&path) {
+                    return Err(refused("playbook path", &path, PATH_RULE));
+                }
+                (path, None)
+            }
+            Playbook::Roles { play, roles } => {
+                if play.is_empty() || play.contains(char::is_control) {
+                    return Err(refused("play name", &play, PLAY_RULE));
+                }
+                if roles.is_empty() {
+                    return Err(AnsibleError::NoRoles { play });
+                }
+                if let Some(role) = roles.iter().find(|r| !role_ok(r)) {
+                    return Err(refused("role name", role, ROLE_RULE));
+                }
+                let text = role_playbook(&play, &roles);
+                (WRITTEN_PLAYBOOK.to_string(), Some(text))
+            }
+        };
+        if !inside(&inventory_dir) {
+            return Err(refused("inventory directory", &inventory_dir, PATH_RULE));
+        }
+        let mut ansible = Ansible::new(checkout, playbook, extra_vars)?;
+        ansible.commit = Some(Commit {
+            commit,
+            inventory_dir,
+            written,
+        });
+        Ok(ansible)
+    }
+
+    /// The directory [`Ansible::new`] was given, or the checkout
+    /// [`Ansible::at_commit`] was given.
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
+    /// The playbook `ansible-playbook` is given, from where it starts:
+    /// the path that was given, or `harness-playbook.yml` for a list of roles.
     pub fn playbook(&self) -> &str {
         &self.playbook
+    }
+
+    /// Makes what the runs need that can be made before a machine is up. For
+    /// a directory a person gave there is nothing to make, and nothing is
+    /// looked at. For a commit this is the export, `<case_dir>/ansible-src`:
+    ///
+    /// - `git rev-parse` in the checkout resolves the commit; one the
+    ///   checkout does not have is refused, and nothing is fetched.
+    /// - `git archive` of that commit is piped to `tar`, which unpacks it.
+    ///   Both only read the checkout: its work tree, index and head stay as
+    ///   they are, and what the work tree holds is not in the export. As
+    ///   with any `git archive`, a path the commit marks `export-ignore` is
+    ///   left out and a submodule is an empty directory.
+    /// - The playbook of a list of roles is written into it.
+    /// - The playbook must then be a file of it, and the inventory's
+    ///   directory a directory of it.
+    ///
+    /// The export is made beside its place and moved there when all of that
+    /// held, so `ansible-src` is whole or not there; one that is refused
+    /// leaves nothing in `case_dir`. An export already there is replaced.
+    pub fn prepare(&self, case_dir: &Path) -> Result<(), AnsibleError> {
+        let Some(c) = &self.commit else {
+            return Ok(());
+        };
+        if !self.dir.is_dir() {
+            return Err(AnsibleError::NoDir {
+                dir: self.dir.clone(),
+            });
+        }
+        let hash = self.resolve(c)?;
+        let new = case_dir.join(EXPORT_NEW);
+        remove(&new)?;
+        if let Err(e) = self.export(c, &hash, &new) {
+            let _ = std::fs::remove_dir_all(&new);
+            return Err(e);
+        }
+        let export = case_dir.join(EXPORT_DIR);
+        remove(&export)?;
+        std::fs::rename(&new, &export).map_err(|error| AnsibleError::ExportFile {
+            what: "move into place",
+            path: new,
+            error,
+        })
+    }
+
+    /// `git` in the checkout, with no stdin. The checkout is the one that
+    /// was named, whatever repository the environment points at.
+    fn git(&self) -> Command {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C").arg(&self.dir).stdin(Stdio::null());
+        for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+            cmd.env_remove(var);
+        }
+        cmd
+    }
+
+    /// The full hash of the commit, as the checkout resolves it.
+    fn resolve(&self, c: &Commit) -> Result<String, AnsibleError> {
+        let start = |error| AnsibleError::Git {
+            dir: self.dir.clone(),
+            error,
+        };
+        let out = self
+            .git()
+            .args(["rev-parse", "--git-dir"])
+            .output()
+            .map_err(start)?;
+        if !out.status.success() {
+            let said = String::from_utf8_lossy(&out.stderr);
+            let said = said.lines().rfind(|l| !l.trim().is_empty());
+            return Err(AnsibleError::NotACheckout {
+                dir: self.dir.clone(),
+                said: said.unwrap_or("nothing").trim().to_string(),
+            });
+        }
+        let out = self
+            .git()
+            .args(["rev-parse", "--verify", "--quiet"])
+            .arg(format!("{}^{{commit}}", c.commit))
+            .output()
+            .map_err(start)?;
+        let hash = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !out.status.success() || hash.is_empty() {
+            return Err(AnsibleError::NoCommit {
+                checkout: self.dir.clone(),
+                commit: c.commit.clone(),
+            });
+        }
+        Ok(hash)
+    }
+
+    /// Makes the export of the commit `hash` in the new directory `into`:
+    /// the commit's files, then the written playbook, and the two things a
+    /// run needs must be there.
+    fn export(&self, c: &Commit, hash: &str, into: &Path) -> Result<(), AnsibleError> {
+        std::fs::create_dir_all(into).map_err(|error| AnsibleError::ExportFile {
+            what: "create",
+            path: into.to_path_buf(),
+            error,
+        })?;
+        self.archive(c, hash, into)?;
+        if let Some(text) = &c.written {
+            let file = into.join(WRITTEN_PLAYBOOK);
+            std::fs::write(&file, text).map_err(|error| AnsibleError::ExportFile {
+                what: "write",
+                path: file,
+                error,
+            })?;
+        }
+        if !into.join(&self.playbook).is_file() {
+            return Err(AnsibleError::NoPlaybook {
+                checkout: self.dir.clone(),
+                commit: c.commit.clone(),
+                playbook: self.playbook.clone(),
+            });
+        }
+        if !into.join(&c.inventory_dir).is_dir() {
+            return Err(AnsibleError::NoInventoryDir {
+                checkout: self.dir.clone(),
+                commit: c.commit.clone(),
+                dir: c.inventory_dir.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// `git archive --format=tar <hash>` in the checkout, piped to
+    /// `tar -x -f - -C <into>`. What the two wrote to stderr goes to one
+    /// unnamed file, and a failure carries its last lines.
+    fn archive(&self, c: &Commit, hash: &str, into: &Path) -> Result<(), AnsibleError> {
+        let failed = |lines: Vec<String>| AnsibleError::Export {
+            checkout: self.dir.clone(),
+            commit: c.commit.clone(),
+            into: into.to_path_buf(),
+            lines,
+        };
+        let no_stderr = |e: io::Error| failed(vec![format!("no file for their stderr: {e}")]);
+        let mut said = tempfile::tempfile().map_err(no_stderr)?;
+        let mut git = self.git();
+        git.args(["archive", "--format=tar", hash])
+            .stdout(Stdio::piped())
+            .stderr(said.try_clone().map_err(no_stderr)?);
+        let mut git = git.spawn().map_err(|error| AnsibleError::Git {
+            dir: self.dir.clone(),
+            error,
+        })?;
+        let pipe = git.stdout.take().expect("git's stdout is piped");
+        // The command holds this side of the pipe until it is dropped, at the
+        // end of the block: a git whose tar is gone is then not left writing.
+        let untar = {
+            let mut tar = Command::new("tar");
+            tar.args(["-x", "-f", "-", "-C"])
+                .arg(into)
+                .stdin(Stdio::from(pipe))
+                .stdout(Stdio::null());
+            match said.try_clone() {
+                Ok(err) => tar.stderr(err).status(),
+                Err(e) => Err(e),
+            }
+        };
+        let archived = git.wait();
+        let mut lines = Vec::new();
+        for (what, ended) in [("git archive", archived), ("tar -x (from PATH)", untar)] {
+            match ended {
+                Ok(status) if status.success() => {}
+                Ok(status) => lines.push(format!("{what}: {status}")),
+                Err(e) => lines.push(format!("{what}: {e}")),
+            }
+        }
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let mut text = Vec::new();
+        if said.rewind().is_ok() {
+            let _ = said.read_to_end(&mut text);
+        }
+        let text = String::from_utf8_lossy(&text);
+        let text: Vec<&str> = text.lines().collect();
+        lines.extend(
+            text[text.len().saturating_sub(FAILED_LINES)..]
+                .iter()
+                .map(|l| l.to_string()),
+        );
+        Err(failed(lines))
     }
 
     /// Runs the playbook on the case's machine from a case: [`Ansible::run_in`]
@@ -124,14 +468,30 @@ impl Ansible {
     }
 
     /// Runs the playbook on `machine`, named `host` in the inventory, its files
-    /// in `case_dir`.
+    /// in `case_dir`. In a directory a person gave, the inventory is
+    /// `<case_dir>/inventory.yml`. From a commit, `ansible-playbook` starts in
+    /// the export, `<case_dir>/ansible-src`, and the inventory is written
+    /// inside it; an export that is not there yet is made first, as
+    /// [`Ansible::prepare`] makes it, and one that is there is used as it is,
+    /// so a second run finds what the first one left.
     pub fn run_in(
         &self,
         case_dir: &Path,
         host: &str,
         machine: &Machine,
     ) -> Result<AnsibleRun, AnsibleError> {
-        let inventory = absolute(&case_dir.join("inventory.yml"));
+        let (dir, inventory) = match &self.commit {
+            None => (self.dir.clone(), case_dir.join("inventory.yml")),
+            Some(c) => {
+                let export = case_dir.join(EXPORT_DIR);
+                if !export.is_dir() {
+                    self.prepare(case_dir)?;
+                }
+                let inventory = export.join(&c.inventory_dir).join(EXPORT_INVENTORY);
+                (export, inventory)
+            }
+        };
+        let inventory = absolute(&inventory);
         std::fs::write(&inventory, self::inventory(host, machine)).map_err(|error| {
             AnsibleError::Inventory {
                 path: inventory.clone(),
@@ -149,15 +509,14 @@ impl Ansible {
             .arg(&self.playbook)
             .arg("--extra-vars")
             .arg(self.extra_vars.to_string())
-            .current_dir(&self.dir)
-            .env("ANSIBLE_ROLES_PATH", absolute(&self.dir).join("roles"))
+            .current_dir(&dir)
+            .env("ANSIBLE_ROLES_PATH", absolute(&dir).join("roles"))
             .stdin(Stdio::null())
             .stdout(file)
             .stderr(err);
-        let mut child = cmd.spawn().map_err(|error| AnsibleError::Start {
-            dir: self.dir.clone(),
-            error,
-        })?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|error| AnsibleError::Start { dir, error })?;
         // the parent's copies of the log close here
         drop(cmd);
         let status = child.wait().map_err(|error| AnsibleError::Wait {
@@ -187,6 +546,18 @@ impl Ansible {
 /// `ansible-playbook` starts in another one.
 fn absolute(p: &Path) -> PathBuf {
     std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// Removes the directory `dir` of a case's directory, when it is there.
+fn remove(dir: &Path) -> Result<(), AnsibleError> {
+    match std::fs::remove_dir_all(dir) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(AnsibleError::ExportFile {
+            what: "remove",
+            path: dir.to_path_buf(),
+            error,
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// The first `ansible<N>.log` of `dir` that is not there, made new.
@@ -241,6 +612,48 @@ impl AnsibleRun {
 pub enum AnsibleError {
     /// The extra vars are not a JSON object.
     ExtraVars { playbook: String, text: String },
+    /// A commit, a play name, a role name or a path that cannot be used.
+    Refused {
+        what: &'static str,
+        value: String,
+        rule: &'static str,
+    },
+    /// The play was given no role.
+    NoRoles { play: String },
+    /// The checkout is not a directory.
+    NoDir { dir: PathBuf },
+    /// `git` could not be started for the checkout.
+    Git { dir: PathBuf, error: io::Error },
+    /// The directory is not a git checkout: the last line git said.
+    NotACheckout { dir: PathBuf, said: String },
+    /// The checkout does not have the commit.
+    NoCommit { checkout: PathBuf, commit: String },
+    /// The commit could not be exported: how `git archive` and `tar` ended,
+    /// and the last lines of their stderr.
+    Export {
+        checkout: PathBuf,
+        commit: String,
+        into: PathBuf,
+        lines: Vec<String>,
+    },
+    /// A directory or a file of the export could not be made or removed.
+    ExportFile {
+        what: &'static str,
+        path: PathBuf,
+        error: io::Error,
+    },
+    /// The export has no file at the playbook's path.
+    NoPlaybook {
+        checkout: PathBuf,
+        commit: String,
+        playbook: String,
+    },
+    /// The export has no directory at the inventory's.
+    NoInventoryDir {
+        checkout: PathBuf,
+        commit: String,
+        dir: String,
+    },
     /// The inventory could not be written.
     Inventory { path: PathBuf, error: io::Error },
     /// The log could not be made.
@@ -278,6 +691,66 @@ impl fmt::Display for AnsibleError {
             AnsibleError::ExtraVars { playbook, text } => write!(
                 f,
                 "the extra vars of {playbook} are not a JSON object: {text}"
+            ),
+            AnsibleError::Refused { what, value, rule } => {
+                write!(f, "the {what} {value:?} is refused: {rule}")
+            }
+            AnsibleError::NoRoles { play } => write!(f, "the play {play:?} has no role"),
+            AnsibleError::NoDir { dir } => {
+                write!(f, "no Ansible directory at {}", dir.display())
+            }
+            AnsibleError::Git { dir, error } => write!(
+                f,
+                "cannot start git (from PATH) for {}: {error}",
+                dir.display()
+            ),
+            AnsibleError::NotACheckout { dir, said } => write!(
+                f,
+                "the Ansible directory {} is not a git checkout; git said: {said}",
+                dir.display()
+            ),
+            AnsibleError::NoCommit { checkout, commit } => write!(
+                f,
+                "the Ansible checkout {} does not have the commit {commit} (nothing is fetched)",
+                checkout.display()
+            ),
+            AnsibleError::Export {
+                checkout,
+                commit,
+                into,
+                lines,
+            } => {
+                write!(
+                    f,
+                    "cannot export the commit {commit} of {} into {}:",
+                    checkout.display(),
+                    into.display()
+                )?;
+                for l in lines {
+                    write!(f, "\n  {l}")?;
+                }
+                Ok(())
+            }
+            AnsibleError::ExportFile { what, path, error } => {
+                write!(f, "cannot {what} {}: {error}", path.display())
+            }
+            AnsibleError::NoPlaybook {
+                checkout,
+                commit,
+                playbook,
+            } => write!(
+                f,
+                "the commit {commit} of {} has no playbook {playbook}",
+                checkout.display()
+            ),
+            AnsibleError::NoInventoryDir {
+                checkout,
+                commit,
+                dir,
+            } => write!(
+                f,
+                "the commit {commit} of {} has no directory {dir}, where the inventory would be written",
+                checkout.display()
             ),
             AnsibleError::Inventory { path, error } => {
                 write!(f, "cannot write the inventory {}: {error}", path.display())

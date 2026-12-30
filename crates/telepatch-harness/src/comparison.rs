@@ -19,6 +19,13 @@
 //! [`Machine::run_script`], after the machine is up and before that side's
 //! first run. What it printed on each is kept in the case's directory as
 //! `<side>.pre-seed.log`, and one that exits non-zero fails the case.
+//!
+//! The Ansible side can be a commit of a checkout ([`Ansible::at_commit`]).
+//! Its export into the case's directory is made once, by
+//! [`Ansible::prepare`], when every other input was found to be there and
+//! before any machine is brought up. So a commit the checkout does not have
+//! fails the case with no machine up, and both Ansible runs start in that one
+//! export.
 
 use std::path::{Path, PathBuf};
 
@@ -33,7 +40,8 @@ use crate::site::{Site, SiteRun};
 /// What a comparison runs, on what, and how it compares.
 #[derive(Debug, Clone)]
 pub struct Comparison {
-    /// The Ansible side: its directory, playbook and extra vars.
+    /// The Ansible side: its directory, or its checkout and commit, with its
+    /// playbook and extra vars.
     pub ansible: Ansible,
     /// The site binary of the telepatch side.
     pub site: Site,
@@ -94,6 +102,9 @@ impl Comparison {
     ) -> Result<Compared, CaseError> {
         self.preflight()?;
         let pre_seed = pre_seed.map(PreSeed::read).transpose()?;
+        // An Ansible side from a commit is exported now: every other input is
+        // there, and no machine is up yet.
+        self.ansible.prepare(cx.dir())?;
 
         let m = cx.machine(self.memory_gib, self.disk_gib)?;
         if let Some(p) = &pre_seed {
