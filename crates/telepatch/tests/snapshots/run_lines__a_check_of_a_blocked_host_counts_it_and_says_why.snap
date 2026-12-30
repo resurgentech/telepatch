@@ -1,0 +1,7 @@
+---
+source: crates/telepatch/tests/run_lines.rs
+expression: text
+---
+
+[prepare] 0 will change, 0 ok, 1 blocked
+web1: blocked: the host is not what this playbook wants

@@ -1,0 +1,9 @@
+---
+source: crates/telepatch/tests/run_lines.rs
+expression: text
+---
+
+HOST  STATUS    OK CHANGED FAILED NOT RUN  DETAIL
+web1  blocked    0       0      0       0  the host is not what this playbook wants
+
+web1: blocked: the host is not what this playbook wants

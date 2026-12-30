@@ -1,0 +1,12 @@
+---
+source: crates/telepatch/tests/run_lines.rs
+expression: text
+---
+web1  greeting   file $WORK_DIR_OF_THIS_TEST/motd                  ok
+web1  greeting   file $WORK_DIR_OF_THIS_TEST/hosts.allow           ok
+web1  proxy      file $WORK_DIR_OF_THIS_TEST/site.conf             ok
+web1  proxy      file $WORK_DIR_OF_THIS_TEST/token.conf (secret)   ok
+web1  proxy      svc nginx.service                                 ok
+
+HOST  STATUS    OK CHANGED FAILED NOT RUN  DETAIL
+web1  ok         5       0      0       0

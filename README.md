@@ -164,6 +164,7 @@ tp list                                     # playbook names
 tp plan rust_build --distro rockylinux10    # what the playbook asks for, nothing applied
 tp plan rust_build --distro rockylinux10 --shell   # the same plan with its windows and the shell
 tp run  rust_build --local --vars v.toml    # apply to this machine
+tp run  rust_build --local --vars v.toml --check   # what would change, nothing applied
 tp run  rust_build --host bot@10.0.0.7 --host bot@10.0.0.8 --vars v.toml --log run.jsonl
 tp -C ../other-site plan site --distro debian13   # the same, for the site in another directory
 ```
@@ -209,6 +210,16 @@ same plan instead, with the windows, each op's id and its read and write
 keys, and under each op the script that would be sent. `plan --json` prints
 the plan as one JSON object per line.
 
+`run` prints one line as each op ends, with its host, its role, its subject
+and its result, and then the status table; an op that fails is followed by
+the tail of its output. `run --check` applies nothing and prints one line
+for each op with what would happen to it (`will create`, `ok`, or
+`not checked` and why), then the count, and `--diff` puts each file's diff
+under its line. `run --shell`, with or without `--check`, prints the engine's
+stream instead: each op's header with its id, every line the op prints and
+its result, and the `[prepare]` lines. `run --json` prints the events, one
+JSON object per line. `run --help` says what each prints.
+
 `plan --distro` renders against an embedded os-release fixture for any of
 the fifteen supported distro releases, so you can see what a host would get
 without having one; without `--distro` the plan is of the machine you are
@@ -225,8 +236,8 @@ in parallel, with your ssh config, agent and keys, or `--ssh-key` and
    mutation's effect forces that mutation to apply first.
 2. **Prepare.** Per host: gather the os, probe every package source, check
    what the plan will install or update, verify sudo for each user the
-   playbook touches. A host that fails here is not touched. The report lists
-   what will change before it changes.
+   playbook touches. A host that fails here is not touched. `run --check`
+   stops after this phase and says what would change.
 3. **Apply.** The per-host graph is ordered by effect (what each op reads and
    writes), same-kind ops are merged, and the windows are streamed into the
    host's shells. Each op runs in a subshell and ends with a nonce-tagged
@@ -266,7 +277,7 @@ The full design, including the parts not built yet, is in
 | `fetch`, `git`, `local_file`/`local_dir`/`local`, author-defined resources, `wait_for` | Built: `fetch` (checksum cache, `Unverified`, `.via_controller()`, `cache usage` and `cache purge`), `git`, the controller-side files and commands, `h.resource` with `cmd!`, `wait_for` |
 | `Secret` vars and the `telepatch-openbao` crate, askama templates, vars per role | Built: vars per role, inventory host and group vars, `Secret` with `env`, `file`, `prompt` and `bao` references, the `telepatch-openbao` crate (proved against a live dev server), askama templates |
 | Typed facts (`user_info`, `stat`, `pkg_installed`, `check`) and `h.assert` | Built |
-| `--check`/`--diff` (exit 0, 2 or 1, and a coverage line), inventory and `--limit`, `--serial`/`--max-fail`/`--only`, `.retry`/`.timeout`, reboot marks and the barrier | Built |
+| `--check`/`--diff` (exit 0, 2 or 1; with `--shell`, a coverage line), inventory and `--limit`, `--serial`/`--max-fail`/`--only`, `.retry`/`.timeout`, reboot marks and the barrier | Built |
 | Inverse capture for `file`, `unit`, `repo`, `user` and `git`, and `sh` `.undo(..)`; reconnect after a reboot barrier | Built |
 | Role rollback (running the undo log), reconnect after a lost connection, PTY | Designed, not built |
 

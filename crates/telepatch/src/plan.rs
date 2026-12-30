@@ -352,8 +352,9 @@ pub fn plan_events(
 pub const ROLE_CAP: usize = 24;
 /// The widest subject the plan's sentences pad the subject column to.
 pub const SUBJECT_CAP: usize = 48;
-/// What stands between two columns of a sentence.
-const GAP: &str = "   ";
+/// What stands between two columns of a sentence. The lines of a check
+/// and of a run have the same gap ([`crate::report::op_line`]).
+pub(crate) const GAP: &str = "   ";
 /// What a line of the plan's sentences starts with.
 const INDENT: &str = "  ";
 
@@ -392,8 +393,9 @@ pub fn words(op: &WindowOp) -> Words {
 }
 
 /// The subject of `op`, or of its member `m` when a guard names that one
-/// member: a merged `pkg` op's member is named by its own packages.
-fn subject_of(op: &WindowOp, m: Option<&Member>) -> String {
+/// member: a merged `pkg` op's member is named by its own packages. A run
+/// names the ops of a guard the same way in its lines.
+pub(crate) fn subject_of(op: &WindowOp, m: Option<&Member>) -> String {
     use crate::executor::{named, subject_names};
     let node = &op.node;
     let what = match &node.spec {
@@ -518,6 +520,17 @@ fn svc_verb(s: &crate::ops::svc::SvcSpec) -> String {
     parts.join(", ")
 }
 
+/// How wide a column of sentences is: the widest of `cells` that is within
+/// `cap` characters. A longer cell does not widen its column. The lines of
+/// a check and of a run are laid out with it too.
+pub(crate) fn column_width<'a>(cells: impl Iterator<Item = &'a str>, cap: usize) -> usize {
+    cells
+        .map(|s| s.chars().count())
+        .filter(|n| *n <= cap)
+        .max()
+        .unwrap_or(0)
+}
+
 /// One line of the plan's sentences.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Line {
@@ -619,22 +632,14 @@ impl Sentences {
     /// [`SUBJECT_CAP`]; a longer one is followed by the gap alone. A
     /// barrier is `reboot if pending`.
     pub fn text_lines(&self) -> Vec<String> {
-        // The widest cell of a column that is within the column's cap.
-        fn column<'a>(cells: impl Iterator<Item = &'a str>, cap: usize) -> usize {
-            cells
-                .map(|s| s.chars().count())
-                .filter(|n| *n <= cap)
-                .max()
-                .unwrap_or(0)
-        }
-        let roles = column(
+        let roles = column_width(
             self.lines.iter().filter_map(|l| match l {
                 Line::Op { role, .. } => Some(role.as_str()),
                 Line::Reboot { .. } => None,
             }),
             ROLE_CAP,
         );
-        let subjects = column(
+        let subjects = column_width(
             self.lines.iter().filter_map(|l| match l {
                 Line::Op { subject, .. } => Some(subject.as_str()),
                 Line::Reboot { .. } => None,

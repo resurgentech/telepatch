@@ -753,6 +753,8 @@ fn no_snapshot_carries_a_run_id() {
 
 // ---- run --check ----
 
+/// The stream of a check, which `--shell` prints: the `[prepare]` and
+/// `[coverage]` lines of each host.
 #[test]
 fn check_applies_nothing_on_any_host_and_exits_2() {
     let d = tempfile::tempdir().unwrap();
@@ -762,7 +764,7 @@ fn check_applies_nothing_on_any_host_and_exits_2() {
         &stub,
         &[
             "run", "greet", "--host", "bot@one", "--host", "bot@two", "--vars", &v, "--check",
-            "--diff",
+            "--diff", "--shell",
         ],
     );
     assert_eq!(code, 2, "{out}");
@@ -2107,11 +2109,13 @@ fn run_json_a_panicking_playbook_still_ends_with_the_run_object() {
     assert_eq!(hosts[0].status.label(), "error", "{out}");
 }
 
+/// `run --shell` prints the stream, each op under its header, and then the
+/// table, and no object.
 #[test]
-fn without_json_run_prints_the_sentences_and_the_table() {
+fn run_shell_prints_the_op_headers_and_the_table_and_no_object() {
     let d = tempfile::tempdir().unwrap();
     let v = host_vars(d.path());
-    let (out, code) = go_json(&["run", "greet", "--local", "--vars", &v]);
+    let (out, code) = go_json(&["run", "greet", "--local", "--vars", &v, "--shell"]);
     assert_eq!(code, 0, "{out}");
     assert!(
         out.contains("== local [greet]") && out.contains("\nHOST"),
@@ -2138,6 +2142,333 @@ fn the_engine_never_asks_whether_stdout_is_a_terminal() {
                 }
             }
         }
+    }
+}
+
+// ---- run and run --check: the lines, and --shell for the stream ----
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use telepatch::executor::{
+    CheckOpts, Face, HostSpec, RunControls, RunOpts, Stdout, Target, run_with,
+};
+
+/// What the library prints for the playbook `name` of [`json_pbs`] on this
+/// machine, with the vars [`host_vars`] writes for `d`: what its stdout got
+/// with `face`, a blank line, and the block that ends that face, which is
+/// `Report::closing` after the lines and `Report::render` after the stream.
+/// With it, the exit code.
+fn library_prints(name: &str, d: &Path, face: Face, check: Option<CheckOpts>) -> (String, i32) {
+    let sb = telepatch::testing::sandbox();
+    let pbs = json_pbs();
+    let pb = pbs.iter().find(|p| p.name == name).unwrap();
+    let out = Rc::new(RefCell::new(String::new()));
+    let report = run_with(
+        pb,
+        vec![HostSpec {
+            groups: Vec::new(),
+            name: "local".into(),
+            target: Target::Local(LocalTransport::new().uid(0).sandboxed(&sb)),
+            vars: Vars {
+                dir: d.join("out"),
+                greeting: "hello".into(),
+            },
+        }],
+        RunOpts {
+            stdout: Stdout::Capture(out.clone()),
+            face,
+            ..Default::default()
+        },
+        check,
+        RunControls::default(),
+    );
+    let ends = if face == Face::Lines {
+        report.closing()
+    } else {
+        report.render()
+    };
+    let text = format!("{}\n{ends}", out.borrow());
+    (text, report.exit_code())
+}
+
+/// The words of a line, for a line whose columns are padded.
+fn words(line: &str) -> Vec<&str> {
+    line.split_whitespace().collect()
+}
+
+/// No line of `out` is of the stream or of the events: no op header or
+/// `[prepare]` header, no result arrow, no `[coverage]` line, no object,
+/// no op id and no window number.
+fn assert_no_line_of_the_stream(out: &str) {
+    for l in out.lines() {
+        assert!(!l.starts_with("== "), "a header: {l:?}\n{out}");
+        assert!(!l.starts_with("-> "), "a result arrow: {l:?}\n{out}");
+        assert!(!l.starts_with('{'), "an object: {l:?}\n{out}");
+        assert!(!l.contains("[coverage]"), "coverage: {l:?}\n{out}");
+        let b = l.as_bytes();
+        assert!(
+            !b.windows(2).any(|w| w[0] == b'#' && w[1].is_ascii_digit()),
+            "an op id: {l:?}\n{out}"
+        );
+        assert!(
+            !l.match_indices("window ")
+                .any(|(i, m)| l[i + m.len()..].starts_with(|c: char| c.is_ascii_digit())),
+            "a window number: {l:?}\n{out}"
+        );
+    }
+}
+
+/// The path of the file the playbooks write, as a line names it.
+fn greeting_path(d: &Path) -> String {
+    d.join("out/greeting").to_str().unwrap().to_string()
+}
+
+/// The library's default face is the stream: a caller that sets none gets
+/// the text `run --shell` prints.
+#[test]
+fn the_librarys_default_face_is_the_stream() {
+    assert_eq!(RunOpts::default().face, Face::Text);
+}
+
+/// `run` prints one line as each op ends, with its host, its role, its
+/// subject and its result, then a blank line and the table: the text the
+/// library writes with `Face::Lines`, and `Report::closing` after it.
+#[test]
+fn run_prints_one_line_as_each_op_ends_and_then_the_table() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let path = greeting_path(d.path());
+    let (out, code) = go_json(&["run", "greet", "--local", "--vars", &v]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello\n");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        words(lines[0]),
+        ["local", "greet", "file", path.as_str(), "changed"],
+        "{out}"
+    );
+    assert_eq!(
+        words(lines[1]),
+        ["local", "greet", "sh", "echo", "hi", "changed"],
+        "{out}"
+    );
+    assert_eq!(lines[2], "", "{out}");
+    assert_eq!(
+        words(lines[3]),
+        [
+            "HOST", "STATUS", "OK", "CHANGED", "FAILED", "NOT", "RUN", "DETAIL"
+        ],
+        "{out}"
+    );
+    assert_eq!(
+        words(lines[4]),
+        ["local", "changed", "0", "2", "0", "0"],
+        "{out}"
+    );
+    // an op that succeeded prints none of its output, and the closing block
+    // repeats nothing prepare found
+    assert!(!out.contains("local | hi"), "{out}");
+    assert!(!out.contains("will create"), "{out}");
+    assert!(
+        out.contains("\nlocal: warning: sh! in a role body at "),
+        "{out}"
+    );
+    assert_no_line_of_the_stream(&out);
+    // the same machine again, through the library: the same bytes
+    std::fs::remove_file(&path).unwrap();
+    let (want, want_code) = library_prints("greet", d.path(), Face::Lines, None);
+    assert_eq!(want_code, 0, "{want}");
+    assert_eq!(out, want);
+    // a second run: the file is as wanted
+    let (out, code) = go_json(&["run", "greet", "--local", "--vars", &v]);
+    assert_eq!(code, 0, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        words(lines[0]),
+        ["local", "greet", "file", path.as_str(), "ok"],
+        "{out}"
+    );
+    assert_eq!(
+        words(lines[4]),
+        ["local", "changed", "1", "1", "0", "0"],
+        "{out}"
+    );
+}
+
+/// The op that fails a host is followed by the tail of its output and by
+/// where the host stopped, and the exit code is 1 as it was.
+#[test]
+fn run_prints_a_failed_op_with_the_tail_of_its_output_and_exits_1() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let (out, code) = go_json(&["run", "broken", "--local", "--vars", &v]);
+    assert_eq!(code, 1, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines[0].starts_with("local  "), "{out}");
+    assert!(lines[0].ends_with("   FAILED rc=3"), "{out}");
+    assert_eq!(lines[1], "local | about to fail", "{out}");
+    assert_eq!(lines[2], "", "{out}");
+    assert!(lines[3].starts_with("local stopped in "), "{out}");
+    assert!(out.contains("\nHOST "), "{out}");
+    assert_no_line_of_the_stream(&out);
+    let (want, want_code) = library_prints("broken", d.path(), Face::Lines, None);
+    assert_eq!(want_code, 1, "{want}");
+    assert_eq!(out, want);
+}
+
+/// `run --check` prints one line for each op with what would happen, then
+/// a blank line and the count; `--diff` puts a file's diff under its line.
+/// Nothing is applied, and the exit codes are the ones a check has always
+/// had.
+#[test]
+fn run_check_prints_one_line_for_each_op_with_what_would_happen_and_then_the_count() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let path = greeting_path(d.path());
+    for diff in [false, true] {
+        let mut a = vec!["run", "greet", "--local", "--vars", &v, "--check"];
+        if diff {
+            a.push("--diff");
+        }
+        let (out, code) = go_json(&a);
+        assert_eq!(code, 2, "{out}");
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(
+            words(lines[0]),
+            ["local", "greet", "file", path.as_str(), "will", "create"],
+            "{out}"
+        );
+        let sh = lines
+            .iter()
+            .position(|l| words(l) == ["local", "greet", "sh", "echo", "hi", "will", "run"])
+            .unwrap_or_else(|| panic!("no line for the sh!: {out}"));
+        // between the two lines, the file's diff and nothing else
+        let between = &lines[1..sh];
+        assert_eq!(between.is_empty(), !diff, "{out}");
+        assert!(between.iter().all(|l| l.starts_with("local | ")), "{out}");
+        assert_eq!(between.contains(&"local | +hello"), diff, "{out}");
+        assert_eq!(
+            &lines[sh + 1..],
+            ["", "[prepare] 2 will change, 0 ok"],
+            "{out}"
+        );
+        assert_no_line_of_the_stream(&out);
+        let (want, want_code) =
+            library_prints("greet", d.path(), Face::Lines, Some(CheckOpts { diff }));
+        assert_eq!(want_code, 2, "{want}");
+        assert_eq!(out, want);
+    }
+    assert!(!d.path().join("out/greeting").exists());
+    // nothing left to change: every line says ok, and the check exits 0
+    let (out, code) = go_json(&["run", "settled", "--local", "--vars", &v]);
+    assert_eq!(code, 0, "{out}");
+    let (out, code) = go_json(&["run", "settled", "--local", "--vars", &v, "--check"]);
+    assert_eq!(code, 0, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(words(lines[0]).last(), Some(&"ok"), "{out}");
+    assert_eq!(&lines[1..], ["", "[prepare] 0 will change, 1 ok"], "{out}");
+}
+
+/// `run --shell` prints, byte for byte, what `run` printed before the lines
+/// were its text: the stream the library writes with its default face, a
+/// blank line and `Report::render`. For a check, with and without the diff,
+/// for a first apply and for a failed one, with the exit code of each.
+#[test]
+fn run_shell_prints_the_librarys_stream_and_its_report_byte_for_byte() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    for diff in [false, true] {
+        let mut a = vec![
+            "run", "greet", "--local", "--vars", &v, "--shell", "--check",
+        ];
+        if diff {
+            a.push("--diff");
+        }
+        let (out, code) = go_json(&a);
+        assert_eq!(code, 2, "{out}");
+        assert!(out.contains("== local [prepare] file "), "{out}");
+        assert!(out.contains("== local [coverage] greet: 2 ops, "), "{out}");
+        assert_eq!(out.contains("local | +hello"), diff, "{out}");
+        let (want, want_code) =
+            library_prints("greet", d.path(), Face::Text, Some(CheckOpts { diff }));
+        assert_eq!(want_code, 2, "{want}");
+        assert_eq!(out, want);
+    }
+    assert!(!d.path().join("out/greeting").exists());
+    // a first apply, and the same again through the library
+    let (out, code) = go_json(&["run", "greet", "--shell", "--local", "--vars", &v]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("== local [greet] #"), "{out}");
+    assert!(out.contains("\nlocal | hi\n-> changed\n"), "{out}");
+    assert!(out.contains("\n\nHOST "), "{out}");
+    std::fs::remove_file(greeting_path(d.path())).unwrap();
+    let (want, want_code) = library_prints("greet", d.path(), Face::Text, None);
+    assert_eq!(want_code, 0, "{want}");
+    assert_eq!(out, want);
+    // a failed apply
+    let (out, code) = go_json(&["run", "broken", "--local", "--vars", &v, "--shell"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("\n-> FAILED rc=3\n"), "{out}");
+    let (want, want_code) = library_prints("broken", d.path(), Face::Text, None);
+    assert_eq!(want_code, 1, "{want}");
+    assert_eq!(out, want);
+}
+
+/// `--shell` with `--json` is a usage error, for an apply and for a check:
+/// one `error` object, exit 2, and nothing is opened.
+#[test]
+fn run_shell_with_json_is_a_usage_error() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    for flags in [
+        &["--shell", "--json"][..],
+        &["--json", "--shell"][..],
+        &["--check", "--shell", "--json"][..],
+    ] {
+        let log = d.path().join("log.jsonl");
+        let mut a = vec!["run", "greet", "--local", "--vars", &v];
+        a.extend(["--log", log.to_str().unwrap()]);
+        a.extend(flags);
+        let (out, code) = go_json(&a);
+        assert_eq!(code, 2, "{flags:?}: {out}");
+        let evs = events_of(&out);
+        assert_eq!(evs.len(), 1, "{flags:?}: {out}");
+        let Event::Error { exit, message } = &evs[0] else {
+            panic!("{flags:?}: not an error object: {out}")
+        };
+        assert_eq!(*exit, 2, "{out}");
+        assert!(
+            message.contains("--shell") && message.contains("--json"),
+            "{out}"
+        );
+        assert!(!log.exists(), "{flags:?}: the log was opened");
+        assert!(!d.path().join("out/greeting").exists(), "{flags:?}");
+    }
+}
+
+/// `run --help` says what the command prints, what it prints with
+/// `--check`, what `--shell` prints instead and what `--json` does.
+#[test]
+fn run_help_says_what_each_face_prints() {
+    let (out, code) = go(&["run", "--help"]);
+    assert_eq!(code, 0, "{out}");
+    // The help is wrapped: read it as one line.
+    let help = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for want in [
+        "one line as each op ends",
+        "its host, its role, its subject and its result",
+        "the status table",
+        "--check",
+        "each line says what would happen",
+        "--diff",
+        "--shell",
+        "Print the engine's stream instead",
+        "each op's header with its id",
+        "every line an op prints",
+        "--json",
+        "Print each event as one line of JSON",
+    ] {
+        assert!(help.contains(want), "the help lacks {want:?}:\n{out}");
     }
 }
 

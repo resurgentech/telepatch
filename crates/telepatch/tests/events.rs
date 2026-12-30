@@ -6,8 +6,17 @@
 //! the sandbox root as `$SANDBOX`: the proof that a log from before the
 //! type still reads. Their keys are in alphabetical order and they have no
 //! closing object. The one line of them that no longer reads as it is, is
-//! the per-host `check`, which is `host_check` now.
+//! the per-host `check`, which is `host_check` now. One line is not as it
+//! was written: the version change of a package from another source was
+//! `will_change` when the apply was recorded and is `will_update` in the
+//! fixture, renamed with the event, since `will_change` is now an op of a
+//! check that would change and the harness's tests read that log whole.
 //! [`record_the_logs`] is how they were made.
+//!
+//! A check writes one `will_change` object for each op its text says will
+//! change, and its closing `check` object has the numbers of the text's
+//! count line: the tests under "the objects of a check" make that text again
+//! from the objects.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -15,9 +24,11 @@ use std::rc::Rc;
 
 use telepatch::event::{Event, HostState, read_log};
 use telepatch::executor::{
-    CacheAction, CheckOpts, HostSpec, RebootWait, RunControls, RunOpts, Stdout, Target, run_cache,
-    run_check, run_with,
+    CacheAction, CheckOpts, Face, HostSpec, RebootWait, RunControls, RunOpts, Stdout, Target,
+    run_cache, run_check, run_with,
 };
+use telepatch::plan::{ROLE_CAP, SUBJECT_CAP};
+use telepatch::report::{Report, Verdict, op_line};
 use telepatch::testing::Sandbox;
 use telepatch::transport::local::LocalTransport;
 use telepatch::transport::ssh::SshTransport;
@@ -525,12 +536,23 @@ fn every_line_of_every_fixture_parses_and_writes_back_the_same_json() {
     for name in ["apply.jsonl", "cache.jsonl", "reboot.jsonl"] {
         read_log(Path::new(FIXTURES).join(name)).unwrap_or_else(|e| panic!("{e}"));
     }
+    // The apply log's version change of its scripted package, under the
+    // name the event has now.
+    let apply = read_log(Path::new(FIXTURES).join("apply.jsonl")).unwrap();
+    let updates = apply
+        .iter()
+        .filter(|e| matches!(e, Event::WillUpdate { name, .. } if name == "tool"))
+        .count();
+    assert_eq!(updates, 1);
+    assert!(!apply.iter().any(|e| e.name() == "will_change"));
 }
 
 /// The names the engine emits, as scripts in other repos read them, the
 /// two closing objects, the usage error of `run --json`, and the three
-/// objects of `plan --json`.
-const NAMES: [&str; 30] = [
+/// objects of `plan --json`. `will_change` is an op of a check that would
+/// change; the version change of a package from another source, which had
+/// that name, is `will_update`.
+const NAMES: [&str; 31] = [
     "host_open",
     "host_status",
     "shell_close_killed",
@@ -550,6 +572,7 @@ const NAMES: [&str; 30] = [
     "will_install",
     "will_remove",
     "fetch",
+    "will_update",
     "will_change",
     "pkg_removed",
     "reboot_pending",
@@ -608,7 +631,17 @@ fn an_unknown_ev_or_an_unknown_field_fails_to_parse() {
         r#"{"ev":"window","host":"h1","n":"1","kind":"final","ops":[]}"#,
         r#"{"ev":"run","exit":0,"hosts":[],"host":"h1"}"#,
         r#"{"ev":"run","exit":0,"hosts":[{"name":"h1","status":"ok","ok":0,"changed":0,"failed":0,"not_run":0,"detail":"","extra":1}]}"#,
-        r#"{"ev":"check","exit":0,"will_change":0,"ok":0,"blocked":0,"hosts":[{"name":"h1","status":"ok","will_change":0,"ok":0,"blocked":0,"detail":"","rc":0}]}"#,
+        r#"{"ev":"check","exit":0,"will_change":0,"ok":0,"blocked":0,"not_checked":0,"hosts":[{"name":"h1","status":"ok","will_change":0,"ok":0,"blocked":0,"not_checked":0,"detail":"","rc":0}]}"#,
+        // A closing object of a check, and a host of one, without the count
+        // of the ops that were not checked.
+        r#"{"ev":"check","exit":0,"will_change":0,"ok":0,"blocked":0,"hosts":[]}"#,
+        r#"{"ev":"check","exit":0,"will_change":0,"ok":0,"blocked":0,"not_checked":0,"hosts":[{"name":"h1","status":"ok","will_change":0,"ok":0,"blocked":0,"detail":""}]}"#,
+        // The version change of a package under the name it had.
+        r#"{"ev":"will_change","host":"h1","window":1,"source":"script","user":"root","name":"tool","installed":null,"wanted":"2.0.0"}"#,
+        // An op that would change without its verb, and with a key it
+        // does not have.
+        r#"{"ev":"will_change","host":"h1","window":1,"id":1,"role":"r","op":"o"}"#,
+        r#"{"ev":"will_change","host":"h1","window":1,"id":1,"role":"r","op":"o","verb":"will run","desc":"d"}"#,
         r#"{"ev":"check","host":"h1","pending":0,"ops":0,"unchecked":0,"will_ops":0,"ok_ops":0,"coverage":[],"stopped":null,"may_mark":null,"host_marked":null}"#,
         r#"{"ev":"error","exit":2,"message":"m","host":"h1"}"#,
         r#"{"ev":"plan_op","host":"h1","window":1,"id":1,"role":"r","desc":"d","op":"o","verb":"v","script":"s"}"#,
@@ -661,6 +694,70 @@ fn the_objects_of_a_plan_read_back_and_write_the_same_line() {
             "warnings"
         ]
     );
+}
+
+/// The objects of a check: an op that would change, the version change of
+/// a package from another source under its new name, and the closing
+/// object with the count of the ops that were not checked. Each line reads
+/// back as an event and writes the same bytes, so its keys are these, in
+/// this order.
+#[test]
+fn the_objects_of_a_check_read_back_and_write_the_same_line() {
+    for line in [
+        r#"{"ev":"will_change","host":"h1","window":1,"id":3,"role":"base, web","op":"pkg curl, nginx","verb":"will install"}"#,
+        r#"{"ev":"will_change","host":"h1","window":2,"id":7,"role":"accounts","op":"user deploy <secret>","verb":"will change (groups +docker)"}"#,
+        r#"{"ev":"will_update","host":"h1","window":1,"source":"script","user":"root","name":"tool","installed":null,"wanted":"2.0.0"}"#,
+        r#"{"ev":"check","exit":2,"will_change":1,"ok":2,"blocked":0,"not_checked":3,"hosts":[{"name":"h1","status":"changed","will_change":1,"ok":2,"blocked":0,"not_checked":3,"detail":""}]}"#,
+    ] {
+        let e: Event = serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}"));
+        assert_eq!(e.line(), line);
+    }
+    let fields = |name: &str| -> Vec<&str> {
+        Event::SHAPES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, f)| f.to_vec())
+            .unwrap_or_else(|| panic!("no event {name}"))
+    };
+    assert_eq!(
+        fields("will_change"),
+        ["host", "window", "id", "role", "op", "verb"]
+    );
+    // Renamed, its fields as they were.
+    assert_eq!(
+        fields("will_update"),
+        [
+            "host",
+            "window",
+            "source",
+            "user",
+            "name",
+            "installed",
+            "wanted"
+        ]
+    );
+    assert_eq!(
+        fields("check"),
+        [
+            "exit",
+            "will_change",
+            "ok",
+            "blocked",
+            "not_checked",
+            "hosts"
+        ]
+    );
+    // Nothing else of prepare is renamed or gone.
+    for name in [
+        "will_create",
+        "will_install",
+        "will_remove",
+        "fetch",
+        "file_diff",
+        "host_check",
+    ] {
+        assert!(!fields(name).is_empty(), "{name}");
+    }
 }
 
 #[test]
@@ -979,8 +1076,11 @@ fn prepare_line(out: &str, host: &str) -> Option<[usize; 3]> {
     lines.first().copied()
 }
 
+/// The closing object counts the lines of the check
+/// (`HostReport::line_counts`), a host at a time and summed. The stream's
+/// `[prepare]` line keeps the numbers it had.
 #[test]
-fn a_check_ends_with_a_check_object_whose_counts_are_the_prepare_lines() {
+fn a_check_ends_with_a_check_object_whose_counts_are_the_count_lines() {
     let sb = telepatch::testing::sandbox();
     let root = sb.path();
     let log = root.join("check.jsonl");
@@ -1009,6 +1109,7 @@ fn a_check_ends_with_a_check_object_whose_counts_are_the_prepare_lines() {
         will_change,
         ok,
         blocked,
+        not_checked,
         hosts,
     } = closing(&log)
     else {
@@ -1020,26 +1121,50 @@ fn a_check_ends_with_a_check_object_whose_counts_are_the_prepare_lines() {
     for (o, h) in hosts.iter().zip(&r.hosts) {
         assert_eq!(o.status, h.status.state(), "{}", o.name);
         assert_eq!(o.detail, status_detail(&log, &o.name), "{}", o.name);
-        // A host blocked before its check prints no line and counts as
-        // blocked.
-        let want = prepare_line(&out, &o.name).unwrap_or([0, 0, 1]);
-        assert_eq!([o.will_change, o.ok, o.blocked], want, "{}\n{out}", o.name);
+        let c = h.line_counts();
+        assert_eq!(
+            [o.will_change, o.ok, o.blocked, o.not_checked],
+            [c.will_change, c.ok, c.blocked, c.not_checked],
+            "{}\n{out}",
+            o.name
+        );
     }
-    assert!(prepare_line(&out, "plain").is_some(), "{out}");
-    assert!(prepare_line(&out, "marked").is_some(), "{out}");
+    // The stream's line of each host that was checked, as it was: the `sh`
+    // its own test decides is in none of its three numbers.
+    assert_eq!(prepare_line(&out, "plain"), Some([4, 0, 0]), "{out}");
+    assert_eq!(prepare_line(&out, "marked"), Some([1, 0, 0]), "{out}");
     assert_eq!(prepare_line(&out, "bot@down"), None, "{out}");
     assert_eq!(
-        [hosts[0].will_change, hosts[0].ok, hosts[0].blocked],
-        [4, 0, 0]
+        [
+            hosts[0].will_change,
+            hosts[0].ok,
+            hosts[0].blocked,
+            hosts[0].not_checked
+        ],
+        [4, 0, 0, 1]
     );
+    // A host blocked before its check has no line and counts as blocked.
     assert_eq!(hosts[2].status, HostState::Blocked);
+    assert_eq!(
+        [
+            hosts[2].will_change,
+            hosts[2].ok,
+            hosts[2].blocked,
+            hosts[2].not_checked
+        ],
+        [0, 0, 1, 0]
+    );
     assert_eq!(
         will_change,
         hosts.iter().map(|h| h.will_change).sum::<usize>()
     );
     assert_eq!(ok, hosts.iter().map(|h| h.ok).sum::<usize>());
     assert_eq!(blocked, hosts.iter().map(|h| h.blocked).sum::<usize>());
-    assert_eq!((will_change, ok, blocked), (5, 0, 1));
+    assert_eq!(
+        not_checked,
+        hosts.iter().map(|h| h.not_checked).sum::<usize>()
+    );
+    assert_eq!((will_change, ok, blocked, not_checked), (5, 0, 1, 1));
     // Each host that was checked has its own host_check line.
     let checked: Vec<String> = read_log(&log)
         .unwrap()
@@ -1160,6 +1285,516 @@ fn a_secret_is_secret_in_the_closing_object_and_a_secret_file_has_no_diff() {
             .unwrap()
             .starts_with(r#"{"ev":"check","exit":2,"#)
     );
+    for leak in [HASH, TOKEN, "old-marker-value", "@@"] {
+        assert!(!text.contains(leak), "{leak} in the log:\n{text}");
+    }
+}
+
+// ---- the objects of a check ----
+
+/// A package manager of every distro family in `bin` that has no package
+/// installed: `dpkg-query`, `rpm` and `pacman` answer as for a name they
+/// do not know. A check of a package op then says the same on any machine.
+fn no_packages(bin: &Path) {
+    let body = r#"#!/bin/sh
+case "${0##*/}" in
+  pacman) if [ "$1" = -T ]; then shift; echo "$@"; exit 127; fi; exit 1;;
+  *) exit 1;;
+esac
+"#;
+    for t in ["dpkg-query", "rpm", "pacman"] {
+        telepatch::testing::write_exe(&bin.join(t), body);
+    }
+}
+
+/// A host as [`local_host`] makes it, with no package installed.
+fn bare_host(root: &Path, name: &str) -> HostSpec<PathBuf> {
+    let spec = local_host(root, name);
+    no_packages(&root.join(name).join("bin"));
+    spec
+}
+
+/// The example of the end-state page: one role `tmux` that installs two
+/// packages.
+fn tmux_pb(h: Host<PathBuf>) -> PlaybookFuture {
+    Box::pin(async move {
+        let _r = h.role_enter("tmux");
+        h.pkg(["tmux", "tmuxp"]);
+        Ok(())
+    })
+}
+
+/// Two roles that each install one package: one op after the merge.
+fn two_roles_pb(h: Host<PathBuf>) -> PlaybookFuture {
+    Box::pin(async move {
+        {
+            let _r = h.role_enter("tmux");
+            h.pkg(["tmux"]);
+        }
+        let _r = h.role_enter("tools");
+        h.pkg(["tmuxp"]);
+        Ok(())
+    })
+}
+
+/// A check of `pb` on `hosts` with the lines as its text: the report, what
+/// a command prints (the lines, a blank line, the closing block), and the
+/// log.
+fn check_as_lines(
+    pb: &Playbook<PathBuf>,
+    hosts: Vec<HostSpec<PathBuf>>,
+    log: &Path,
+    diff: bool,
+) -> (Report, String, Vec<Event>) {
+    let out = Rc::new(RefCell::new(String::new()));
+    let r = run_check(
+        pb,
+        hosts,
+        RunOpts {
+            log: Some(log.to_path_buf()),
+            stdout: Stdout::Capture(out.clone()),
+            face: Face::Lines,
+        },
+        CheckOpts { diff },
+    );
+    let text = format!("{}\n{}", out.borrow(), r.closing());
+    let evs = read_log(log).unwrap_or_else(|e| panic!("{e}"));
+    (r, text, evs)
+}
+
+/// One `will_change` object without its host: window, id, role, op, verb.
+type Will = (usize, usize, String, String, String);
+
+/// The `will_change` objects of `host`, in the order the log has them.
+fn will_changes(evs: &[Event], host: &str) -> Vec<Will> {
+    evs.iter()
+        .filter_map(|e| match e {
+            Event::WillChange {
+                host: h,
+                window,
+                id,
+                role,
+                op,
+                verb,
+            } if h == host => Some((*window, *id, role.clone(), op.clone(), verb.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The lines of `text` that say an op will change: the lines before the
+/// blank one that are no line of a diff and whose last column begins
+/// `will `.
+fn will_lines<'a>(text: &'a str, hosts: &[&str]) -> Vec<&'a str> {
+    text.lines()
+        .take_while(|l| !l.is_empty())
+        .filter(|l| !hosts.iter().any(|h| l.starts_with(&format!("{h} | "))))
+        .filter(|l| {
+            l.rsplit("   ")
+                .next()
+                .is_some_and(|said| said.starts_with("will "))
+        })
+        .collect()
+}
+
+/// The count lines of `text`: the lines after the blank one that begin
+/// `[prepare] `, or a host and then that.
+fn count_lines<'a>(text: &'a str, hosts: &[&str]) -> Vec<&'a str> {
+    text.lines()
+        .skip_while(|l| !l.is_empty())
+        .filter(|l| {
+            l.starts_with("[prepare] ")
+                || hosts
+                    .iter()
+                    .any(|h| l.starts_with(&format!("{h} [prepare] ")))
+        })
+        .collect()
+}
+
+/// The four numbers of a closing object, or of a host of one, as a count
+/// line says them.
+fn count_words(will_change: usize, ok: usize, blocked: usize, not_checked: usize) -> String {
+    let term = |n: usize, what: &str| match n {
+        0 => String::new(),
+        n => format!(", {n} {what}"),
+    };
+    format!(
+        "{will_change} will change, {ok} ok{}{}",
+        term(blocked, "blocked"),
+        term(not_checked, "not checked")
+    )
+}
+
+/// How wide the lines make a column: its widest cell of at most `cap`
+/// characters.
+fn column<'a>(cells: impl Iterator<Item = &'a str>, cap: usize) -> usize {
+    cells
+        .map(|c| c.chars().count())
+        .filter(|n| *n <= cap)
+        .max()
+        .unwrap_or(0)
+}
+
+/// From the objects of a check, the lines of its text that say an op will
+/// change, and its count lines. The hosts are in the order the closing
+/// object gives them and a host's lines in the order of its objects. An
+/// object holds the cells of its line and the closing object the numbers.
+/// How wide a host's role and subject columns are is not in an object: the
+/// `ok` and the not checked lines widen them too, so the two widths are
+/// measured on the lines of `report`.
+fn text_again(evs: &[Event], report: &Report) -> (Vec<String>, Vec<String>) {
+    let Some(Event::Check {
+        will_change,
+        ok,
+        blocked,
+        not_checked,
+        hosts,
+        ..
+    }) = evs.last()
+    else {
+        panic!("the last line is not a check: {:?}", evs.last());
+    };
+    let host_w = hosts
+        .iter()
+        .map(|h| h.name.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut lines = Vec::new();
+    for h in hosts {
+        let all = report
+            .hosts
+            .iter()
+            .find(|r| r.name == h.name)
+            .and_then(|r| r.check.as_ref())
+            .map_or(&[][..], |c| &c.lines);
+        let roles = column(all.iter().map(|l| l.role.as_str()), ROLE_CAP);
+        let subjects = column(all.iter().map(|l| l.subject.as_str()), SUBJECT_CAP);
+        for (_, _, role, op, verb) in will_changes(evs, &h.name) {
+            lines.push(op_line(&h.name, host_w, &role, roles, &op, subjects, &verb));
+        }
+    }
+    let counts = match hosts.as_slice() {
+        [_] => vec![format!(
+            "[prepare] {}",
+            count_words(*will_change, *ok, *blocked, *not_checked)
+        )],
+        several => several
+            .iter()
+            .map(|h| {
+                format!(
+                    "{} [prepare] {}",
+                    h.name,
+                    count_words(h.will_change, h.ok, h.blocked, h.not_checked)
+                )
+            })
+            .collect(),
+    };
+    (lines, counts)
+}
+
+/// Every line of a check's text that says an op will change, and its count
+/// lines, made again from the `will_change` objects and the closing object:
+/// three hosts, one of them stopped at a barrier and one blocked before its
+/// check, with the diffs asked for.
+#[test]
+fn the_objects_of_a_check_make_its_will_change_lines_and_its_count_lines_again() {
+    let names = ["plain", "marked", "bot@down"];
+    let run = || {
+        let sb = telepatch::testing::sandbox();
+        let root = sb.path().to_path_buf();
+        let log = root.join("check.jsonl");
+        let plain = local_host(&root, "plain");
+        std::fs::write(plain.vars.join("app.conf"), "port = 80\nworkers = 4\n").unwrap();
+        let hosts = vec![
+            plain,
+            local_host(&root, "marked"),
+            unreachable_host(&root, "bot@down"),
+        ];
+        let (r, text, evs) = check_as_lines(&Playbook::new("check", check_pb), hosts, &log, true);
+        (sb, r, text, evs)
+    };
+    let (sb, r, text, evs) = run();
+    assert_eq!(r.exit_code(), 1, "{text}");
+
+    let (lines, counts) = text_again(&evs, &r);
+    assert_eq!(lines, will_lines(&text, &names), "{text}");
+    assert_eq!(counts, count_lines(&text, &names), "{text}");
+    // Four ops of `plain` and one of `marked` will change; one line for each
+    // host that was given ends the text.
+    assert_eq!(lines.len(), 5, "{text}");
+    assert_eq!(counts.len(), 3, "{text}");
+    assert_eq!(
+        counts[0],
+        "plain [prepare] 4 will change, 0 ok, 1 not checked"
+    );
+    assert_eq!(
+        counts[2],
+        "bot@down [prepare] 0 will change, 0 ok, 1 blocked"
+    );
+
+    for (h, name) in r.hosts.iter().zip(names) {
+        // An object is its line of the report: the window and the id that
+        // join it to a plan and a run, the role, the subject and the words.
+        // An op that is ok, or was not checked, has no object.
+        let said: Vec<Will> = h
+            .check
+            .iter()
+            .flat_map(|c| &c.lines)
+            .filter(|l| matches!(l.verdict, Verdict::Will(_)))
+            .map(|l| {
+                (
+                    l.window,
+                    l.id,
+                    l.role.clone(),
+                    l.subject.clone(),
+                    l.verdict.words(),
+                )
+            })
+            .collect();
+        let objects = will_changes(&evs, name);
+        assert_eq!(objects, said, "{name}");
+        // A host's objects stand together, in the order of its lines, just
+        // before its `host_check`.
+        let Some(at) = evs
+            .iter()
+            .position(|e| matches!(e, Event::HostCheck { host, .. } if host == name))
+        else {
+            assert_eq!(name, "bot@down", "no host_check of {name}");
+            assert!(objects.is_empty(), "{objects:?}");
+            continue;
+        };
+        let before = &evs[at - objects.len()..at];
+        assert!(
+            before
+                .iter()
+                .all(|e| matches!(e, Event::WillChange { host, .. } if host == name)),
+            "{name}: {before:#?}"
+        );
+    }
+    let plain = will_changes(&evs, "plain");
+    assert!(
+        plain.iter().any(|(_, _, role, op, verb)| role == "site"
+            && op == "sh echo always"
+            && verb == "will run"),
+        "{plain:?}"
+    );
+    assert!(
+        text.contains("not checked: its own test decides at run time"),
+        "{text}"
+    );
+    assert!(
+        !plain.iter().any(|w| w.3.starts_with("sh touch ")),
+        "{plain:?}"
+    );
+
+    // One input checked again writes the same objects, each host's in the
+    // same order.
+    let (sb2, _, _, evs2) = run();
+    for name in names {
+        let scrubbed = |evs: &[Event], root: &Path| -> Vec<Will> {
+            will_changes(evs, name)
+                .into_iter()
+                .map(|(w, id, role, op, verb)| {
+                    (
+                        w,
+                        id,
+                        role,
+                        op.replace(&root.display().to_string(), ROOT),
+                        verb,
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(
+            scrubbed(&evs, sb.path()),
+            scrubbed(&evs2, sb2.path()),
+            "{name}"
+        );
+    }
+}
+
+/// A package op merged from two roles is one line, so it is one
+/// `will_change` object and 1 in the closing object. The stream's
+/// `[prepare]` line and `host_check` count it once for each role's op, as
+/// they did.
+#[test]
+fn a_merged_op_is_one_in_the_check_object_and_one_for_each_role_in_the_streams_line() {
+    let sb = telepatch::testing::sandbox();
+    let root = sb.path();
+    let pb = Playbook::new("two", two_roles_pb);
+
+    // The stream.
+    let log = root.join("stream.jsonl");
+    let out = Rc::new(RefCell::new(String::new()));
+    let r = run_check(
+        &pb,
+        vec![bare_host(root, "web1")],
+        RunOpts {
+            log: Some(log.clone()),
+            stdout: Stdout::Capture(out.clone()),
+            ..Default::default()
+        },
+        CheckOpts::default(),
+    );
+    let out = out.borrow().clone();
+    assert_eq!(r.exit_code(), 2, "{out}");
+    assert_eq!(prepare_line(&out, "web1"), Some([2, 0, 0]), "{out}");
+    let evs = read_log(&log).unwrap_or_else(|e| panic!("{e}"));
+    let per_role: Vec<(usize, usize)> = evs
+        .iter()
+        .filter_map(|e| match e {
+            Event::HostCheck {
+                will_ops, ok_ops, ..
+            } => Some((*will_ops, *ok_ops)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(per_role, [(2, 0)], "{evs:#?}");
+    let one = [(
+        1,
+        1,
+        "tmux, tools".to_string(),
+        "pkg tmux, tmuxp".to_string(),
+        "will install".to_string(),
+    )];
+    assert_eq!(will_changes(&evs, "web1"), one, "{evs:#?}");
+    let Some(Event::Check {
+        will_change,
+        ok,
+        blocked,
+        not_checked,
+        hosts,
+        ..
+    }) = evs.last()
+    else {
+        panic!("the last line is not a check: {:?}", evs.last());
+    };
+    assert_eq!((*will_change, *ok, *blocked, *not_checked), (1, 0, 0, 0));
+    assert_eq!(
+        (
+            hosts[0].will_change,
+            hosts[0].ok,
+            hosts[0].blocked,
+            hosts[0].not_checked
+        ),
+        (1, 0, 0, 0)
+    );
+
+    // The lines: the same objects whatever the text, and one host's count
+    // line has no host before it.
+    let log = root.join("lines.jsonl");
+    let (r, text, evs) = check_as_lines(&pb, vec![bare_host(root, "web1")], &log, false);
+    assert_eq!(will_changes(&evs, "web1"), one, "{text}");
+    let (lines, counts) = text_again(&evs, &r);
+    assert_eq!(lines, will_lines(&text, &["web1"]), "{text}");
+    assert_eq!(
+        lines,
+        ["web1  tmux, tools   pkg tmux, tmuxp   will install"],
+        "{text}"
+    );
+    assert_eq!(counts, count_lines(&text, &["web1"]), "{text}");
+    assert_eq!(counts, ["[prepare] 1 will change, 0 ok"], "{text}");
+}
+
+/// The design note, which shows the example.
+const NOTE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../docs/execution-model.html"
+);
+
+/// The example of the end-state page through the command: a playbook of
+/// one role `tmux` on a host with neither package. `--check --json` has one
+/// `will_change` line, the role's op, and ends with a `check` object whose
+/// `exit` is 2, the code the command exits with. The log holds the same
+/// lines, and the note shows the two.
+#[test]
+fn a_check_of_one_role_that_installs_two_packages_is_the_pages_example() {
+    let sb = telepatch::testing::sandbox();
+    let root = sb.path();
+    let host = host_sandbox(root, "local");
+    let bin = stub_bin(host.path());
+    no_packages(&bin);
+    let path = with_path(&bin);
+    let log = root.join("check.jsonl");
+    let args: Vec<String> = [
+        "site",
+        "run",
+        "tmux",
+        "--local",
+        "--check",
+        "--json",
+        "--log",
+        log.to_str().unwrap(),
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect();
+    let (out, code) = telepatch::cli::run_with_args(
+        &args,
+        &[Playbook::new("tmux", tmux_pb)],
+        || {
+            LocalTransport::new()
+                .uid(0)
+                .sandboxed(&host)
+                .env("PATH", &path)
+        },
+        SshTransport::new,
+    );
+    assert_eq!(code, 2, "{out}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), out);
+    let will: Vec<&str> = out
+        .lines()
+        .filter(|l| l.starts_with(r#"{"ev":"will_change","#))
+        .collect();
+    let example = r#"{"ev":"will_change","host":"local","window":1,"id":1,"role":"tmux","op":"pkg tmux, tmuxp","verb":"will install"}"#;
+    assert_eq!(will, [example], "{out}");
+    let last = out.lines().last().unwrap();
+    let closing = r#"{"ev":"check","exit":2,"will_change":1,"ok":0,"blocked":0,"not_checked":0,"hosts":[{"name":"local","status":"changed","will_change":1,"ok":0,"blocked":0,"not_checked":0,"detail":""}]}"#;
+    assert_eq!(last, closing, "{out}");
+    let note = std::fs::read_to_string(NOTE).unwrap();
+    for line in [example, closing] {
+        assert!(note.contains(line), "the note does not show {line}");
+    }
+}
+
+/// A secret is in no object of a check: the subject of a file whose body
+/// formats one ends `(secret)`, a user with a password hash is
+/// `<secret>`, as the text has them. `--json` prints the lines the log
+/// holds.
+#[test]
+fn a_secret_is_secret_in_the_will_change_objects_and_json_prints_the_logs_lines() {
+    let sb = telepatch::testing::sandbox();
+    let root = sb.path();
+    let log = root.join("secret-check.jsonl");
+    let spec = no_useradd_host(root, "h1");
+    let conf = spec.vars.join("token.conf");
+    std::fs::write(&conf, "token=old-marker-value\n").unwrap();
+    let out = Rc::new(RefCell::new(String::new()));
+    let r = run_check(
+        &Playbook::new("secret", secret_pb),
+        vec![spec],
+        RunOpts {
+            log: Some(log.clone()),
+            stdout: Stdout::Capture(out.clone()),
+            face: Face::Json,
+        },
+        CheckOpts { diff: true },
+    );
+    assert_eq!(r.exit_code(), 2, "{}", r.render());
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(*out.borrow(), text);
+    let evs = read_log(&log).unwrap_or_else(|e| panic!("{e}"));
+    let objects = will_changes(&evs, "h1");
+    let ops: Vec<&str> = objects.iter().map(|w| w.3.as_str()).collect();
+    assert_eq!(
+        ops,
+        [
+            format!("file {} (secret)", conf.display()).as_str(),
+            "user tpdev <secret>"
+        ],
+        "{text}"
+    );
+    assert!(objects.iter().all(|w| w.4.starts_with("will ")), "{text}");
     for leak in [HASH, TOKEN, "old-marker-value", "@@"] {
         assert!(!text.contains(leak), "{leak} in the log:\n{text}");
     }

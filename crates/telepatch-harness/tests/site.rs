@@ -118,7 +118,9 @@ fn apply(exit: i32) -> Vec<Event> {
     ]
 }
 
-/// A check on one host that will change four things.
+/// A check on one host that will change four things and could not check
+/// two: what prepare found, one of the ops that would change, a package
+/// from another source whose version would change, and the closing object.
 fn check(exit: i32) -> Vec<Event> {
     vec![
         Event::HostOpen { host: DEST.into() },
@@ -128,6 +130,23 @@ fn check(exit: i32) -> Vec<Event> {
             kind: "file".into(),
             name: "/etc/example".into(),
             detail: None,
+        },
+        Event::WillUpdate {
+            host: DEST.into(),
+            window: 1,
+            source: "script".into(),
+            user: "root".into(),
+            name: "tool".into(),
+            installed: None,
+            wanted: "2.0.0".into(),
+        },
+        Event::WillChange {
+            host: DEST.into(),
+            window: 1,
+            id: 1,
+            role: "base".into(),
+            op: "file /etc/example".into(),
+            verb: "will create".into(),
         },
         Event::HostStatus {
             host: DEST.into(),
@@ -139,12 +158,14 @@ fn check(exit: i32) -> Vec<Event> {
             will_change: 4,
             ok: 7,
             blocked: 0,
+            not_checked: 2,
             hosts: vec![CheckHost {
                 name: DEST.into(),
                 status: HostState::Changed,
                 will_change: 4,
                 ok: 7,
                 blocked: 0,
+                not_checked: 2,
                 detail: String::new(),
             }],
         },
@@ -251,20 +272,31 @@ fn a_check_returns_its_exit_code_its_events_and_the_check_object() {
         will_change,
         ok,
         blocked,
+        not_checked,
         hosts,
         ..
     } = log.last().unwrap().clone()
     else {
         unreachable!()
     };
+    assert_eq!(not_checked, 2);
     assert_eq!(
         r.closing(),
         &Closing::Check {
             will_change,
             ok,
             blocked,
+            not_checked,
             hosts
         }
+    );
+    // The objects of the ops that would change are among the events.
+    assert_eq!(
+        r.events()
+            .iter()
+            .filter(|e| e.name() == "will_change")
+            .count(),
+        1
     );
 }
 

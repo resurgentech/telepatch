@@ -1,0 +1,17 @@
+---
+source: crates/telepatch/tests/run_lines.rs
+expression: text
+---
+web1       greeting   file $WORK_DIR_OF_THIS_TEST/motd                  ok
+web1       greeting   file $WORK_DIR_OF_THIS_TEST/hosts.allow           ok
+web1       proxy      file $WORK_DIR_OF_THIS_TEST/site.conf             ok
+web1       proxy      file $WORK_DIR_OF_THIS_TEST/token.conf (secret)   ok
+web1       proxy      svc nginx.service                                 will start
+db-east-2  greeting   file $WORK_DIR_OF_THIS_TEST/motd                  will create
+db-east-2  greeting   file $WORK_DIR_OF_THIS_TEST/hosts.allow           will create
+db-east-2  proxy      file $WORK_DIR_OF_THIS_TEST/site.conf             will create (0600)
+db-east-2  proxy      file $WORK_DIR_OF_THIS_TEST/token.conf (secret)   will create
+db-east-2  proxy      svc nginx.service                                 will enable, will start
+
+web1 [prepare] 1 will change, 4 ok
+db-east-2 [prepare] 5 will change, 0 ok

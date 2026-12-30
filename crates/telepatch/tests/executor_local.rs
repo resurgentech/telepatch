@@ -372,7 +372,7 @@ fn script_present_installs_once() {
 }
 
 #[test]
-fn script_will_change_is_a_json_event() {
+fn script_will_update_is_a_json_event() {
     fn run_(h: Host<PathBuf>) -> PlaybookFuture {
         Box::pin(async move {
             h.pkg(["tool"]).installer_script(tool_spec(&h)).pin("2.0.0");
@@ -396,11 +396,11 @@ fn script_will_change_is_a_json_event() {
     let ev = read_log(&log)
         .unwrap_or_else(|e| panic!("{e}"))
         .into_iter()
-        .find(|e| matches!(e, Event::WillChange { .. }))
-        .expect("a will_change event");
+        .find(|e| matches!(e, Event::WillUpdate { .. }))
+        .expect("a will_update event");
     assert_eq!(
         ev,
-        Event::WillChange {
+        Event::WillUpdate {
             host: "h1".into(),
             window: 1,
             source: "script".into(),
@@ -661,7 +661,7 @@ fn cargo_present_installs_missing_in_one_command_then_changed_0() {
 }
 
 #[test]
-fn cargo_will_change_json_event_is_one_per_name() {
+fn cargo_will_update_json_event_is_one_per_name() {
     fn run_(h: Host<PathBuf>) -> PlaybookFuture {
         Box::pin(async move {
             h.pkg(["a", "b"]).cargo();
@@ -682,12 +682,12 @@ fn cargo_will_change_json_event_is_one_per_name() {
         },
     );
     assert_eq!(r.exit_code(), 0, "{}", r.render());
-    // (name, source, installed, wanted) of each will_change.
+    // (name, source, installed, wanted) of each will_update.
     let evs: Vec<(String, String, Option<String>, String)> = read_log(&log)
         .unwrap_or_else(|e| panic!("{e}"))
         .into_iter()
         .filter_map(|e| match e {
-            Event::WillChange {
+            Event::WillUpdate {
                 source,
                 name,
                 installed,

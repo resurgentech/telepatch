@@ -12,7 +12,7 @@
 {"ev":"fetch","host":"web1","sha256":"17f81aae308a091722a78852ac1a4b644dd241a2e1035590a52da3a06494a6ee","state":"fetched, sha256 ok","url":"http://fake/fetched.txt","window":1}
 {"detail":"will create","ev":"will_create","host":"web1","kind":"unit","name":"app.service","window":1}
 {"detail":"will enable, will start","ev":"will_create","host":"web1","kind":"svc","name":"app.service","window":1}
-{"ev":"will_change","host":"web1","installed":"1.0.0","name":"tool","source":"script","user":"root","wanted":"2.0.0","window":1}
+{"ev":"will_update","host":"web1","installed":"1.0.0","name":"tool","source":"script","user":"root","wanted":"2.0.0","window":1}
 {"desc":"file $SANDBOX/web1/work/motd content","ev":"op_start","host":"web1","id":1,"role":"web"}
 {"changed":true,"ev":"op_result","host":"web1","id":1,"outcome":"Changed","rc":0}
 {"desc":"sh echo building; touch '$SANDBOX/web1/work/made'","ev":"op_start","host":"web1","id":2,"role":"web"}

@@ -4,7 +4,9 @@
 //! fields in the order declared here. The names, fields and JSON types are
 //! the ones the log has always had, since scripts outside the engine count
 //! `"ev":"reboot"` and `"ev":"daemon_reload"` and read `op_start` with
-//! `jq`; only the per-host check is now `host_check`. A field that can be
+//! `jq`; only the per-host check is now `host_check`, and the version
+//! change of a package from another source is now `will_update`, since
+//! `will_change` is an op of a check that would change. A field that can be
 //! unknown is `null`; the one key a line may leave out is
 //! `reboot_pending.role`, absent at the end of a run. An apply ends with
 //! one [`Event::Run`] and a check with one [`Event::Check`], the whole
@@ -241,8 +243,27 @@ events! {
     /// The root shell made the undo directories a login shell's ops need.
     "undo_prepare" => UndoPrepare { host: String, user: String, paths: usize }
 
-    /// `--check`: one host's counts and coverage. `stopped`, `may_mark` and
-    /// `host_marked` are null unless the check stopped.
+    /// `--check`: one op that would change, as its line of the check says it
+    /// ([`crate::report::CheckLine`]). `role` and `op` are the line's role
+    /// and subject, the ones the plan's sentences give the op, and `verb`
+    /// its words: `will install`, `will change (mode 0644 -> 0600)`.
+    /// `window` and `id` are the ones `plan_op`, `op_start` and
+    /// `op_result` carry. An op the check found as wanted, or did not
+    /// check, has no such line. A host's are written together, in the order
+    /// of its lines, when its check ends, before its `host_check`.
+    "will_change" => WillChange {
+        host: String,
+        window: usize,
+        id: usize,
+        role: String,
+        op: String,
+        verb: String,
+    }
+
+    /// `--check`: one host's counts and coverage. `will_ops` and `ok_ops`
+    /// are the numbers of the stream's `[prepare]` summary line, which
+    /// count a merged op once for each of its members. `stopped`,
+    /// `may_mark` and `host_marked` are null unless the check stopped.
     "host_check" => HostCheck {
         host: String,
         pending: usize,
@@ -285,7 +306,7 @@ events! {
 
     /// Prepare: a package of a non-distro source that will change version.
     /// `installed` is null when it is absent.
-    "will_change" => WillChange {
+    "will_update" => WillUpdate {
         host: String,
         window: usize,
         source: String,
@@ -374,13 +395,17 @@ events! {
     /// each host's result in the order the hosts were given.
     "run" => Run { exit: i32, hosts: Vec<RunHost> }
 
-    /// The last line of a check: the exit code, the counts of the hosts'
-    /// `[prepare]` summary lines summed, and each host's own.
+    /// The last line of a check: the exit code, the numbers of the hosts'
+    /// count lines summed, and each host's own
+    /// ([`crate::report::LineCounts`]). They count the lines of the check,
+    /// so `will_change` is the number of `will_change` lines above it and a
+    /// merged op is 1. The exit code follows what prepare found, not these.
     "check" => Check {
         exit: i32,
         will_change: usize,
         ok: usize,
         blocked: usize,
+        not_checked: usize,
         hosts: Vec<CheckHost>,
     }
 
@@ -406,9 +431,10 @@ pub struct RunHost {
     pub detail: String,
 }
 
-/// One host of [`Event::Check`]: its status, the counts of its
-/// `[prepare]` summary line, and the detail its `host_status` line
-/// carries.
+/// One host of [`Event::Check`]: its status, the numbers of its count
+/// line ([`crate::report::LineCounts`]: its lines that say an op will
+/// change, that say `ok`, 1 when the host did not succeed, and its lines
+/// that say `not checked`), and the detail its `host_status` line carries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckHost {
@@ -417,6 +443,7 @@ pub struct CheckHost {
     pub will_change: usize,
     pub ok: usize,
     pub blocked: usize,
+    pub not_checked: usize,
     pub detail: String,
 }
 

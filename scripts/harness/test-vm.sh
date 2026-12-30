@@ -23,7 +23,8 @@
 #
 # The checks file, sourced by this runner, defines (all optional but the first):
 #   site_run_cases    the case's flow, run once the machine is up and its pre-state
-#                     captured: it uses run <n> (below), sshv and the globals
+#                     captured: it uses run <n> (below; each run is started with
+#                     --shell, so run<n>.out holds the stream), sshv and the globals
 #                     below, exits non-zero on a failure, and sets `last` (the
 #                     number of the final run) and `verdict` (what it says of it)
 #                     for the PASS line
@@ -204,6 +205,29 @@ table_row() {
     }' "$1"
 }
 
+# ---- a run (also used by --self-test) ---------------------------------------
+
+# run <n> : starts the site's binary on the case's playbook, with what it
+# prints in $out/run<n>.out and its events in $out/run<n>.jsonl, and then
+# prints the status table. The binary is asked for --shell: without it a run
+# prints one line per op, and with it the stream, a header
+# `== <host> [<roles>] #<id> <desc> ==` and a result line `-> ..` for each op
+# and the [prepare] lines, which is what a site's checks read from
+# run<n>.out. The flow below sets RUN_TARGET and RUN_EXTRA before the first
+# run.
+run() { # n
+    echo "=== run $1: $SITE_BIN_NAME run $PB_NAME ${RUN_TARGET[*]} --vars ${RUN_VARS:+(changed copy) }$PB_VARS --shell ${RUN_EXTRA[*]} ==="
+    MACHINE_STEP="run $1: $SITE_BIN_NAME run $PB_NAME --host $dest"
+    local rc=0 t0=$SECONDS
+    site_ssh_args
+    "$SITE_BIN" run "$PB_NAME" "${RUN_TARGET[@]}" "${SITE_SSH_ARGS[@]}" \
+        --vars "${RUN_VARS:-$ROOT/$PB_VARS}" --log "$out/run$1.jsonl" --shell "${RUN_EXTRA[@]}" \
+        >"$out/run$1.out" 2>&1 || rc=$?
+    sed -n '/^HOST  *STATUS/,$p' "$out/run$1.out"
+    echo "run $1 took $((SECONDS - t0))s"
+    return $rc
+}
+
 # services_vm_self_test : the log readers of the services_vm checks, on
 # synthetic run output (the wording is telepatch's executor: a header
 # `== <host> [<roles>] #<id> <desc> ==`, then the op's result line).
@@ -274,6 +298,43 @@ self_test() {
     if [[ $(table_row "$tr/out" status) == "reboot pending" && $(table_row "$tr/out" changed) == 2 ]]; then echo "ok   table_row reads STATUS and CHANGED"
     else echo "FAIL table_row: '$(table_row "$tr/out" status)' '$(table_row "$tr/out" changed)'"; fails=1; fi
     rm -rf "$tr"
+    # run: a stand-in for the site's binary records its arguments and prints a
+    # stream and a table. It must be started with --shell, after the log and
+    # before the case's extra arguments; what it printed is kept in run1.out,
+    # and only the table is shown.
+    local rs rc=0
+    rs=$(mktemp -d)
+    cat >"$rs/site-bin" <<EOF
+#!/bin/sh
+printf '%s\n' "\$@" >'$rs/argv'
+echo '== bot@192.0.2.7 [demo] #1 sh true =='
+echo '-> changed'
+echo
+echo '$hdr'
+echo 'bot@192.0.2.7  changed    0       1      0       0'
+EOF
+    chmod +x "$rs/site-bin"
+    got=$(
+        SITE_BIN=$rs/site-bin
+        SITE_BIN_NAME=site-bin
+        PB_NAME=demo/run
+        PB_VARS=vars/demo.toml
+        out=$rs
+        dest=bot@192.0.2.7
+        MACHINE_SSH_OPTIONS=(IdentitiesOnly=yes)
+        RUN_TARGET=(--host "$dest")
+        RUN_EXTRA=(--reboot never)
+        unset RUN_VARS
+        run 1 2>&1
+    ) || rc=$?
+    local want
+    want=$(printf '%s\n' run demo/run --host bot@192.0.2.7 --ssh-option IdentitiesOnly=yes \
+        --vars "$ROOT/vars/demo.toml" --log "$rs/run1.jsonl" --shell --reboot never)
+    if [[ $rc -eq 0 && -f $rs/argv && $(cat "$rs/argv") == "$want" ]]; then echo "ok   run starts the site's binary with --shell, after the log and before the case's extra arguments"
+    else echo "FAIL run: exit $rc, the site's binary was started with: $(tr '\n' ' ' <"$rs/argv" 2>/dev/null || true)"; fails=1; fi
+    if [[ $got == *"--shell --reboot never ==="* && $got == *"$hdr"* && $got != *"-> changed"* && $(cat "$rs/run1.out" 2>/dev/null) == *"-> changed"* ]]; then echo "ok   run names --shell in its heading, keeps what the binary printed in run1.out and shows the table"
+    else echo "FAIL run printed:"; sed 's/^/     | /' <<<"$got"; fails=1; fi
+    rm -rf "$rs"
     machine_lib_self_test || fails=1
     # the site's own cases
     if declare -F site_self_test >/dev/null; then site_self_test || fails=1; fi
@@ -336,23 +397,10 @@ echo "captured $out/vm-pre.state ($(wc -l <"$out/vm-pre.state") lines)"
 changed_of() { table_row "$1" changed; }
 status_of() { table_row "$1" status; }
 
-# extra arguments for run(), empty unless the case's checks set them
+# extra arguments for run() (above), empty unless the case's checks set them
 RUN_EXTRA=()
 # the target of run(): the VM by --host, or an inventory naming it
 RUN_TARGET=(--host "$dest")
-
-run() { # n
-    echo "=== run $1: $SITE_BIN_NAME run $PB_NAME ${RUN_TARGET[*]} --vars ${RUN_VARS:+(changed copy) }$PB_VARS ${RUN_EXTRA[*]} ==="
-    MACHINE_STEP="run $1: $SITE_BIN_NAME run $PB_NAME --host $dest"
-    local rc=0 t0=$SECONDS
-    site_ssh_args
-    "$SITE_BIN" run "$PB_NAME" "${RUN_TARGET[@]}" "${SITE_SSH_ARGS[@]}" \
-        --vars "${RUN_VARS:-$ROOT/$PB_VARS}" --log "$out/run$1.jsonl" "${RUN_EXTRA[@]}" \
-        >"$out/run$1.out" 2>&1 || rc=$?
-    sed -n '/^HOST  *STATUS/,$p' "$out/run$1.out"
-    echo "run $1 took $((SECONDS - t0))s"
-    return $rc
-}
 
 # the case's flow (the site's checks file): exits non-zero on a failure
 site_run_cases

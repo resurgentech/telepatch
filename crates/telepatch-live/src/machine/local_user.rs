@@ -975,6 +975,7 @@ mod tests {
             will_change: 0,
             ok: 0,
             blocked: 0,
+            not_checked: 0,
             hosts: Vec::new(),
         }];
         let (_d, run) = read_back(&check, 0);
@@ -1203,6 +1204,7 @@ mod tests {
             will_change: 0,
             ok: 0,
             blocked: 1,
+            not_checked: 0,
             hosts: Vec::new(),
         }];
         let (_d, run) = read_back(&check, 1);

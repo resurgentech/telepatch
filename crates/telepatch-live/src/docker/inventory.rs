@@ -91,7 +91,10 @@ fn inventory_runs_two_containers_and_a_group_var_reaches_one(cx: &mut Context) {
     // real stage.
     let sb = telepatch::testing::sandbox();
     let go = |extra: &[&str]| -> (String, i32) {
-        let mut args: Vec<String> = ["pb", "run", "inv", "--inventory"]
+        // `--shell`: `status` reads the report's table row as the first
+        // line that begins with the host, which it is in the stream. In
+        // the command's default text an op's line begins with the host.
+        let mut args: Vec<String> = ["pb", "run", "inv", "--shell", "--inventory"]
             .into_iter()
             .map(String::from)
             .collect();

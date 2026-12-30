@@ -14,6 +14,9 @@
 //!   [`check_outcome`] are the checks more than one case makes of a run.
 //! - [`sh`] runs a command on the machine and gives its stdout, and
 //!   [`expect`] holds that stdout to a value.
+//! - [`run_shell`] starts a run with `--shell`, for a case that reads what
+//!   the run printed: the site then prints the engine's stream, a header
+//!   and a result line for each op, and not one line per op.
 //! - [`out_text`] is what a run printed, for what no event carries, and
 //!   [`files`] names a run's two files in an error.
 //! - [`Checks`] prints each check of a stage as it passes or fails, and
@@ -38,7 +41,9 @@ use std::time::Duration;
 
 use telepatch::event::{Event, HostState};
 use telepatch::report::Outcome;
-use telepatch_harness::{Case, CaseResult, Context, Machine, MachineError, Site, SiteRun};
+use telepatch_harness::{
+    Case, CaseResult, Context, Machine, MachineError, Site, SiteError, SiteRun,
+};
 
 /// The memory of every machine case's machine, in GiB. A case that cannot
 /// run in it is a finding: the number is not raised.
@@ -181,8 +186,31 @@ pub fn files(run: &SiteRun) -> String {
     )
 }
 
+/// The arguments of a run after its `--log`, for a case that reads what the
+/// run printed: the case's own `extra`, then `--shell`.
+fn shell_args<'a>(extra: &[&'a str]) -> Vec<&'a str> {
+    let mut args = extra.to_vec();
+    args.push("--shell");
+    args
+}
+
+/// Runs `playbook` on `machine` as `Site::run` does, with `--shell` after
+/// `extra`. Without the flag a site prints one line per op in the plan's
+/// words; with it the site prints the engine's stream, where each op has a
+/// header with its id and a `-> ..` result line. A case whose check reads
+/// `run<N>.out` ([`out_text`]) starts its runs with this.
+pub fn run_shell(
+    cx: &Context<'_>,
+    site: &Site,
+    playbook: &str,
+    machine: &Machine,
+    extra: &[&str],
+) -> Result<SiteRun, SiteError> {
+    site.run(cx, playbook, machine, &shell_args(extra))
+}
+
 /// What `run` printed, `run<N>.out`. A check reads it only for what no
-/// event carries.
+/// event carries, and from a run that [`run_shell`] started.
 pub fn out_text(run: &SiteRun) -> Result<String, String> {
     let bytes = std::fs::read(run.out())
         .map_err(|e| format!("cannot read {}: {e}", run.out().display()))?;
@@ -692,6 +720,79 @@ mod tests {
             ]
         );
         assert_eq!(code, 1);
+    }
+
+    /// A stand-in for the site binary, at `<start>/live-site`. It logs its
+    /// arguments, in brackets, as one line of the second file this returns,
+    /// writes at the path after `--log` the log of a run that opened the
+    /// host and did nothing, and prints one line.
+    fn site_stub(start: &Path) -> (PathBuf, PathBuf) {
+        let (site, calls) = (start.join("live-site"), start.join("site.calls"));
+        let log: String = [
+            Event::HostOpen { host: HOST.into() },
+            Event::Run {
+                exit: 0,
+                hosts: Vec::new(),
+            },
+        ]
+        .iter()
+        .map(|e| format!("printf '%s\\n' '{}' >> \"$log\"\n", e.line()))
+        .collect();
+        let text = format!(
+            "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done >> '{c}'\nprintf '\\n' >> '{c}'\nlog=\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --log ]; then log=$2; fi\n  shift\ndone\n{log}echo '== what the site printed =='\n",
+            c = calls.display()
+        );
+        telepatch::testing::write_exe(&site, &text);
+        (site, calls)
+    }
+
+    #[test]
+    fn run_shell_starts_the_site_with_the_cases_own_arguments_and_then_shell() {
+        assert_eq!(shell_args(&[]), ["--shell"]);
+        assert_eq!(
+            shell_args(&["--vars", "vars-run3.toml"]),
+            ["--vars", "vars-run3.toml", "--shell"]
+        );
+        let (_d, p) = start();
+        provider(&p);
+        let (site, calls) = site_stub(&p);
+        let case = case_with(
+            "a_body",
+            move || Ok(site.clone()),
+            |cx, machine, site| {
+                let vars = ["--vars", "vars-run3.toml"];
+                let run = run_shell(cx, site, "services", machine, &vars)?;
+                let printed = out_text(&run)?;
+                cx.say(&format!("exit {}, printed {printed:?}", run.exit()));
+                run_shell(cx, site, "services", machine, &[])?;
+                Ok(())
+            },
+        );
+        let (code, out) = ran(case, &p);
+        assert_eq!(
+            out,
+            [
+                "start machine_a_body",
+                "exit 0, printed \"== what the site printed ==\\n\"",
+                "PASS machine_a_body",
+                "1 passed, 0 failed",
+            ]
+        );
+        assert_eq!(code, 0);
+        // the whole command line of each run, after the binary's path
+        let dir = p.join("target/harness").join(LABEL).join("machine_a_body");
+        let to_the_log =
+            "[run][services][--host][bot@192.0.2.10][--ssh-option][IdentitiesOnly=yes][--log]";
+        assert_eq!(
+            lines(&std::fs::read_to_string(calls).unwrap()),
+            [
+                format!(
+                    "{to_the_log}[{}/run1.jsonl][--vars][vars-run3.toml][--shell]",
+                    dir.display()
+                ),
+                format!("{to_the_log}[{}/run2.jsonl][--shell]", dir.display()),
+            ]
+        );
     }
 
     /// A run of three ops: one that changed nothing, one that changed and one

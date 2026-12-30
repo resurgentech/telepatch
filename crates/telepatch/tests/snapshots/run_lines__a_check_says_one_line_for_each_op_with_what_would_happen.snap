@@ -1,0 +1,20 @@
+---
+source: crates/telepatch/tests/run_lines.rs
+expression: text
+---
+web1  base, web, monitoring   pkg bash, tp-lines-no-such-package-a, tp-lines-no-such-package-b   will install
+web1  base                    file $WORK_DIR_OF_THIS_TEST/motd                  ok
+web1  base                    file $WORK_DIR_OF_THIS_TEST/hosts.allow           will create
+web1  web                     file $WORK_DIR_OF_THIS_TEST/site.conf             will change (content, mode 0644 -> 0600)
+web1  web                     svc nginx.service                                 will enable, will start
+web1  web                     svc nginx.service                                 will restart
+web1  web                     file $WORK_DIR_OF_THIS_TEST/old.conf              will remove
+web1  monitoring              group tplines_nobody_group                        will create
+web1  monitoring              file $WORK_DIR_OF_THIS_TEST/token.conf (secret)   will change
+web1  monitoring              sh echo exporting                                 will run
+web1  monitoring              sh echo once                                      not checked: its own test decides at run time
+web1  monitoring              sh echo refreshed                                 not checked: runs only if pkg tp-lines-no-such-package-b changes
+web1  accounts                user tplines_nobody_x                             will create
+web1  accounts                file $WORK_DIR_OF_THIS_TEST/later.conf as tplines_nobody_x   not checked: the user does not exist yet
+
+[prepare] 10 will change, 1 ok, 3 not checked

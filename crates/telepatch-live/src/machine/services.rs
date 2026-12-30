@@ -20,7 +20,9 @@
 //!
 //! A run is read from its events. The one thing read from what a run
 //! printed is run 1's guard text, which no event carries
-//! ([`check_suppressed_by_start`]).
+//! ([`check_suppressed_by_start`]). It is in the engine's stream, the text
+//! a site prints with `--shell`, so the case starts every run with that
+//! flag ([`run_shell`]) and its five `run<N>.out` files are all the stream.
 
 use std::path::Path;
 
@@ -30,7 +32,7 @@ use telepatch_live::site::services::NAME;
 
 use super::{
     Checked, Checks, case, changed_ops, check_changed, check_changed_ops, check_outcome,
-    check_unchanged, expect, files, op_of, out_text, sh,
+    check_unchanged, expect, files, op_of, out_text, run_shell, sh,
 };
 
 /// The four ops the checks name, by the description of their headers.
@@ -104,7 +106,7 @@ fn services(cx: &mut Context<'_>, machine: &Machine, site: &Site) -> CaseResult 
     let host = machine.dest();
     let dir = cx.dir().to_path_buf();
 
-    let run = site.run(cx, NAME, machine, &[])?;
+    let run = run_shell(cx, site, NAME, machine, &[])?;
     let mut checks = Checks::new("run 1");
     checks.add(cx, check_changed(&run, host));
     for (label, want, cmd) in AFTER_RUN_1 {
@@ -115,7 +117,7 @@ fn services(cx: &mut Context<'_>, machine: &Machine, site: &Site) -> CaseResult 
     }
     checks.end()?;
 
-    let run = site.run(cx, NAME, machine, &[])?;
+    let run = run_shell(cx, site, NAME, machine, &[])?;
     let mut checks = Checks::new("run 2");
     checks.add(cx, check_unchanged(&run, host));
     for op in [RESTART_OP, RELOAD_OP] {
@@ -129,7 +131,7 @@ fn services(cx: &mut Context<'_>, machine: &Machine, site: &Site) -> CaseResult 
     cx.say(&format!(
         "before run 3: the probe started {started:?}, the journal has {reloads} reload requests, vars {vars}"
     ));
-    let run = site.run(cx, NAME, machine, &["--vars", vars.as_str()])?;
+    let run = run_shell(cx, site, NAME, machine, &["--vars", vars.as_str()])?;
     let started_after = sh(machine, STARTED_CMD)?;
     let reloads_after = journal_reloads(machine, &dir.join("journal-after-run3.txt"))?;
     let mut checks = Checks::new("run 3");
@@ -164,7 +166,7 @@ fn services(cx: &mut Context<'_>, machine: &Machine, site: &Site) -> CaseResult 
     cx.say(&format!(
         "before run 4: the probe's main PID is {pid:?}, the journal has {reloads} reload requests, vars {vars}"
     ));
-    let run = site.run(cx, NAME, machine, &["--vars", vars.as_str()])?;
+    let run = run_shell(cx, site, NAME, machine, &["--vars", vars.as_str()])?;
     let pid_after = sh(machine, PID_CMD)?;
     let reloads_after = journal_reloads(machine, &dir.join("journal-after-run4.txt"))?;
     let mut checks = Checks::new("run 4");
@@ -176,7 +178,7 @@ fn services(cx: &mut Context<'_>, machine: &Machine, site: &Site) -> CaseResult 
     checks.add(cx, check_reloads(&run, 0, reloads, reloads_after));
     checks.end()?;
 
-    let run = site.run(cx, NAME, machine, &["--vars", vars.as_str()])?;
+    let run = run_shell(cx, site, NAME, machine, &["--vars", vars.as_str()])?;
     let mut checks = Checks::new("run 5");
     checks.add(cx, check_unchanged(&run, host));
     checks.end()
@@ -425,6 +427,22 @@ mod tests {
             (RESTART_OP, Outcome::Skipped),
             (RELOAD_OP, Outcome::Changed),
         ])
+    }
+
+    /// Run 1's check reads the stream, so every run of the case is started
+    /// with `--shell`: the body starts the site through `run_shell` alone,
+    /// five times.
+    #[test]
+    fn the_case_starts_each_of_its_five_runs_with_shell() {
+        let source = include_str!("services.rs");
+        let from = source.find("\nfn services(").unwrap();
+        let body = &source[from..from + source[from..].find("\n}\n").unwrap()];
+        assert_eq!(body.matches("site.run(").count(), 0, "{body}");
+        assert_eq!(
+            body.matches("run_shell(cx, site, NAME, machine, ").count(),
+            5,
+            "{body}"
+        );
     }
 
     #[test]

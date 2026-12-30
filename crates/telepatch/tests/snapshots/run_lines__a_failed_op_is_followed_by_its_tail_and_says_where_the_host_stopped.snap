@@ -1,0 +1,19 @@
+---
+source: crates/telepatch/tests/run_lines.rs
+expression: text
+---
+web1  first   file $WORK_DIR_OF_THIS_TEST/before   changed
+web1  first   sh echo one; echo two >&2; echo boom-last; exit 3   FAILED rc=3
+web1 | one
+web1 | two
+web1 | boom-last
+
+web1 stopped in first. Earlier steps on web1 are applied.
+The next run probes and continues.
+
+HOST  STATUS    OK CHANGED FAILED NOT RUN  DETAIL
+web1  failed     0       1      1       2  role first: sh echo one; echo two >&2; echo boom-last; exit 3 (rc 3)
+
+web1: warning: sh! in a role body at crates/telepatch/tests/run_lines.rs:LINE
+
+web1: skipped roles: later

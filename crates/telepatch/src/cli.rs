@@ -4,7 +4,7 @@
 //! `run <name> (--local | --host <dest>... | --inventory <file> [--limit n,..])
 //! [--ssh-key <path>] [--ssh-option K=V]... [--vars f] [--log f]
 //! [--serial n] [--max-fail n] [--only a,b] [--reboot auto|never]
-//! [--check [--diff]] [--json]`.
+//! [--check [--diff]] [--shell | --json]`.
 //!
 //! `run` takes exactly one of `--local` (this machine), `--host`
 //! (repeatable; each `<dest>` goes to `ssh` verbatim, `user@host` or
@@ -43,6 +43,24 @@
 //! unified diff per file that would change, none for a secret file. The
 //! exit code is then 0 nothing to change, 2 changes pending, 1 a host
 //! blocked. A usage error also exits 2: it prints usage, not a check.
+//!
+//! `run` prints one line as each op ends ([`Face::Lines`], "Lines" in
+//! [`crate::executor`]): the host, the role and the subject the plan's
+//! sentences give the op, and its result. The op that fails a host is
+//! followed by the tail of its output and by where the host stopped. Then
+//! come a blank line and [`crate::report::Report::closing`]: the status
+//! table and what the lines did not say. With `--check` each line says
+//! what would happen to its op, `will create`, `ok` or `not checked: ..`,
+//! with a file's diff under its line when `--diff` is given, and the
+//! closing block is the count, `[prepare] N will change, K ok`.
+//! `run --shell`, with or without `--check`, prints the engine's stream
+//! instead ([`Face::Text`], which stays the library's default): the
+//! `[prepare]` lines by window, each op's header with its id, every line
+//! an op prints and its result, the `[coverage]` lines of a check, then a
+//! blank line and [`crate::report::Report::render`]. `--shell` with
+//! `--json` is a usage error: each says what stdout gets. `--shell`
+//! changes the text and nothing else: the events, the log and the exit
+//! code are the same.
 //!
 //! `--json` changes what `run` prints and nothing else: each event of the
 //! run (the lines `--log` writes, see [`crate::event`]) as it happens,
@@ -152,6 +170,13 @@ enum Cmd {
         json: bool,
     },
     /// Apply the playbook to this machine or to hosts over SSH.
+    ///
+    /// The text is one line as each op ends, with its host, its role, its
+    /// subject and its result, and then the status table. The op that fails
+    /// a host is followed by the tail of its output. With `--check` nothing
+    /// is applied and each line says what would happen to its op: what will
+    /// change, `ok`, or `not checked` and why. `--shell` and `--json`
+    /// print the same run another way.
     #[command(group(
         ArgGroup::new("target").required(true).args(["local", "host", "inventory"])
     ))]
@@ -193,7 +218,8 @@ enum Cmd {
         /// Trace and prepare, apply nothing.
         #[arg(long)]
         check: bool,
-        /// With `--check`: a unified diff for every file that will change.
+        /// With `--check`: a unified diff for every file that will change,
+        /// under the file's line.
         #[arg(long, requires = "check")]
         diff: bool,
         /// Run on at most this many hosts at a time (at least 1).
@@ -218,6 +244,12 @@ enum Cmd {
         /// barrier. Not with `--check`, which never reboots.
         #[arg(long, value_enum, conflicts_with = "check")]
         reboot: Option<RebootArg>,
+        /// Print the engine's stream instead: the `[prepare]` lines by
+        /// window, each op's header with its id, every line an op prints
+        /// and its result, and with `--check` the `[coverage]` lines. Not
+        /// with `--json`.
+        #[arg(long)]
+        shell: bool,
         /// Print each event as one line of JSON as it happens, the closing
         /// `run` or `check` object last, and nothing else; a usage error
         /// is one `error` object.
@@ -561,8 +593,14 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
             max_fail,
             only,
             reboot,
+            shell,
             ..
         } => {
+            if shell && json {
+                return err("--shell and --json cannot be used together: \
+                     --shell prints the stream as text, --json the events"
+                    .into());
+            }
             let pb = match find(&name) {
                 Ok(p) => p,
                 Err(m) => return err(m),
@@ -644,11 +682,16 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
                     }
                 })
             }));
-            let opts = RunOpts {
-                log,
-                stdout,
-                face: if json { Face::Json } else { Face::Text },
+            // The lines unless a flag asks for another face: `--shell` for
+            // the stream, `--json` for the events.
+            let face = if json {
+                Face::Json
+            } else if shell {
+                Face::Text
+            } else {
+                Face::Lines
             };
+            let opts = RunOpts { log, stdout, face };
             let controls = RunControls {
                 serial,
                 max_fail,
@@ -667,10 +710,12 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
                 check.then_some(CheckOpts { diff }),
                 controls,
             );
-            let text = if json {
-                String::new()
-            } else {
-                format!("\n{}", report.render())
+            // After the lines, the block that repeats nothing of them; after
+            // the stream, the report it has always ended with.
+            let text = match face {
+                Face::Json => String::new(),
+                Face::Text => format!("\n{}", report.render()),
+                Face::Lines => format!("\n{}", report.closing()),
             };
             (text, report.exit_code())
         }

@@ -152,6 +152,7 @@ fn read_run(log: &Path, exit: i32) -> Result<(Vec<Event>, Closing), SiteError> {
             will_change,
             ok,
             blocked,
+            not_checked,
             hosts,
         }) => (
             exit,
@@ -159,6 +160,7 @@ fn read_run(log: &Path, exit: i32) -> Result<(Vec<Event>, Closing), SiteError> {
                 will_change,
                 ok,
                 blocked,
+                not_checked,
                 hosts,
             },
         ),
@@ -180,12 +182,15 @@ fn read_run(log: &Path, exit: i32) -> Result<(Vec<Event>, Closing), SiteError> {
 pub enum Closing {
     /// An apply: each host's result.
     Run { hosts: Vec<RunHost> },
-    /// A check: the counts of the hosts' `[prepare]` lines summed, and each host's
-    /// own.
+    /// A check: the numbers of the hosts' count lines summed, and each host's
+    /// own. They count the lines of the check: the ops that will change, the
+    /// ops that are as wanted, the hosts that did not succeed and the ops
+    /// that were not checked.
     Check {
         will_change: usize,
         ok: usize,
         blocked: usize,
+        not_checked: usize,
         hosts: Vec<CheckHost>,
     },
 }
@@ -257,8 +262,8 @@ impl SiteRun {
     }
 
     /// For an apply, the ops that changed something, summed over the hosts;
-    /// for a check, the things it will change (its `will_change`). Both from the
-    /// closing object.
+    /// for a check, the ops it will change (its `will_change`, one for each
+    /// `will_change` event). Both from the closing object.
     pub fn changed(&self) -> usize {
         match &self.closing {
             Closing::Run { hosts } => hosts.iter().map(|h| h.changed).sum(),
@@ -520,6 +525,7 @@ mod tests {
             will_change: 0,
             ok: 0,
             blocked: 0,
+            not_checked: 0,
             hosts: Vec::new(),
         }
         .line();

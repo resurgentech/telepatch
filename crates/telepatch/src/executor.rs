@@ -179,6 +179,36 @@
 //! `facts`, `host_status` (all of them in [`crate::event`]), and last the
 //! closing `run` or `check`. With [`Face::Json`] stdout gets those same
 //! lines as they happen, and none of the sentences.
+//!
+//! # Lines
+//!
+//! With [`Face::Lines`] stdout gets one line per op and none of the
+//! stream above: the host, then the role and the subject the plan's
+//! sentences give the op ([`crate::plan::words`]), then what is said of
+//! it, in columns ([`crate::report::op_line`]). The events and the log
+//! are the same as with any other face.
+//!
+//! A check says what it found of each op ([`Verdict`]): what will happen,
+//! `ok`, or `not checked: ` and why. The lines of a host are kept in its
+//! [`CheckInfo::lines`] and printed when the host is done, the hosts in
+//! the order given, so the text does not depend on which host answers
+//! first. A file's diff follows its line. Each line that says an op will
+//! change is also one `will_change` event ([`CheckLine::will_change`]),
+//! whatever the face: a host's are written together, in the order of its
+//! lines, when its check ends, just before its `host_check`. The closing
+//! `check` event has the numbers of the count line
+//! ([`Report::closing_event`]), so it counts lines where the stream's
+//! `[prepare]` summary line and `host_check` count trace ops.
+//!
+//! A run says each op's result as the op ends (`changed`, `ok`, `FAILED
+//! rc=3`, the words after `->` above; a skipped op says its guard in the
+//! plan's words). An op that did not run has no line, and prepare none. The
+//! op that failed the host is followed by the tail of its output, each line
+//! as `host | ...`, a blank line, and where the host stopped. The role
+//! and subject columns are as wide as the widest of the windows seen so
+//! far, within the caps of the plan's sentences.
+//!
+//! The caller prints a blank line and [`Report::closing`] after either.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -197,8 +227,8 @@ use crate::ops::pkg::{PkgMode, Wanted};
 use crate::pool::{Event, Shell};
 use crate::prepare;
 use crate::report::{
-    CheckCounts, CheckInfo, CheckStop, Coverage, FileDiff, HostReport, HostStatus, OpRecord,
-    Outcome, Report,
+    CheckCounts, CheckInfo, CheckLine, CheckStop, Coverage, FileDiff, HostReport, HostStatus,
+    OpRecord, OpWords, Outcome, Report, Verdict, op_line,
 };
 use crate::role::Playbook;
 use crate::trace::{Guard, NodeId, OpNode, OpSpec, Principal, RunAs};
@@ -256,12 +286,14 @@ pub struct RunOpts {
     /// Write JSONL events here.
     pub log: Option<PathBuf>,
     pub stdout: Stdout,
-    /// What goes to `stdout`: sentences, or the events.
+    /// What goes to `stdout`: the stream, the events, or one line per op.
     pub face: Face,
 }
 
-/// What a run writes to its [`Stdout`]. The caller picks it (the CLI from
-/// `--json` alone); the engine never looks at the terminal.
+/// What a run writes to its [`Stdout`]. The caller picks it (the CLI
+/// prints the lines unless a flag asks for another: `--shell` for the
+/// stream, `--json` for the events); the engine never looks at the
+/// terminal.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Face {
     /// The sentences: op headers and output, the `[prepare]` lines, the
@@ -271,6 +303,12 @@ pub enum Face {
     /// Each event as one line of JSON as it happens, flushed per line, and
     /// nothing else: the same lines `--log` writes.
     Json,
+    /// One line per op, in the words of the plan's sentences: a check says
+    /// what would happen to each op, a run says each op's result as it
+    /// ends. No window number, no op id, no script, and no output but the
+    /// tail of the op that failed a host ("Lines" in the module doc). The
+    /// caller prints a blank line and [`Report::closing`] after it.
+    Lines,
 }
 
 /// The run controls of `--serial`, `--max-fail` and `--only` ([`run_with`]).
@@ -374,9 +412,16 @@ struct Sink {
 }
 
 impl Sink {
-    /// A sentence for stdout; none with [`Face::Json`].
+    /// A sentence of the stream for stdout; only with [`Face::Text`].
     fn line(&self, s: &str) {
         if self.face == Face::Text {
+            self.out(s);
+        }
+    }
+
+    /// A line of [`Face::Lines`] for stdout; none with another face.
+    fn lines(&self, s: &str) {
+        if self.face == Face::Lines {
             self.out(s);
         }
     }
@@ -401,7 +446,7 @@ impl Sink {
     /// One line of the log, flushed (see [`crate::event`]), and with
     /// [`Face::Json`] the same line to stdout.
     fn event(&self, e: Ev) {
-        if self.log.is_none() && self.face == Face::Text {
+        if self.log.is_none() && self.face != Face::Json {
             return;
         }
         let line = e.line();
@@ -1318,6 +1363,77 @@ pub struct HostExec {
     check: Option<CheckState>,
     /// Reboot policy and state ([`reboot`]).
     reboot: reboot::RebootState,
+    /// What the lines of [`Face::Lines`] are said with.
+    lines: LinesState,
+}
+
+/// What a host keeps for the lines of [`Face::Lines`]: every op by the
+/// words the plan's sentences give it, and how wide the columns are.
+#[derive(Default)]
+struct LinesState {
+    /// The host column: the widest host name of the run.
+    host_w: usize,
+    /// The role and the subject of every op seen so far, by op id.
+    words: HashMap<NodeId, (String, String)>,
+    /// What a guard calls each op seen so far, by member id: the member's
+    /// own subject, as in the plan's sentences.
+    subjects: HashMap<NodeId, String>,
+    /// The role column of a run's lines: the widest role of the windows
+    /// seen so far that is within the plan's cap.
+    role_w: usize,
+    /// The subject column of a run's lines, likewise.
+    subject_w: usize,
+    /// The failure that stopped the host was said: the tail and where.
+    stop_said: bool,
+}
+
+/// What the probes of a check say of one op after the merges, its guard
+/// aside.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Probed {
+    /// It will change, in the words of [`Verdict::Will`].
+    Will(String),
+    /// Probed, and as wanted.
+    Settled,
+    /// Not known before the run, and why.
+    Unknown(String),
+}
+
+/// Why a check does not know what an op no probe decides will do.
+const AT_RUN_TIME: &str = "decided at run time";
+
+/// A finding's words as the verdict of a line: kept when they begin
+/// `will `, else `will change (<words>)`.
+fn will_words(found: &str) -> String {
+    if found.starts_with("will ") {
+        found.to_string()
+    } else {
+        format!("will change ({found})")
+    }
+}
+
+/// What the detail of a `will_create` finding of prepare says of its op: no
+/// detail is a thing to create, `no systemctl: skipped` nothing to do, and
+/// a detail that is no `will ..` and says `decided at run time` is not
+/// known before the run.
+fn probed_of(detail: Option<&str>) -> Probed {
+    match detail {
+        None => Probed::Will("will create".to_string()),
+        Some("no systemctl: skipped") => Probed::Settled,
+        Some(d) if !d.starts_with("will ") && d.contains(AT_RUN_TIME) => {
+            Probed::Unknown(d.to_string())
+        }
+        Some(d) => Probed::Will(will_words(d)),
+    }
+}
+
+/// A file that is as wanted now, with the note that its probe may not be
+/// what apply sees: `settled as the host is now; ...`.
+fn settled_as_now(note: &str) -> String {
+    format!(
+        "settled {}",
+        note.trim_start_matches('(').trim_end_matches(')')
+    )
 }
 
 /// What a `--check` carries from window to window of one host.
@@ -1341,6 +1457,12 @@ struct CheckState {
     /// [`Executor::check_window_end`] adds). `None`: decided at run time,
     /// or not probed.
     states: HashMap<NodeId, Option<OpState>>,
+    /// What prepare's probes say of each op of the window being checked,
+    /// by op id, for its line ([`HostExec::check_probed`]). Files of the
+    /// host and `sh` ops are not in it: the end of the window decides them.
+    probed: HashMap<NodeId, Probed>,
+    /// The ops that have their line already.
+    lined: BTreeSet<NodeId>,
 }
 
 /// What a check found for one trace op.
@@ -2053,6 +2175,8 @@ impl HostExec {
             downloader_pending: false,
             tallied: BTreeSet::new(),
             states: HashMap::new(),
+            probed: HashMap::new(),
+            lined: BTreeSet::new(),
         });
         HostExec {
             name: name.to_string(),
@@ -2071,7 +2195,127 @@ impl HostExec {
             undo_used: false,
             check,
             reboot: reboot::RebootState::default(),
+            lines: LinesState::default(),
         }
+    }
+
+    /// Keep the ops of `window` by the words the plan's sentences give
+    /// them, as they are before a secret of the window is resolved, and
+    /// widen the columns of a run's lines to them. What comes back is the
+    /// window's ops in order, each with its words.
+    fn note_words(&mut self, window: &Window) -> Vec<(NodeId, crate::plan::Words)> {
+        use crate::plan::{ROLE_CAP, SUBJECT_CAP, column_width, subject_of, words};
+        let said: Vec<(NodeId, crate::plan::Words)> =
+            window.ops.iter().map(|w| (w.id, words(w))).collect();
+        for w in &window.ops {
+            for m in &w.members {
+                self.lines.subjects.insert(m.id, subject_of(w, Some(m)));
+            }
+        }
+        for (id, w) in &said {
+            let known = self
+                .lines
+                .words
+                .insert(*id, (w.role.clone(), w.subject.clone()));
+            if known.is_none() {
+                self.report.op_words.push(OpWords {
+                    id: id.0,
+                    role: w.role.clone(),
+                    subject: w.subject.clone(),
+                });
+            }
+        }
+        let roles = column_width(said.iter().map(|(_, w)| w.role.as_str()), ROLE_CAP);
+        let subjects = column_width(said.iter().map(|(_, w)| w.subject.as_str()), SUBJECT_CAP);
+        self.lines.role_w = self.lines.role_w.max(roles);
+        self.lines.subject_w = self.lines.subject_w.max(subjects);
+        said
+    }
+
+    /// `g` in the plan's words: each op it names by its subject there, and
+    /// an op no window has held as the plan says one.
+    fn guard_words(&self, g: &Guard) -> String {
+        let subjects: HashMap<NodeId, String> = g
+            .sources()
+            .into_iter()
+            .map(|id| {
+                let subject = self.lines.subjects.get(&id).cloned();
+                (
+                    id,
+                    subject.unwrap_or_else(|| "an op outside the plan".to_string()),
+                )
+            })
+            .collect();
+        guard_phrase(g, &subjects)
+    }
+
+    /// What `w` waits on, as the line of a skipped op says it: its guard in
+    /// the plan's words, and for a restart or reload that an earlier start
+    /// of its unit did not start the unit in this run.
+    fn when_words(&self, w: &WindowOp) -> String {
+        let mut units: Vec<&str> = Vec::new();
+        for n in self.starts_of(w) {
+            let unit = self
+                .lines
+                .words
+                .get(n)
+                .map_or("its unit", |(_, s)| s.as_str());
+            if !units.contains(&unit) {
+                units.push(unit);
+            }
+        }
+        let started = (!units.is_empty()).then(|| {
+            format!(
+                "{} {} not started by this run",
+                units.join(" and "),
+                if units.len() == 1 { "is" } else { "are" }
+            )
+        });
+        let own = w.node.guard.as_ref().map(|g| {
+            let words = self.guard_words(g);
+            if matches!(g, Guard::Or(..)) && started.is_some() {
+                format!("({words})")
+            } else {
+                words
+            }
+        });
+        match (own, started) {
+            (Some(g), Some(s)) => format!("{g} and {s}"),
+            (g, s) => g.or(s).unwrap_or_default(),
+        }
+    }
+
+    /// One line of a run with [`Face::Lines`]: this host, `role`, `subject`
+    /// and what is said of it.
+    fn say_result(&self, role: &str, subject: &str, said: &str) {
+        self.sink.lines(&op_line(
+            &self.name,
+            self.lines.host_w,
+            role,
+            self.lines.role_w,
+            subject,
+            self.lines.subject_w,
+            said,
+        ));
+    }
+
+    /// With [`Face::Lines`], what follows the line of the op that failed the
+    /// host, once: the tail of its output, a blank line, and where the host
+    /// stopped.
+    fn say_stop(&mut self, role: &str, tail: &str) {
+        if self.sink.face != Face::Lines || self.check.is_some() || self.lines.stop_said {
+            return;
+        }
+        self.lines.stop_said = true;
+        for l in tail.lines() {
+            self.sink.lines(&format!("{} | {l}", self.name));
+        }
+        self.sink.lines("");
+        self.sink.lines(&format!(
+            "{} stopped in {role}. Earlier steps on {} are applied.",
+            self.name, self.name
+        ));
+        self.sink.lines("The next run probes and continues.");
     }
 
     /// Each `svc` restart or reload of a unit that an earlier op of the
@@ -2214,18 +2458,21 @@ impl HostExec {
                 self.sink.line(&format!("{} | {l}", self.name));
             }
             self.sink.line(&format!("-> FAILED rc={rc}"));
+            self.say_result(&roles, "systemd daemon-reload", &format!("FAILED rc={rc}"));
             self.record_daemon_reload(window.number, rc, reason, None);
         }
         if rc != 0 {
             self.halted = true;
             if self.verdict.is_none() {
                 let last = pending[pending.len() - 1];
+                let tail = last_lines(output.as_bytes(), TAIL_LINES);
+                self.say_stop(&roles, &tail);
                 self.verdict = Some(HostStatus::Failed {
                     role: roles,
                     op_id: last.id.0,
                     op: desc,
                     rc,
-                    tail: last_lines(output.as_bytes(), TAIL_LINES),
+                    tail,
                 });
             }
         }
@@ -2507,11 +2754,17 @@ impl HostExec {
 
     /// The end of a window of a check: the file lines (and diffs), then
     /// the `sh` ops prepare cannot decide and the guarded ops.
-    fn check_window_end(&mut self, window: &Window, files: Vec<prepare::FileFinding>) {
+    fn check_window_end(
+        &mut self,
+        window: &Window,
+        files: Vec<prepare::FileFinding>,
+        said: &[(NodeId, crate::plan::Words)],
+        unprobed: &[(NodeId, &'static str)],
+    ) {
         let name = self.name.clone();
         let mut pending = 0;
         let mut states: HashMap<NodeId, Option<OpState>> = HashMap::new();
-        for f in files {
+        for f in &files {
             let idx = window.ops.iter().position(|o| o.id == f.id);
             let note = idx.and_then(|i| self.file_annotation(window, i));
             let state = match (&f.detail, note) {
@@ -2631,6 +2884,196 @@ impl HostExec {
             if pending > 0 && ck.first_change.is_none() {
                 ck.first_change = Some(window.number);
             }
+        }
+        // The lines of the check: every op the window held, in its order,
+        // the ones dropped unprobed too.
+        let mut lines: Vec<CheckLine> = Vec::new();
+        for (id, words) in said {
+            let (verdict, diff) = if let Some((_, why)) = unprobed.iter().find(|(i, _)| i == id) {
+                (Verdict::NotChecked((*why).to_string()), None)
+            } else if let Some(i) = window.ops.iter().position(|o| o.id == *id) {
+                let found = files.iter().find(|f| f.id == *id);
+                let probed = self.probed(window, i, found, &words.verb);
+                let verdict = self.verdict(&window.ops[i], probed);
+                let diff = match &verdict {
+                    Verdict::Will(_) => found.and_then(|f| f.diff.clone()),
+                    Verdict::Ok | Verdict::NotChecked(_) => None,
+                };
+                (verdict, diff)
+            } else {
+                continue;
+            };
+            lines.push(CheckLine {
+                window: window.number,
+                id: id.0,
+                role: words.role.clone(),
+                subject: words.subject.clone(),
+                verdict,
+                diff,
+            });
+        }
+        if let Some(ck) = &mut self.check {
+            for l in lines {
+                if ck.lined.insert(NodeId(l.id)) {
+                    ck.info.lines.push(l);
+                }
+            }
+        }
+    }
+
+    /// What prepare's probes say of each op of `window`, for its line of
+    /// the check ([`Probed`]). `will.will_create` holds prepare's own
+    /// findings here, one probe each; `said` gives each op its plan verb,
+    /// which follows `will ` where a probe has no words of its own (a
+    /// package to install, a restart).
+    fn check_probed(
+        &mut self,
+        window: &Window,
+        will: &crate::prepare::Prepared,
+        said: &[(NodeId, crate::plan::Words)],
+    ) {
+        if self.check.is_none() {
+            return;
+        }
+        let created = |kind: &str, name: &str| {
+            will.will_create
+                .iter()
+                .find(|c| c.kind == kind && c.name == name)
+                .map_or(Probed::Settled, |c| probed_of(c.detail.as_deref()))
+        };
+        // The words of the note that begins `pre`, after it.
+        let noted = |notes: &[String], pre: &str| {
+            notes
+                .iter()
+                .find_map(|n| n.strip_prefix(pre))
+                .map(|rest| will_words(rest.trim()))
+        };
+        let mut probed: HashMap<NodeId, Probed> = HashMap::new();
+        for (i, w) in window.ops.iter().enumerate() {
+            let verb = said
+                .iter()
+                .find(|(id, _)| *id == w.id)
+                .map_or("change", |(_, s)| s.verb.as_str());
+            let will_verb = || Probed::Will(format!("will {verb}"));
+            let p = match &w.node.spec {
+                OpSpec::Pkg(p) => {
+                    let hit = |n: &String| {
+                        will.will_install.iter().any(|i| i.names.contains(n))
+                            || will.will_remove.iter().any(|r| r.names.contains(n))
+                            || will.will_change.iter().any(|c| c.name == *n)
+                    };
+                    // One line for the merged op: it will change when any
+                    // member's package will.
+                    if p.names.iter().any(hit)
+                        || w.members.iter().any(|m| m.pkg_names.iter().any(hit))
+                    {
+                        will_verb()
+                    } else if p.mode == PkgMode::BuildDep
+                        || p.names.iter().any(|n| n.starts_with('@'))
+                    {
+                        Probed::Unknown(AT_RUN_TIME.to_string())
+                    } else {
+                        Probed::Settled
+                    }
+                }
+                OpSpec::Group(g) => created("group", &g.name),
+                OpSpec::User(u) => match created("user", &u.name) {
+                    Probed::Settled => created("user", &format!("{} <secret>", u.name)),
+                    found => found,
+                },
+                OpSpec::Repo(r) => created("repo", &r.name),
+                OpSpec::DistroRepos(_) => created("distro_repos", ""),
+                OpSpec::Timezone(_) => created("timezone", ""),
+                OpSpec::KernelArgs(_) => created("kernel_args", ""),
+                OpSpec::Unit(u) => created("unit", &u.rel()),
+                // A restart or a reload runs when its guard lets it.
+                OpSpec::Svc(s) if s.action().is_some() => will_verb(),
+                OpSpec::Svc(s) => created("svc", &s.key_name()),
+                OpSpec::Git(g) => noted(&will.git_notes, &format!("git {}:", g.path))
+                    .map_or(Probed::Settled, Probed::Will),
+                OpSpec::Resource(_) if will.resource_skip.contains(&w.id) => Probed::Settled,
+                OpSpec::Resource(r) => {
+                    noted(&will.resource_notes, &format!("{} {}:", r.kind, r.name))
+                        .map_or_else(will_verb, Probed::Will)
+                }
+                OpSpec::File(f) if f.local.is_some() => {
+                    let found = noted(&will.local_notes, &format!("file {}:", f.path));
+                    match (found, self.file_annotation(window, i)) {
+                        (Some(words), None) => Probed::Will(words),
+                        (Some(words), Some(note)) => Probed::Will(format!("{words} {note}")),
+                        (None, None) => Probed::Settled,
+                        (None, Some(note)) => Probed::Unknown(settled_as_now(note)),
+                    }
+                }
+                // The end of the window decides a file of the host and an
+                // `sh`; no probe decides the rest.
+                OpSpec::File(_)
+                | OpSpec::Shell(_)
+                | OpSpec::Raw { .. }
+                | OpSpec::Wait(_)
+                | OpSpec::Relogin(_) => continue,
+            };
+            probed.insert(w.id, p);
+        }
+        if let Some(ck) = &mut self.check {
+            ck.probed = probed;
+        }
+    }
+
+    /// What the probes of the check say of op `i` of `window`, its guard
+    /// aside: a file of the host from its finding `found` (none for a
+    /// guarded file, which is not probed), an `sh` by whether it has a test
+    /// of its own, any other op from [`HostExec::check_probed`].
+    fn probed(
+        &self,
+        window: &Window,
+        i: usize,
+        found: Option<&prepare::FileFinding>,
+        verb: &str,
+    ) -> Probed {
+        let w = &window.ops[i];
+        match &w.node.spec {
+            OpSpec::File(f) if f.local.is_none() => {
+                let Some(found) = found else {
+                    return Probed::Unknown(AT_RUN_TIME.to_string());
+                };
+                match (&found.detail, self.file_annotation(window, i)) {
+                    (Some(d), None) => Probed::Will(will_words(d)),
+                    (Some(d), Some(note)) => Probed::Will(format!("{} {note}", will_words(d))),
+                    (None, None) => Probed::Settled,
+                    (None, Some(note)) => Probed::Unknown(settled_as_now(note)),
+                }
+            }
+            OpSpec::Shell(s)
+                if s.unless.is_none() && s.creates.is_none() && s.changed_if.is_none() =>
+            {
+                Probed::Will(format!("will {verb}"))
+            }
+            OpSpec::Shell(_) => Probed::Unknown("its own test decides at run time".to_string()),
+            _ => self
+                .check
+                .as_ref()
+                .and_then(|c| c.probed.get(&w.id).cloned())
+                .unwrap_or_else(|| Probed::Unknown(AT_RUN_TIME.to_string())),
+        }
+    }
+
+    /// The verdict of a check on `w`: its guard first (not settled by what
+    /// the check found: not checked, and the guard in the plan's words;
+    /// known false: the op will not run, which is `ok`), then what its
+    /// probe says.
+    fn verdict(&self, w: &WindowOp, probed: Probed) -> Verdict {
+        match w.node.guard.as_ref().map(|g| (g, decide(g, &self.known))) {
+            Some((g, None)) => {
+                return Verdict::NotChecked(format!("runs only if {}", self.guard_words(g)));
+            }
+            Some((_, Some(false))) => return Verdict::Ok,
+            Some((_, Some(true))) | None => {}
+        }
+        match probed {
+            Probed::Will(what) => Verdict::Will(what),
+            Probed::Settled => Verdict::Ok,
+            Probed::Unknown(why) => Verdict::NotChecked(why),
         }
     }
 
@@ -2835,6 +3278,19 @@ impl HostExec {
             Outcome::Skipped => format!("skipped (when {})", when.as_deref().unwrap_or("")),
         };
         self.sink.line(&format!("-> {label}"));
+        // The line of the op: none for an op that did not run, and a
+        // skipped op says its guard by subject, not by op id.
+        if self.sink.face == Face::Lines && outcome != Outcome::NotRun {
+            let said = match outcome {
+                Outcome::Skipped => match self.when_words(w) {
+                    words if words.is_empty() => "skipped".to_string(),
+                    words => format!("skipped (when {words})"),
+                },
+                _ => label,
+            };
+            let (role, subject) = self.lines.words.get(&w.id).cloned().unwrap_or_default();
+            self.say_result(&role, &subject, &said);
+        }
         self.sink.event(Ev::OpResult {
             host: self.name.clone(),
             id: w.id.0,
@@ -2890,6 +3346,7 @@ impl HostExec {
     fn fail(&mut self, w: &WindowOp, desc: &str, rc: i32, tail: String) {
         self.halted = true;
         if self.verdict.is_none() {
+            self.say_stop(&role_label(w), &tail);
             self.verdict = Some(HostStatus::Failed {
                 role: roles_of(w).join(", "),
                 op_id: w.id.0,
@@ -3204,6 +3661,11 @@ impl HostExec {
                 self.sink.line(&l);
             }
         }
+        // A failure that is no op of a window (a reboot that did not
+        // happen) has no line of its own: say its tail and the stop here.
+        if let HostStatus::Failed { role, tail, .. } = &rep.status {
+            self.say_stop(role, tail);
+        }
         if let Some(info) = check {
             let name = self.name.clone();
             self.say(CheckCounts::of(&info, &rep.status).summary());
@@ -3220,6 +3682,11 @@ impl HostExec {
                         stop.reads.join(", ")
                     ));
                 }
+            }
+            // One object for each line that says an op will change, from
+            // the lines the text is made of, together and in their order.
+            for e in info.lines.iter().filter_map(|l| l.will_change(&name)) {
+                self.sink.event(e);
             }
             self.sink.event(Ev::HostCheck {
                 host: name,
@@ -3438,6 +3905,10 @@ impl Executor for HostExec {
     }
 
     async fn apply(&mut self, host: &HostInfo, window: &Window) -> Result<Applied, String> {
+        // The words of the window's ops, before a secret is resolved.
+        let said = self.note_words(window);
+        // The ops a check drops from the window unprobed, and why.
+        let mut unprobed: Vec<(NodeId, &'static str)> = Vec::new();
         let mut window = window.clone();
         let resolved = prepare::resolve_secrets(&mut window);
         for w in crate::secret::backend_warnings() {
@@ -3489,7 +3960,14 @@ impl Executor for HostExec {
                 self.sweep_stale().await;
             }
             // Prepare: nothing is sent to be applied until all of it passes.
+            let before: Vec<NodeId> = window.ops.iter().map(|o| o.id).collect();
             self.check_filter(&mut window);
+            unprobed.extend(
+                before
+                    .into_iter()
+                    .filter(|id| !window.ops.iter().any(|o| o.id == *id))
+                    .map(|id| (id, "the user does not exist yet")),
+            );
             let earlier = self.check_earlier(window.number);
             let mut prepared = prepare::prepare_window(
                 &mut self.shells,
@@ -3517,6 +3995,7 @@ impl Executor for HostExec {
             {
                 let held: Vec<NodeId> = r.no_downloader.clone();
                 window.ops.retain(|o| !held.contains(&o.id));
+                unprobed.extend(held.iter().map(|id| (*id, "no downloader yet")));
                 self.say(format!(
                     "window {}: downloads not checked: neither curl nor wget is on the host and an earlier window installs one",
                     window.number
@@ -3592,6 +4071,9 @@ impl Executor for HostExec {
                         }
                     }
                 }
+                // Before the restarts and the reload join them: here the
+                // findings are prepare's own, one probe each.
+                self.check_probed(window, &will, &said);
                 will.will_create.extend(actions);
                 if let Some(l) = self.flush_line(window, &will.will_create).await {
                     will.will_create.push(l);
@@ -3674,7 +4156,7 @@ impl Executor for HostExec {
                     self.report.will_create.push(c);
                 }
                 for w in will.will_change {
-                    self.sink.event(Ev::WillChange {
+                    self.sink.event(Ev::WillUpdate {
                         host: self.name.clone(),
                         window: w.window,
                         source: w.source.clone(),
@@ -3693,7 +4175,7 @@ impl Executor for HostExec {
         }
         if self.check.is_some() {
             self.note_check_marks(window);
-            self.check_window_end(window, file_found);
+            self.check_window_end(window, file_found, &said, &unprobed);
             return Ok(Applied::All);
         }
 
@@ -4176,6 +4658,7 @@ impl Executor for HostExec {
                 let at = marks[marks.len() - 1].0;
                 if let Err(why) = self.write_marks(&marks).await {
                     failed_seen = true;
+                    self.say_result(&role_label(&window.ops[at]), "reboot mark", "FAILED rc=-1");
                     self.fail(&window.ops[at], "reboot mark", -1, why);
                 }
                 marks.clear();
@@ -4216,6 +4699,17 @@ impl Executor for HostExec {
     }
 }
 
+/// What every host of one run is run with, beside the playbook, the sink
+/// and the check.
+#[derive(Clone)]
+struct HostRun {
+    only: Rc<[String]>,
+    reboot: (RebootPolicy, RebootWait),
+    /// The widest host name of the run: the host column of
+    /// [`Face::Lines`].
+    host_w: usize,
+}
+
 /// Run one host to completion.
 async fn run_one<V: 'static>(
     pb_name: &'static str,
@@ -4223,9 +4717,13 @@ async fn run_one<V: 'static>(
     spec: HostSpec<V>,
     sink: Rc<Sink>,
     check: Option<CheckOpts>,
-    only: Rc<[String]>,
-    reboot: (RebootPolicy, RebootWait),
+    with: HostRun,
 ) -> HostReport {
+    let HostRun {
+        only,
+        reboot,
+        host_w,
+    } = with;
     let name = spec.name.clone();
     sink.event(Ev::HostOpen { host: name.clone() });
     let blocked = |why: String| {
@@ -4281,6 +4779,7 @@ async fn run_one<V: 'static>(
         fetched_sums: BTreeSet::new(),
     };
     let mut exec = HostExec::new(&name, shells, sink.clone(), check);
+    exec.lines.host_w = host_w;
     exec.set_reboot(reboot.0, reboot.1, pb_name);
     let mut engine = Engine::new(exec);
     let res = engine.run_host(&pb, host).await;
@@ -4358,33 +4857,37 @@ pub fn run_with<V: 'static>(
     let names: Vec<String> = hosts.iter().map(|h| h.name.clone()).collect();
     let (pb_name, pb_run) = (playbook.name, playbook.run);
     let local = tokio::task::LocalSet::new();
-    let only: Rc<[String]> = controls.only.into();
-    let reboot = (controls.reboot, controls.reboot_wait);
+    let host_w = names.iter().map(|n| n.chars().count()).max().unwrap_or(0);
+    let with = HostRun {
+        only: controls.only.into(),
+        reboot: (controls.reboot, controls.reboot_wait),
+        host_w,
+    };
     let limiter = Rc::new(Limiter::new(controls.serial, controls.max_fail));
     let reports = rt.block_on(local.run_until(async {
         let tasks: Vec<_> = hosts
             .into_iter()
             .map(|h| {
                 let name = h.name.clone();
-                let run = run_one(
-                    pb_name,
-                    pb_run,
-                    h,
-                    sink.clone(),
-                    check,
-                    only.clone(),
-                    reboot,
-                );
+                let run = run_one(pb_name, pb_run, h, sink.clone(), check, with.clone());
                 tokio::task::spawn_local(gated(limiter.clone(), sink.clone(), name, check, run))
             })
             .collect();
         let mut out = Vec::new();
         for (t, name) in tasks.into_iter().zip(&names) {
-            out.push(t.await.unwrap_or_else(|e| {
+            let rep = t.await.unwrap_or_else(|e| {
                 let mut r = HostReport::new(name);
                 r.status = HostStatus::Error(format!("host task panicked: {e}"));
                 r
-            }));
+            });
+            // The lines of a check, a host at a time in the order given:
+            // which host answers first does not change the text.
+            if check.is_some() && sink.face == Face::Lines {
+                for l in rep.check_lines(host_w) {
+                    sink.lines(&l);
+                }
+            }
+            out.push(rep);
         }
         out
     }));

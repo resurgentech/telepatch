@@ -623,11 +623,149 @@ pub struct CheckInfo {
     pub ok_ops: usize,
     pub coverage: Vec<Coverage>,
     pub stopped: Option<CheckStop>,
+    /// One line for each op after the merges that the check reached, in
+    /// the order the run would send them: what
+    /// [`Face::Lines`](crate::executor::Face::Lines) prints, as data.
+    pub lines: Vec<CheckLine>,
 }
 
-/// What one host's `[prepare]` summary line counts, and the closing
-/// `check` event with it: trace ops that will change, trace ops found
-/// settled, and 1 when the host did not succeed.
+/// What a check says of one op after the merges: the last column of its
+/// line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// It will change, and what will happen: a probe's words where it has
+    /// them (`will create`, `will change (mode 0644 -> 0600)`, `will
+    /// enable, will start`), else `will ` and the plan's verb (`will
+    /// install`, `will run`).
+    Will(String),
+    /// A probe found it as wanted, or its guard is known to be false.
+    Ok,
+    /// The check does not know, and why: `the user does not exist yet`,
+    /// `no downloader yet`, `its own test decides at run time`, `runs
+    /// only if file /etc/x changes`.
+    NotChecked(String),
+}
+
+impl Verdict {
+    /// The words of the line: what will happen, `ok`, or `not checked: `
+    /// and the reason.
+    pub fn words(&self) -> String {
+        match self {
+            Verdict::Will(what) => what.clone(),
+            Verdict::Ok => "ok".to_string(),
+            Verdict::NotChecked(why) => format!("not checked: {why}"),
+        }
+    }
+}
+
+/// One line of a check: an op after the merges and what the check found.
+/// `role` and `subject` are the ones the plan's sentences give the op
+/// ([`crate::plan::words`]); `window` and `id` are the ones a plan and a
+/// run give it, and no text prints them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckLine {
+    pub window: usize,
+    pub id: usize,
+    pub role: String,
+    pub subject: String,
+    pub verdict: Verdict,
+    /// The unified diff of a file that will change, when the diff was asked
+    /// for. Never there for a secret file.
+    pub diff: Option<String>,
+}
+
+impl CheckLine {
+    /// The `will_change` event of this line on `host`, when it says the op
+    /// will change: its window and id, its role, its subject as `op` and
+    /// its words as `verb`. None for a line that says `ok` or `not
+    /// checked`. The text and the event are made from the same line, so a
+    /// secret is in the event as it is in the text, never its value.
+    pub fn will_change(&self, host: &str) -> Option<Event> {
+        match &self.verdict {
+            Verdict::Will(words) => Some(Event::WillChange {
+                host: host.to_string(),
+                window: self.window,
+                id: self.id,
+                role: self.role.clone(),
+                op: self.subject.clone(),
+                verb: words.clone(),
+            }),
+            Verdict::Ok | Verdict::NotChecked(_) => None,
+        }
+    }
+}
+
+/// What the last line of a check counts in
+/// [`Face::Lines`](crate::executor::Face::Lines), and the closing `check`
+/// event with it ([`Report::closing_event`]): the lines above it by
+/// verdict, and 1 when the host did not succeed. A merged op is one line,
+/// so these are not [`CheckCounts`], which count trace ops.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LineCounts {
+    pub will_change: usize,
+    pub ok: usize,
+    pub blocked: usize,
+    pub not_checked: usize,
+}
+
+impl LineCounts {
+    /// `2 will change, 14 ok`, then `, 1 blocked` and `, 3 not checked`
+    /// when they are not zero.
+    pub fn summary(&self) -> String {
+        let mut s = format!("{} will change, {} ok", self.will_change, self.ok);
+        if self.blocked > 0 {
+            let _ = write!(s, ", {} blocked", self.blocked);
+        }
+        if self.not_checked > 0 {
+            let _ = write!(s, ", {} not checked", self.not_checked);
+        }
+        s
+    }
+}
+
+/// An op by the words the plan's sentences give it ([`crate::plan::words`]),
+/// for the lines of a run and its closing block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpWords {
+    pub id: usize,
+    pub role: String,
+    pub subject: String,
+}
+
+/// One line of a check or of a run: the host, the role, the subject and
+/// what is said of the op (a check's verdict, a run's result), in columns.
+/// The host is padded to `hosts` characters and followed by two spaces;
+/// the role and the subject are padded to `roles` and `subjects` and each
+/// followed by the three spaces the plan's sentences have between columns.
+/// A cell longer than its width is followed by its gap alone.
+pub fn op_line(
+    host: &str,
+    hosts: usize,
+    role: &str,
+    roles: usize,
+    subject: &str,
+    subjects: usize,
+    said: &str,
+) -> String {
+    let gap = crate::plan::GAP;
+    format!("{host:<hosts$}  {role:<roles$}{gap}{subject:<subjects$}{gap}{said}")
+}
+
+/// An allowance as the closing block of the lines says it: the policy and
+/// the reason, and for a member of a merged op the site of its builder
+/// call. No op id is in it.
+fn allowance_words(a: &crate::policy::Allowance) -> String {
+    match a.member.and_then(|m| m.site) {
+        Some(site) => format!("allowed {}: {} (at {site})", a.policy, a.reason),
+        None => format!("allowed {}: {}", a.policy, a.reason),
+    }
+}
+
+/// What one host's `[prepare]` summary line counts in the stream
+/// ([`Face::Text`](crate::executor::Face::Text)), and its `host_check`
+/// event with it: trace ops that will change, trace ops found settled, and
+/// 1 when the host did not succeed. The closing `check` event has the
+/// numbers of [`LineCounts`] instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CheckCounts {
     pub will_change: usize,
@@ -714,6 +852,9 @@ pub struct HostReport {
     pub reboot_cause: Option<RebootCause>,
     /// Each reboot the run did, in order.
     pub reboots: Vec<crate::executor::RebootRecord>,
+    /// Every op the host's windows held, each once, by the words the plan's
+    /// sentences give it: what a line of a run names an op by.
+    pub op_words: Vec<OpWords>,
 }
 
 impl HostReport {
@@ -741,6 +882,7 @@ impl HostReport {
             reboot_pending: Vec::new(),
             reboot_cause: None,
             reboots: Vec::new(),
+            op_words: Vec::new(),
         }
     }
 
@@ -763,12 +905,55 @@ impl HostReport {
         }
     }
 
-    /// The check's counts of this host. A host with no check (one whose
-    /// task ended before it made one) counts no ops, and is blocked as any
-    /// host that did not succeed.
+    /// The counts of this host's `[prepare]` summary line in the stream. A
+    /// host with no check (one whose task ended before it made one) counts
+    /// no ops, and is blocked as any host that did not succeed.
     pub fn check_counts(&self) -> CheckCounts {
         let none = CheckInfo::default();
         CheckCounts::of(self.check.as_ref().unwrap_or(&none), &self.status)
+    }
+
+    /// What the last line of this host's check counts in
+    /// [`Face::Lines`](crate::executor::Face::Lines): its lines by verdict,
+    /// and blocked as [`HostReport::check_counts`] has it.
+    pub fn line_counts(&self) -> LineCounts {
+        let lines = self.check.as_ref().map_or(&[][..], |c| &c.lines);
+        let count = |f: fn(&Verdict) -> bool| lines.iter().filter(|l| f(&l.verdict)).count();
+        LineCounts {
+            will_change: count(|v| matches!(v, Verdict::Will(_))),
+            ok: count(|v| matches!(v, Verdict::Ok)),
+            blocked: usize::from(!self.status.is_success()),
+            not_checked: count(|v| matches!(v, Verdict::NotChecked(_))),
+        }
+    }
+
+    /// The lines of this host's check as text, in order: one
+    /// [`op_line`] per op with its verdict, the host padded to `hosts`
+    /// characters, the role and the subject to the widest of this host's
+    /// within the caps of the plan's sentences
+    /// ([`crate::plan::ROLE_CAP`], [`crate::plan::SUBJECT_CAP`]). A file's
+    /// diff follows its line, each line of it as `<host> | ...`.
+    pub fn check_lines(&self, hosts: usize) -> Vec<String> {
+        use crate::plan::{ROLE_CAP, SUBJECT_CAP, column_width};
+        let lines = self.check.as_ref().map_or(&[][..], |c| &c.lines);
+        let roles = column_width(lines.iter().map(|l| l.role.as_str()), ROLE_CAP);
+        let subjects = column_width(lines.iter().map(|l| l.subject.as_str()), SUBJECT_CAP);
+        let mut out = Vec::new();
+        for l in lines {
+            out.push(op_line(
+                &self.name,
+                hosts,
+                &l.role,
+                roles,
+                &l.subject,
+                subjects,
+                &l.verdict.words(),
+            ));
+            for d in l.diff.iter().flat_map(|d| d.lines()) {
+                out.push(format!("{} | {d}", self.name));
+            }
+        }
+        out
     }
 
     /// The detail `host_status` carries: what failed or blocked, whole;
@@ -834,7 +1019,9 @@ impl Report {
     }
 
     /// The event that ends the log: `check` for a check, else `run`, its
-    /// `exit` [`Report::exit_code`].
+    /// `exit` [`Report::exit_code`]. A check's numbers are each host's
+    /// [`HostReport::line_counts`], the ones [`Report::closing`] prints, and
+    /// their sums.
     pub fn closing_event(&self, check: bool) -> Event {
         let exit = self.exit_code();
         if check {
@@ -842,13 +1029,14 @@ impl Report {
                 .hosts
                 .iter()
                 .map(|h| {
-                    let c = h.check_counts();
+                    let c = h.line_counts();
                     CheckHost {
                         name: h.name.clone(),
                         status: h.status.state(),
                         will_change: c.will_change,
                         ok: c.ok,
                         blocked: c.blocked,
+                        not_checked: c.not_checked,
                         detail: h.status_detail(),
                     }
                 })
@@ -858,6 +1046,7 @@ impl Report {
                 will_change: hosts.iter().map(|h| h.will_change).sum(),
                 ok: hosts.iter().map(|h| h.ok).sum(),
                 blocked: hosts.iter().map(|h| h.blocked).sum(),
+                not_checked: hosts.iter().map(|h| h.not_checked).sum(),
                 hosts,
             }
         } else {
@@ -891,6 +1080,15 @@ impl Report {
     /// What a `--check` adds to the lines it streamed: per host what
     /// blocked it, and where it stopped (the last line of that host).
     fn render_check(&self) -> String {
+        self.check_end(false)
+    }
+
+    /// [`Report::render_check`]; with `barrier`, a stop at a reboot barrier
+    /// is preceded by what the stream says of it, which
+    /// [`Face::Lines`](crate::executor::Face::Lines) does not print: what
+    /// may mark the host and what is marked on it
+    /// ([`CheckStop::reboot_line`]).
+    fn check_end(&self, barrier: bool) -> String {
         let mut out = String::new();
         for h in &self.hosts {
             match &h.status {
@@ -909,6 +1107,9 @@ impl Report {
                 _ => {}
             }
             if let Some(stop) = h.check.as_ref().and_then(|c| c.stopped.as_ref()) {
+                if barrier && stop.reboot {
+                    let _ = writeln!(out, "{}: {}", h.name, stop.reboot_line());
+                }
                 let _ = writeln!(out, "{}: {}", h.name, stop.line());
             }
             if !h.not_selected.is_empty() {
@@ -974,6 +1175,120 @@ impl Report {
             );
             let _ = writeln!(out, "{}", row.trim_end());
         }
+        out
+    }
+
+    /// What ends the output of [`Face::Lines`](crate::executor::Face::Lines),
+    /// in place of [`Report::render`]; the caller prints a blank line before
+    /// it, as before `render`.
+    ///
+    /// A check: one line per host, `[prepare] N will change, K ok`, with
+    /// `, B blocked` and `, U not checked` when they are not zero
+    /// ([`LineCounts`]: N, K and U count the host's lines); with several
+    /// hosts each begins with its host. Then what a check's `render` says:
+    /// what blocked a host, an error, where the check stopped, `--only`;
+    /// and before a stop at a reboot barrier what the stream says of it.
+    ///
+    /// A run: the status table, then only what the lines did not say and
+    /// prepare did not find: every allowance, the `sh!` warnings, and per
+    /// host what blocked it, a reboot the run did not do, the reboots it
+    /// did, the skipped roles and `--only`. A failed op is not said again:
+    /// its line, its tail and the table's detail have it. Nothing prepare
+    /// found is repeated: no package to install, no file to create, no
+    /// fetch, no split and no daemon reload.
+    pub fn closing(&self) -> String {
+        if self.is_check() {
+            let mut out = String::new();
+            let several = self.hosts.len() > 1;
+            for h in &self.hosts {
+                if several {
+                    let _ = write!(out, "{} ", h.name);
+                }
+                let _ = writeln!(out, "[prepare] {}", h.line_counts().summary());
+            }
+            out.push_str(&self.check_end(true));
+            return out;
+        }
+        let mut out = self.table();
+        for h in &self.hosts {
+            let mut notes: Vec<String> = Vec::new();
+            for o in &h.ops {
+                let subject = h
+                    .op_words
+                    .iter()
+                    .find(|w| w.id == o.id)
+                    .map_or(o.desc.as_str(), |w| w.subject.as_str());
+                for a in &o.allowed {
+                    notes.push(format!("{}: {subject}: {}", h.name, allowance_words(a)));
+                }
+            }
+            for s in &h.sh_sites {
+                notes.push(format!("{}: {}", h.name, crate::plan::sh_warning(s)));
+            }
+            if !notes.is_empty() {
+                out.push('\n');
+                for n in notes {
+                    let _ = writeln!(out, "{n}");
+                }
+            }
+        }
+        for h in &self.hosts {
+            let mut ends: Vec<String> = Vec::new();
+            // A block of several lines stands apart from the lines before it.
+            let block = |ends: &mut Vec<String>, lines: Vec<String>| {
+                if !ends.is_empty() {
+                    ends.push(String::new());
+                }
+                ends.extend(lines);
+            };
+            match &h.status {
+                HostStatus::Blocked(why) => ends.push(format!("{}: blocked: {why}", h.name)),
+                HostStatus::Error(why) => ends.push(format!("{}: error: {why}", h.name)),
+                HostStatus::NotStarted(why) => {
+                    ends.push(format!("{}: not started: {why}", h.name));
+                }
+                HostStatus::RebootPending(stop) => block(&mut ends, stop.lines(&h.name)),
+                HostStatus::Failed { .. } | HostStatus::Ok | HostStatus::Changed => {}
+            }
+            if !h.reboot_pending.is_empty() {
+                block(
+                    &mut ends,
+                    reboot_end_lines(&h.name, &h.reboot_pending, h.reboot_cause, true),
+                );
+            }
+            for r in &h.reboots {
+                ends.push(format!(
+                    "{}: rebooted once, down {}s ({})",
+                    h.name,
+                    r.down_secs,
+                    r.pending.join(", ")
+                ));
+            }
+            if !h.skipped_roles.is_empty() {
+                ends.push(format!(
+                    "{}: skipped roles: {}",
+                    h.name,
+                    h.skipped_roles.join(", ")
+                ));
+            }
+            if !h.not_selected.is_empty() {
+                ends.push(format!(
+                    "{}: skipped by --only: {}",
+                    h.name,
+                    h.not_selected.join(", ")
+                ));
+            }
+            for r in h.only_untraced.iter().flatten() {
+                ends.push(format!("{}: --only {r}: not traced on this host", h.name));
+            }
+            if !ends.is_empty() {
+                out.push('\n');
+                for l in ends {
+                    let _ = writeln!(out, "{l}");
+                }
+            }
+        }
+        out.push_str(&self.only_warning());
         out
     }
 

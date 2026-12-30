@@ -1,0 +1,18 @@
+---
+source: crates/telepatch/tests/run_lines.rs
+expression: text
+---
+web1       greeting   file $WORK_DIR_OF_THIS_TEST/motd                  ok
+web1       greeting   file $WORK_DIR_OF_THIS_TEST/hosts.allow           changed
+web1       proxy      file $WORK_DIR_OF_THIS_TEST/site.conf             changed
+web1       proxy      file $WORK_DIR_OF_THIS_TEST/token.conf (secret)   changed
+web1       proxy      svc nginx.service                                 changed
+db-east-2  greeting   file $WORK_DIR_OF_THIS_TEST/motd                  changed
+db-east-2  greeting   file $WORK_DIR_OF_THIS_TEST/hosts.allow           changed
+db-east-2  proxy      file $WORK_DIR_OF_THIS_TEST/site.conf             changed
+db-east-2  proxy      file $WORK_DIR_OF_THIS_TEST/token.conf (secret)   changed
+db-east-2  proxy      svc nginx.service                                 changed
+
+HOST       STATUS    OK CHANGED FAILED NOT RUN  DETAIL
+web1       changed    1       4      0       0
+db-east-2  changed    0       5      0       0
