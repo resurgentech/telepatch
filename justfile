@@ -1,11 +1,20 @@
 # The tests of this repo that touch a real system are cases of the Rust
 # harness (crates/telepatch-harness, crates/telepatch-live): test-live,
-# os-fixtures and the prove-* recipes below. What is left here of the bash
-# harness is:
-#   - scripts/harness/ itself, which stays for the repos that call it by path;
+# os-fixtures and the prove-* recipes below. A site's comparisons of Ansible
+# with its port on fresh machines are cases of that harness too (its
+# case-file runner, harness-compare): the bash runner that made them is gone.
+# What is left of the bash harness is the rest of scripts/harness/: the VM
+# runner test-vm.sh, the libraries under lib/, the capture script
+# image-state.sh and the self-test. Who still calls it:
+#   - a site repo, by path: test-vm.sh for its VM cases, the Docker check
+#     under lib/ at the head of its Docker tests, and lib/compare.sh with
+#     image-state.sh for its container comparison;
 #   - `just harness-selftest`, its own self-test;
 #   - `just compare-proof`, which holds its comparison (lib/compare.sh) to
-#     the Rust one.
+#     the Rust one;
+#   - two tests of this repo: crates/tp/tests/compare_bash.rs starts
+#     lib/compare.sh on saved captures, and crates/tp/tests/capture.rs holds
+#     image-state.sh equal to the copy tp carries.
 # No other recipe starts a script of it.
 #
 # Local settings (TP_SANDBOX_REPOS, TP_PRIVATE_WORDS) come from .env

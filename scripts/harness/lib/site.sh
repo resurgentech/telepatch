@@ -7,20 +7,16 @@
 #
 #   TP_SITE_DIR       the site repo's directory (required)
 #   TP_SITE_BIN       the site's binary, relative to the site dir or absolute
-#                     (test-vm.sh, test-vm-oracle.sh)
+#                     (test-vm.sh)
 #   TP_MACHINES       the machine provider, a bash file that provides fresh
 #                     machines (absolute, or relative to TP_SITE_DIR); the
 #                     contract is at the top of lib/machine.sh (required by
-#                     test-vm.sh, test-vm-oracle.sh and a site's docker endpoint runner)
+#                     test-vm.sh and a site's docker endpoint runner)
 #   TP_BUILD_DIR      where outputs go (default <site dir>/build)
 #   TP_VM_CASES       test-vm.sh's case table
 #   TP_VM_CHECKS      test-vm.sh's checks file (optional)
-#   TP_ORACLE_CASES   test-vm-oracle.sh's case table
-#   TP_ORACLE_CHECKS  test-vm-oracle.sh's checks file (optional)
-#   TP_INTENDED_DIR   the intended-differences files <case>.txt (optional)
-#   TP_ORACLE_SOURCE  a file with a `commit: <sha>` line, the default Ansible
-#                     commit of test-vm-oracle.sh (default <site dir>/conversion/SOURCE)
-#   TP_ANSIBLE_REPO   the Ansible checkout test-vm-oracle.sh reads (default <site dir>/../ansible)
+#   TP_INTENDED_DIR   the intended-differences files <case>.txt, which
+#                     lib/compare.sh's intended_for looks in (optional)
 #   TP_GUARD_TARGETS  docker-guard.sh --self-test: a file of recipes and scripts
 #                     that must refuse to run outside the docker VM (optional)
 #
