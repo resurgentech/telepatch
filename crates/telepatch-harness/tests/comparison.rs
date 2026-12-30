@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use support::{
     CHILD_DIR, ChildTest, ansible_stub, calls, capture_ssh, machine_provider, site_run_log,
-    site_stub, write_log,
+    site_stub, stub, write_log,
 };
 use telepatch_harness::{Ansible, Case, Comparison, Providers, Site, run_with};
 use tp::matching::{MatchReport, MatchRequest, answer};
@@ -58,9 +58,29 @@ fn comparison(d: &Path, differences: Option<PathBuf>) -> Comparison {
 
 /// Runs the case through the runner in `d`; its output and exit code.
 fn run_case(d: &Path, c: Comparison) -> (u8, String) {
+    run_case_with(d, c, Seed::Never)
+}
+
+/// How a test's case starts its comparison.
+enum Seed {
+    /// `Comparison::run`, which takes no pre-seed.
+    Never,
+    /// `Comparison::run_with_pre_seed`, given none.
+    None,
+    /// `Comparison::run_with_pre_seed`, given the script at this path.
+    Script(PathBuf),
+}
+
+/// Runs the case through the runner in `d`, started as `seed` says; its
+/// output and exit code.
+fn run_case_with(d: &Path, c: Comparison, seed: Seed) -> (u8, String) {
     let verdict = d.join("verdict");
     let cases = [Case::new(CASE, move |cx| {
-        let r = c.run(cx)?;
+        let r = match &seed {
+            Seed::Never => c.run(cx)?,
+            Seed::None => c.run_with_pre_seed(cx, None)?,
+            Seed::Script(p) => c.run_with_pre_seed(cx, Some(p))?,
+        };
         let line = format!(
             "{:?} {} {}",
             r.report.verdict, r.ansible_changed, r.site_changed
@@ -94,7 +114,16 @@ fn child_runs_a_comparison() {
     };
     let differences = d.join("differences.json");
     let differences = differences.is_file().then_some(differences);
-    let (code, out) = run_case(&d, comparison(&d, differences));
+    // a test asks for a pre-seed by leaving the script in the directory, and
+    // for the entry point that takes one, given none, by leaving `no-pre-seed`
+    let seed = if d.join(PRE_SEED_FILE).is_file() {
+        Seed::Script(d.join(PRE_SEED_FILE))
+    } else if d.join("no-pre-seed").is_file() {
+        Seed::None
+    } else {
+        Seed::Never
+    };
+    let (code, out) = run_case_with(&d, comparison(&d, differences), seed);
     std::fs::write(d.join("runner.out"), out).unwrap();
     std::fs::write(d.join("runner.code"), code.to_string()).unwrap();
 }
@@ -457,4 +486,255 @@ fn a_missing_input_fails_the_case_before_any_machine() {
         "{out}"
     );
     assert!(calls(&p.join("provider")).is_empty());
+}
+
+/// The pre-seed script's name in a test's directory.
+const PRE_SEED_FILE: &str = "pre-seed.sh";
+
+/// The pre-seed script of these tests. No test runs it: the stub `ssh` keeps
+/// what it was sent.
+const PRE_SEED: &str =
+    "#!/bin/sh\n# what the roles expect to find on a machine\nmkdir -p /etc/example\n";
+
+/// The `ssh` call of a pre-seed: a root shell that reads the script on stdin,
+/// with no argument after `--`.
+const PRE_SEED_CALL: &str = "[-T][-o][IdentitiesOnly=yes][bot@192.0.2.10][sudo -n sh -s --]";
+
+/// What the stub `ssh` prints for a pre-seed, stdout and then stderr.
+const PRE_SEED_PRINTED: &str = "seeded out\nseeded err\n";
+
+/// The `ssh` of a comparison with a pre-seed, at `<dir>/ssh` in place of
+/// [`capture_ssh`]'s. It answers the two capture calls as that one does. A
+/// call whose remote command is `sudo -n sh -s --` and nothing more is the
+/// pre-seed: it appends `pre-seed` to `<dir>/order`, keeps its stdin as
+/// `<dir>/pre-seed.got<N>` on the Nth machine the stub provider brought up,
+/// prints one line on stdout and one on stderr, and exits 3 when
+/// `<dir>/pre-seed.fails<N>` is there.
+fn seeding_ssh(dir: &Path, provider: &Path) -> PathBuf {
+    let d = dir.display();
+    let p = provider.display();
+    let body = format!(
+        r#"d='{d}'
+k=$(grep -c '^\[up\]' '{p}.calls')
+last=
+for a in "$@"; do last=$a; done
+case $last in
+"sudo -n sh -s --")
+    echo "pre-seed" >> "$d/order"
+    cat > "$d/pre-seed.got$k"
+    printf 'seeded out\n'
+    printf 'seeded err\n' >&2
+    if [ -f "$d/pre-seed.fails$k" ]; then exit 3; fi ;;
+*--versions*) cat > /dev/null; echo "ssh versions" >> "$d/order"; cat "$d/versions" ;;
+*) cat > /dev/null; echo "ssh state" >> "$d/order"; cat "$d/state$k" ;;
+esac"#
+    );
+    stub(dir, "ssh", &body)
+}
+
+/// A [`bed`] whose `ssh` answers a pre-seed too, with the script in place
+/// when `script`.
+fn seeding_bed(script: bool) -> tempfile::TempDir {
+    let d = bed();
+    let p = d.path();
+    seeding_ssh(p, &p.join("provider"));
+    if script {
+        std::fs::write(p.join(PRE_SEED_FILE), PRE_SEED).unwrap();
+    }
+    d
+}
+
+/// The file of the case's directory that keeps what the pre-seed printed on
+/// `side`'s machine.
+fn pre_seed_log(d: &Path, side: &str) -> PathBuf {
+    case_dir(d).join(format!("{side}.pre-seed.log"))
+}
+
+/// The order of the calls of a whole comparison that has a pre-seed.
+const WHOLE_SEEDED: &[&str] = &[
+    "check",
+    "up",
+    "pre-seed",
+    "ansible",
+    "ansible",
+    "ssh state",
+    "ssh versions",
+    "down",
+    "up",
+    "pre-seed",
+    "site",
+    "site",
+    "ssh state",
+    "ssh versions",
+    "down",
+];
+
+#[test]
+fn a_pre_seed_runs_as_root_on_each_machine_after_up_and_before_that_sides_first_run() {
+    let d = seeding_bed(true);
+    let p = d.path();
+    let r = compare_in_child(p);
+    assert_eq!(r.code, 0, "{}", r.out);
+    assert_eq!(r.order, strings(WHOLE_SEEDED), "{}", r.out);
+    assert_eq!(
+        std::fs::read_to_string(p.join("verdict")).unwrap(),
+        "Same 1 2"
+    );
+    // each machine's first ssh call is the pre-seed, a root shell, and the
+    // script's own bytes are what it was sent
+    let state = "[-T][-o][IdentitiesOnly=yes][bot@192.0.2.10][sudo -n sh -s -- --users bot]";
+    let versions = "[-T][-o][IdentitiesOnly=yes][bot@192.0.2.10][sudo -n sh -s -- --versions]";
+    assert_eq!(
+        calls(&p.join("ssh")),
+        strings(&[
+            PRE_SEED_CALL,
+            state,
+            versions,
+            PRE_SEED_CALL,
+            state,
+            versions
+        ])
+    );
+    for n in 1..=2 {
+        assert_eq!(
+            std::fs::read_to_string(p.join(format!("pre-seed.got{n}"))).unwrap(),
+            PRE_SEED,
+            "what machine {n} was sent"
+        );
+    }
+    // what it printed on each machine is kept when it passes too
+    for side in ["ansible", "telepatch"] {
+        assert_eq!(
+            std::fs::read_to_string(pre_seed_log(p, side)).unwrap(),
+            PRE_SEED_PRINTED,
+            "{side}"
+        );
+    }
+}
+
+#[test]
+fn a_pre_seed_that_fails_on_ansibles_machine_fails_the_case_and_the_machine_goes_down() {
+    let d = seeding_bed(true);
+    let p = d.path();
+    std::fs::write(p.join("pre-seed.fails1"), "").unwrap();
+    let r = compare_in_child(p);
+    assert_eq!(r.code, 1, "{}", r.out);
+    // nothing ran on the machine after the pre-seed, and it was taken down
+    assert_eq!(
+        r.order,
+        strings(&["check", "up", "pre-seed", "down"]),
+        "{}",
+        r.out
+    );
+    let log = pre_seed_log(p, "ansible");
+    assert!(
+        r.out.contains(&format!(
+            "FAIL {CASE}: the pre-seed script {} failed on the ansible machine bot@192.0.2.10 \
+             (exit status: 3); what it printed is in {}\n",
+            p.join(PRE_SEED_FILE).display(),
+            log.display()
+        )),
+        "{}",
+        r.out
+    );
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), PRE_SEED_PRINTED);
+    assert!(calls(&p.join("ansible-playbook")).is_empty());
+    assert!(calls(&p.join("site")).is_empty());
+    assert!(!p.join("verdict").exists());
+}
+
+#[test]
+fn a_pre_seed_that_fails_on_the_sites_machine_fails_the_case_and_the_machine_goes_down() {
+    let d = seeding_bed(true);
+    let p = d.path();
+    std::fs::write(p.join("pre-seed.fails2"), "").unwrap();
+    let r = compare_in_child(p);
+    assert_eq!(r.code, 1, "{}", r.out);
+    assert_eq!(
+        r.order,
+        strings(&[
+            "check",
+            "up",
+            "pre-seed",
+            "ansible",
+            "ansible",
+            "ssh state",
+            "ssh versions",
+            "down",
+            "up",
+            "pre-seed",
+            "down"
+        ]),
+        "{}",
+        r.out
+    );
+    let log = pre_seed_log(p, "telepatch");
+    assert!(
+        r.out.contains(&format!(
+            "FAIL {CASE}: the pre-seed script {} failed on the telepatch machine bot@192.0.2.10 \
+             (exit status: 3); what it printed is in {}\n",
+            p.join(PRE_SEED_FILE).display(),
+            log.display()
+        )),
+        "{}",
+        r.out
+    );
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), PRE_SEED_PRINTED);
+    // the first machine's pre-seed passed, and what it printed is kept too
+    assert_eq!(
+        std::fs::read_to_string(pre_seed_log(p, "ansible")).unwrap(),
+        PRE_SEED_PRINTED
+    );
+    assert!(calls(&p.join("site")).is_empty());
+    assert!(!p.join("verdict").exists());
+}
+
+#[test]
+fn a_pre_seed_script_that_is_not_there_is_refused_before_any_machine() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    machine_provider(&p.join("provider"), &p.join("order"));
+    std::fs::create_dir_all(p.join("src")).unwrap();
+    site_stub(p);
+    let missing = p.join("no-such-pre-seed.sh");
+    let (code, out) = run_case_with(p, comparison(p, None), Seed::Script(missing.clone()));
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains(&format!(
+            "FAIL {CASE}: no pre-seed script at {}\n",
+            missing.display()
+        )),
+        "{out}"
+    );
+    // a directory is not a script either
+    let (code, out) = run_case_with(p, comparison(p, None), Seed::Script(p.join("src")));
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains(&format!(
+            "FAIL {CASE}: no pre-seed script at {}\n",
+            p.join("src").display()
+        )),
+        "{out}"
+    );
+    assert!(calls(&p.join("provider")).is_empty());
+    assert!(!p.join("order").exists());
+}
+
+#[test]
+fn a_comparison_given_no_pre_seed_makes_the_calls_of_one_that_takes_none() {
+    let d = seeding_bed(false);
+    let p = d.path();
+    std::fs::write(p.join("no-pre-seed"), "").unwrap();
+    let r = compare_in_child(p);
+    assert_eq!(r.code, 0, "{}", r.out);
+    assert_eq!(r.order, strings(WHOLE), "{}", r.out);
+    let state = "[-T][-o][IdentitiesOnly=yes][bot@192.0.2.10][sudo -n sh -s -- --users bot]";
+    let versions = "[-T][-o][IdentitiesOnly=yes][bot@192.0.2.10][sudo -n sh -s -- --versions]";
+    assert_eq!(
+        calls(&p.join("ssh")),
+        strings(&[state, versions, state, versions])
+    );
+    for side in ["ansible", "telepatch"] {
+        assert!(!pre_seed_log(p, side).exists(), "{side}");
+    }
 }

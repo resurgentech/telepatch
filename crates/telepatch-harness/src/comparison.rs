@@ -12,8 +12,15 @@
 //! `same_except_declared`. An answer that does not pass fails the case with
 //! its text face, the one `tp match` prints. The second run's changed count
 //! of each side is printed; it does not decide the case.
+//!
+//! A comparison can be given a pre-seed ([`Comparison::run_with_pre_seed`]):
+//! a script of the case's that leaves on a fresh machine what the roles
+//! expect to find there. It runs as root on each machine, through
+//! [`Machine::run_script`], after the machine is up and before that side's
+//! first run. What it printed on each is kept in the case's directory as
+//! `<side>.pre-seed.log`, and one that exits non-zero fails the case.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tp::capture::{CaptureRequest, Side, capture};
 use tp::matching::{MatchReport, MatchRequest, answer};
@@ -59,14 +66,39 @@ pub struct Compared {
 }
 
 impl Comparison {
-    /// Runs the comparison in a case. The Ansible directory, the site binary and
-    /// the differences file must be there before any machine is brought up. A
-    /// failure at any point fails the case, and the case's context takes down
-    /// what is up.
+    /// Runs the comparison in a case, with no pre-seed. The Ansible directory,
+    /// the site binary and the differences file must be there before any
+    /// machine is brought up. A failure at any point fails the case, and the
+    /// case's context takes down what is up.
     pub fn run(&self, cx: &mut Context<'_>) -> Result<Compared, CaseError> {
+        self.run_with_pre_seed(cx, None)
+    }
+
+    /// Runs the comparison in a case as [`Comparison::run`] does, with the
+    /// script at `pre_seed`, when there is one, run first on each machine: as
+    /// root, through [`Machine::run_script`] with no argument, after the
+    /// machine is up and before that side's first run. With none, the calls
+    /// are those of [`Comparison::run`].
+    ///
+    /// The script is read once, before any machine is brought up, so both
+    /// machines get the same bytes, and a path with no file is refused then.
+    /// What the script printed on a machine, its stdout and then its stderr,
+    /// is kept as `<side>.pre-seed.log` in the case's directory, whether it
+    /// passed or not. A script that exits non-zero fails the case with an
+    /// error that names the script, the side and that file; nothing more is
+    /// run on the machine, and the case's context takes it down.
+    pub fn run_with_pre_seed(
+        &self,
+        cx: &mut Context<'_>,
+        pre_seed: Option<&Path>,
+    ) -> Result<Compared, CaseError> {
         self.preflight()?;
+        let pre_seed = pre_seed.map(PreSeed::read).transpose()?;
 
         let m = cx.machine(self.memory_gib, self.disk_gib)?;
+        if let Some(p) = &pre_seed {
+            p.run(cx, &m, Side::Ansible)?;
+        }
         self.ansible.run(cx, &m)?;
         let ansible_changed = self.ansible.run(cx, &m)?.changed();
         cx.say(&format!("the second Ansible run changed {ansible_changed}"));
@@ -74,6 +106,9 @@ impl Comparison {
         cx.release(m)?;
 
         let m = cx.machine(self.memory_gib, self.disk_gib)?;
+        if let Some(p) = &pre_seed {
+            p.run(cx, &m, Side::Telepatch)?;
+        }
         self.site_run(cx, &m)?;
         let site_changed = self.site_run(cx, &m)?.changed();
         cx.say(&format!("the second site run changed {site_changed}"));
@@ -163,6 +198,57 @@ impl Comparison {
             )
             .into()
         })
+    }
+}
+
+/// A comparison's pre-seed: where the script is, for an error to name, and
+/// its bytes as they were before any machine was up.
+struct PreSeed<'a> {
+    path: &'a Path,
+    script: Vec<u8>,
+}
+
+impl<'a> PreSeed<'a> {
+    /// Reads the script, and refuses a path with no file at it.
+    fn read(path: &'a Path) -> Result<Self, CaseError> {
+        if !path.is_file() {
+            return Err(format!("no pre-seed script at {}", path.display()).into());
+        }
+        let script = std::fs::read(path)
+            .map_err(|e| format!("cannot read the pre-seed script {}: {e}", path.display()))?;
+        Ok(PreSeed { path, script })
+    }
+
+    /// Runs the script as root on `m`, the machine of `side`, keeps what it
+    /// printed in the case's directory, and fails when it exited non-zero.
+    fn run(&self, cx: &Context<'_>, m: &Machine, side: Side) -> Result<(), CaseError> {
+        let out = m.run_script(&self.script, &[]).map_err(|e| {
+            format!(
+                "the pre-seed script {} did not run on the {side} machine: {e}",
+                self.path.display()
+            )
+        })?;
+        let log = cx.dir().join(format!("{side}.pre-seed.log"));
+        let mut printed = out.stdout;
+        printed.extend_from_slice(&out.stderr);
+        std::fs::write(&log, printed).map_err(|e| {
+            format!(
+                "cannot keep what the pre-seed script {} printed on the {side} machine in {}: {e}",
+                self.path.display(),
+                log.display()
+            )
+        })?;
+        if !out.status.success() {
+            return Err(format!(
+                "the pre-seed script {} failed on the {side} machine {} ({}); what it printed is in {}",
+                self.path.display(),
+                m.dest(),
+                out.status,
+                log.display()
+            )
+            .into());
+        }
+        Ok(())
     }
 }
 
