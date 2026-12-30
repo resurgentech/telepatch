@@ -2,13 +2,13 @@
 //! Regenerate with `just import-regen`, then resolve the `TODO(port)` lines.
 
 use telepatch::facts::os::Distro;
-use telepatch::{Host, TraceError, role, sh};
+use telepatch::{Host, role, sh};
 
 use crate::flags::*;
 use crate::vars::RustBuildVars;
 
 #[role]
-pub async fn rust_build<V>(h: &Host<V>, vars: &RustBuildVars) -> Result<(), TraceError> {
+pub fn rust_build(h: &Host, vars: &RustBuildVars) {
     // roles/rust_build/tasks/main.yml:4 include debian.yml
     if debian_based(&h.os) {
         // roles/rust_build/tasks/debian.yml:2 Debian rust build Dependancies
@@ -313,5 +313,4 @@ pub async fn rust_build<V>(h: &Host<V>, vars: &RustBuildVars) -> Result<(), Trac
             sh!(s, ". ~/.cargo/env && rustup target add x86_64-unknown-linux-musl");
         }
     }
-    Ok(())
 }

@@ -2,12 +2,12 @@
 //! Regenerate with `just import-regen`, then resolve the `TODO(port)` lines.
 
 use telepatch::facts::os::Distro;
-use telepatch::{Host, TraceError, role, sh};
+use telepatch::{Host, role, sh};
 
 use crate::flags::*;
 
 #[role]
-pub async fn dev_common<V>(h: &Host<V>) -> Result<(), TraceError> {
+pub fn dev_common(h: &Host) {
     // roles/dev_common/tasks/main.yml:4 include debian.yml
     if debian_based(&h.os) {
         // roles/dev_common/tasks/debian.yml:2 Debian Install python
@@ -175,5 +175,4 @@ pub async fn dev_common<V>(h: &Host<V>) -> Result<(), TraceError> {
     // roles/dev_common/tasks/main.yml:34 Installing uv for python
     // subshell keeps `pipefail` out of the persistent shell
     sh!(h, "(set -o pipefail && curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh)");
-    Ok(())
 }

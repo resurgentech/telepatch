@@ -90,15 +90,13 @@ fn checked_in_emitted_code_is_current() {
     }
 }
 
-/// A role takes its vars as an argument: generic over the site's
-/// `V`, with a `<Role>Vars` argument only when the body reads vars.
+/// A role is emitted in the short form: a plain `fn` whose host is a bare
+/// `&Host`, with a `<Role>Vars` argument only when the body reads vars.
 #[test]
 fn role_signature_takes_vars_as_an_argument() {
     let demo_code = demo().file("demo.rs").unwrap().to_string();
     assert!(
-        demo_code.contains(
-            "pub async fn demo<V>(h: &Host<V>, vars: &DemoVars) -> Result<(), TraceError> {"
-        ),
+        demo_code.contains("#[role]\npub fn demo(h: &Host, vars: &DemoVars) {\n"),
         "{demo_code}"
     );
     assert!(
@@ -109,10 +107,39 @@ fn role_signature_takes_vars_as_an_argument() {
     assert!(!demo_code.contains("h.vars"), "{demo_code}");
     let dc = corpus().file("dev_common.rs").unwrap().to_string();
     assert!(
-        dc.contains("pub async fn dev_common<V>(h: &Host<V>) -> Result<(), TraceError> {"),
+        dc.contains("#[role]\npub fn dev_common(h: &Host) {\n"),
         "{dc}"
     );
     assert!(!dc.contains("crate::vars"), "{dc}");
+}
+
+/// An emitted role names no future and no result: no `async`, no return
+/// type, no `TraceError` and no closing `Ok(())`. Its body ends where its
+/// last statement does.
+#[test]
+fn an_emitted_role_has_no_async_no_result_type_and_no_closing_ok() {
+    for out in [demo(), corpus()] {
+        let mut roles = 0;
+        for (name, text) in &out.files {
+            if name == "lib.rs" || name == "flags.rs" {
+                continue;
+            }
+            roles += 1;
+            for gone in ["async fn", "-> Result", "TraceError", "<V>"] {
+                assert!(!text.contains(gone), "{name} holds {gone:?}:\n{text}");
+            }
+            assert!(
+                !text.lines().any(|l| l.trim() == "Ok(())"),
+                "{name} closes with Ok(()):\n{text}"
+            );
+            assert!(
+                text.contains("use telepatch::{Host, role, sh};\n"),
+                "{name}:\n{text}"
+            );
+            assert!(text.ends_with("}\n"), "{name}:\n{text}");
+        }
+        assert!(roles >= 1, "no role file emitted");
+    }
 }
 
 #[test]
@@ -229,6 +256,9 @@ fn cli_report_and_out_dir() {
         .assert()
         .success();
     let written = std::fs::read_to_string(tmp.join("src_repos.rs")).unwrap();
-    assert!(written.contains("pub async fn src_repos"));
+    assert!(
+        written.contains("#[role]\npub fn src_repos(h: &Host) {\n"),
+        "{written}"
+    );
     std::fs::remove_dir_all(&tmp).unwrap();
 }

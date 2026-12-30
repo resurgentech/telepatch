@@ -93,7 +93,7 @@ installer; telepatch probes once, finds nothing to do, and returns.
 use serde::Deserialize;
 use std::process::ExitCode;
 use telepatch::facts::os::Family;
-use telepatch::{Host, Playbook, PlaybookFuture, TraceError, role};
+use telepatch::{Host, Playbook, TraceError, playbook, role};
 
 #[derive(Deserialize, Default)]
 struct Vars {
@@ -102,7 +102,7 @@ struct Vars {
 }
 
 #[role]
-async fn rust_build(h: &Host<Vars>) -> Result<(), TraceError> {
+fn rust_build(h: &Host<Vars>) -> Result<(), TraceError> {
     match h.os.family {
         Family::Debian => h.pkg(["g++", "libssl-dev", "pkg-config", "clang", "musl-tools"]),
         Family::RedHat => h.pkg(["gcc-c++", "openssl-devel", "pkgconf-pkg-config", "clang"]),
@@ -122,18 +122,23 @@ async fn rust_build(h: &Host<Vars>) -> Result<(), TraceError> {
     Ok(())
 }
 
-fn entry(h: Host<Vars>) -> PlaybookFuture {
-    Box::pin(async move { rust_build(&h).await })
+#[playbook]
+fn site(h: &Host<Vars>) -> Result<(), TraceError> {
+    rust_build(h).await
 }
 
 fn main() -> ExitCode {
-    telepatch::cli::main(&[Playbook::new("rust_build", entry)]).run()
+    telepatch::cli::main(&[Playbook::new("rust_build", site)]).run()
 }
 ```
 
-That is a complete playbook binary. Nothing in the role runs when it is
-called: `h.pkg` and `s.pkg(..).cargo()` append nodes to the host's trace
-and return handles. Packages have a *source* (the distro manager, pip,
+That is a complete playbook binary. `#[role]` and `#[playbook]` make the
+two functions async, which is why the playbook awaits the role under a plain
+`fn`. This role returns an error on a distro it does not know, so it writes
+its `Result`; a role that cannot fail writes no return type and no closing
+`Ok(())`. Nothing in the role runs when it is called: `h.pkg` and
+`s.pkg(..).cargo()` append nodes to the host's trace and return handles.
+Packages have a *source* (the distro manager, pip,
 cargo, rustup, or a vendor install script) and a *wanted* state (present,
 pinned to a version, or latest), and every source knows how to probe, install
 and update, so an installer is never a bare shell line with a `creates`
@@ -468,7 +473,7 @@ libvirt example does. A run's files are under `target/harness/`.
 ```
 crates/telepatch           the engine: trace, resolver, optimizer, executor, prepare, shell pool, transports, ops, facts, cli
 crates/telepatch/examples  hello: the smallest playbook binary
-crates/telepatch-macros    sh! and #[role]
+crates/telepatch-macros    sh!, cmd!, #[role] and #[playbook]
 crates/telepatch-harness   the test harness: tests that get a machine or Docker from a provider
 crates/telepatch-live      the live runner: the engine's tests that need a real Docker daemon or a machine
 crates/tp                  tp: plan, run, list, cache and build for the site you are in; classify, import, check-understanding, capture, compare, match

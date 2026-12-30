@@ -254,14 +254,14 @@ pub fn emit_role(role: &str, fn_name: &str, tasks: &[&Task]) -> (String, RoleRep
         "//! `{role}`: imported by `tp import`. Generated; do not edit.\n\
          //! Regenerate with `just import-regen`, then resolve the `TODO(port)` lines.\n\n\
          use telepatch::facts::os::Distro;\n\
-         use telepatch::{{Host, TraceError, role, sh}};\n\n\
+         use telepatch::{{Host, role, sh}};\n\n\
          use crate::flags::*;\n\
          {vars_use}\n\
          #[role]\n\
-         pub async fn {fn_name}<V>(h: &Host<V>{vars_arg}) -> Result<(), TraceError> {{\n"
+         pub fn {fn_name}(h: &Host{vars_arg}) {{\n"
     );
     text.push_str(&em.out);
-    text.push_str("    Ok(())\n}\n");
+    text.push_str("}\n");
     // A task file included twice is emitted twice; count and list it once.
     let mut locs: Vec<(String, bool)> = Vec::new();
     for (loc, had) in &em.marks {

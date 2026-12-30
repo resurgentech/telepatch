@@ -2,13 +2,13 @@
 //! Regenerate with `just import-regen`, then resolve the `TODO(port)` lines.
 
 use telepatch::facts::os::Distro;
-use telepatch::{Host, TraceError, role, sh};
+use telepatch::{Host, role, sh};
 
 use crate::flags::*;
 use crate::vars::RustKernelVars;
 
 #[role]
-pub async fn rust_kernel<V>(h: &Host<V>, vars: &RustKernelVars) -> Result<(), TraceError> {
+pub fn rust_kernel(h: &Host, vars: &RustKernelVars) {
     // roles/rust_kernel/tasks/main.yml:6 Debian libclang for bindgen
     if debian_based(&h.os) {
         h.pkg(["libclang-dev"]);
@@ -53,5 +53,4 @@ pub async fn rust_kernel<V>(h: &Host<V>, vars: &RustKernelVars) -> Result<(), Tr
             creates = "~/.cargo/bin/bindgen",
         );
     }
-    Ok(())
 }

@@ -5,7 +5,9 @@ level at a time, in the order below. In interactive mode stop after each
 level for review; in agent-alone mode go through all of them. After any
 edit run `tp check-understanding conversion/<playbook>.md`.
 
-Run from the telepatch checkout (`tp` is `cargo run -q -p tp --`).
+`tp` is the installed command (`cargo install --locked --path crates/tp`
+in a telepatch checkout leaves it in cargo's bin directory); run it from the
+repo that holds `conversion/`.
 
 The split matters more than the order. The tool owns the facts: which
 tasks exist, where, with which module and arguments, and what can be

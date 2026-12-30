@@ -365,7 +365,7 @@ echo "__tp_${nonce} ${id} {\"rc\":${rc},\"changed\":${changed}}"</code></pre>
 <span class="k">struct</span> NginxConf { server_name: String, workers: u32 }
 
 <span class="c">#[role]</span>
-<span class="k">async fn</span> web&lt;V&gt;(h: &amp;Host&lt;V&gt;, vars: &amp;WebVars) -&gt; Result&lt;(), TraceError&gt; {
+<span class="k">fn</span> web(h: &amp;Host, vars: &amp;WebVars) {
     <span class="c">// (A) pre-existing state nothing in the playbook writes: this one syncs</span>
     <span class="k">let</span> fresh = !h.exists(<span class="w">"/etc/telepatch/.bootstrapped"</span>).<span class="k">await</span>;
     <span class="k">if</span> fresh {
@@ -380,19 +380,18 @@ echo "__tp_${nonce} ${id} {\"rc\":${rc},\"changed\":${changed}}"</code></pre>
     <span class="c">// (B) output of an op: a guard, never awaited</span>
     h.svc(<span class="w">"nginx"</span>).restart().when(conf.changed());
     h.svc(<span class="w">"nginx"</span>).enabled();
-    Ok(())
 }
 
 <span class="c">#[role]</span>
-<span class="k">async fn</span> monitoring&lt;V&gt;(h: &amp;Host&lt;V&gt;) -&gt; Result&lt;(), TraceError&gt; {
+<span class="k">fn</span> monitoring(h: &amp;Host) {
     h.pkg([<span class="w">"prometheus-node-exporter"</span>]);
     h.svc(<span class="w">"prometheus-node-exporter"</span>).enabled();
     <span class="c">// (C) answered by the postcondition of web's pkg op; no round trip</span>
     <span class="k">if</span> h.pkg_installed(<span class="w">"nginx"</span>).<span class="k">await</span>.is_some() {
         h.file(<span class="w">"/etc/prometheus/targets/nginx.yml"</span>).content(NGINX_SCRAPE);
     }
-    Ok(())
 }</code></pre>
+<p id="role-form">A role is a function marked <code>#[role]</code> whose first parameter is the host: <code>fn web(h: &amp;Host, vars: &amp;WebVars)</code>. It is written as a plain <code>fn</code> and still awaits a fact or another role, because <code>#[role]</code> makes the function async. With no return type a role returns nothing: its body may end in an expression of any type, <code>return;</code> leaves it early, and a playbook calls it <code>web(h, &amp;h.vars.web).await;</code>. A role whose own code can fail writes <code>-&gt; Result&lt;(), TraceError&gt;</code>, uses <code>?</code>, ends in <code>Ok(())</code> and is called with <code>.await?</code>. No other return type is a role. A role takes its vars as an argument, and takes none when it reads none (<a href="#d-role-vars">Vars per role</a>). <code>&amp;Host</code> written with no vars type takes the host of any site. The long form, <code>async fn web&lt;V&gt;(h: &amp;Host&lt;V&gt;, vars: &amp;WebVars) -&gt; Result&lt;(), TraceError&gt;</code> with a closing <code>Ok(())</code>, is the same role written out. Both forms compile. A playbook is a function marked <code>#[playbook]</code> that borrows the host of one site, <code>fn site(h: &amp;Host&lt;Vars&gt;)</code>, and calls its roles in order. It writes no return type, or <code>-&gt; Result&lt;(), TraceError&gt;</code> when it calls a role with <code>.await?</code>, and <code>Playbook::new("site", site)</code> takes it by name.</p>
 <p>The template is a struct the compiler checks (<a href="#d-templates">Templates</a>); the engine renders it in prepare, per host. The account is a <code>user</code> op, not a shell line.</p>
 <p>For one host, the trace and the graph the optimizer produces from it:</p>
 </section>
@@ -899,7 +898,7 @@ h.unit("systemd-networkd-wait-online.service").drop_in(
 <p class="status">Status: <strong>built</strong></p>
 <div class="eyebrow">roles</div>
 <pre><code><span class="c">// role: gpu_driver</span>
-h.pkg(&amp;vars.packages).needs_reboot();           <span class="c">// gpu_driver&lt;V&gt;(h, vars: &amp;GpuDriverVars)</span>
+h.pkg(&amp;vars.packages).needs_reboot();           <span class="c">// gpu_driver(h: &amp;Host, vars: &amp;GpuDriverVars)</span>
 
 <span class="c">// role: kernel_update</span>
 h.pkg(["linux-generic"]).latest().needs_reboot();
@@ -907,11 +906,12 @@ h.pkg(["linux-generic"]).latest().needs_reboot();
 <span class="c">// role: cuda_workloads</span>
 h.pkg(&amp;vars.packages);                          <span class="c">// no reboot knowledge</span></code></pre>
 <div class="eyebrow">playbook</div>
-<pre><code>async fn gpu_host(h: &amp;Host&lt;Vars&gt;) -&gt; Result&lt;(), TraceError&gt; {
-    gpu_driver(h, &amp;h.vars.gpu_driver).await?;
-    kernel_update(h).await?;
+<pre><code>#[playbook]
+fn gpu_host(h: &amp;Host&lt;Vars&gt;) {
+    gpu_driver(h, &amp;h.vars.gpu_driver).await;
+    kernel_update(h).await;
     h.reboot().if_pending();
-    cuda_workloads(h, &amp;h.vars.cuda).await
+    cuda_workloads(h, &amp;h.vars.cuda).await;
 }</code></pre>
 <div class="eyebrow">operator</div>
 <pre><code>$ tp-basic run gpu_host --host bot@gpu-01                  <span class="c"># a pending barrier reboots; the end reports</span>
@@ -1166,7 +1166,7 @@ struct TelegrafConf {
   organization = "{{ influx_org }}"
   bucket = "{{ influx_bucket }}"</code></pre>
 <div class="eyebrow">in the role</div>
-<pre><code><span class="c">// in the role telegraf&lt;V&gt;(h: &amp;Host&lt;V&gt;, v: &amp;TelegrafVars)</span>
+<pre><code><span class="c">// in the role telegraf(h: &amp;Host, v: &amp;TelegrafVars)</span>
 h.file("/etc/telegraf/telegraf.conf")
     .content(TelegrafConf {
         influx_server: v.influx_server.clone(),
@@ -1225,7 +1225,7 @@ pub struct Vars {
 [rust_build]
 admin_users = ["bot"]              <span class="c"># this role only</span></code></pre>
 <ul>
-  <li>A role takes its own struct as an argument, and the playbook passes <code>&amp;h.vars.rust_build</code>: <code>rust_build(h, &amp;h.vars.rust_build).await?</code>. A role is generic over the site's vars type, <code>rust_build&lt;V&gt;(h: &amp;Host&lt;V&gt;, vars: &amp;RustBuildVars)</code>, so one role serves playbooks whose <code>Vars</code> differ. A role reads only the struct it is passed.</li>
+  <li>A role takes its own struct as an argument, and the playbook passes <code>&amp;h.vars.rust_build</code>: <code>rust_build(h, &amp;h.vars.rust_build).await?</code>. A role that reads no vars takes none: <code>fn tmux(h: &amp;Host)</code>, called <code>tmux(h).await</code>. A role writes its host as <code>&amp;Host</code>, with no vars type, <code>rust_build(h: &amp;Host, vars: &amp;RustBuildVars)</code>, and <code>#[role]</code> makes it generic over the site's vars type, so one role serves playbooks whose <code>Vars</code> differ. A role reads only the struct it is passed.</li>
   <li>A var that several roles need is a field in each of their structs.</li>
   <li>A value is taken from the first layer that sets it: the role's own section in the vars file, a top-level key of the same name, a default the playbook supplies, the role's own <code>Default</code>. With an inventory, host and group vars come before the vars file.</li>
   <li>A top-level key that matches no field in any role is an error.</li>
@@ -1547,7 +1547,7 @@ h.file("/etc/sudoers")
 
 <h3>Option A: builder calls, no macro</h3>
 <pre><code><span class="c">#[role]</span>
-<span class="k">async fn</span> zsh&lt;V&gt;(h: &amp;Host&lt;V&gt;, vars: &amp;ZshVars) -&gt; Result&lt;(), TraceError&gt; {
+<span class="k">fn</span> zsh(h: &amp;Host, vars: &amp;ZshVars) {
     h.pkg([<span class="w">"zsh"</span>]);
     h.file(<span class="w">"/etc/zsh/zprofile"</span>).line(<span class="w">"emulate sh -c 'source /etc/profile'"</span>);
     <span class="k">for</span> u <span class="k">in</span> &amp;vars.admin_users {
@@ -1558,7 +1558,6 @@ h.file("/etc/sudoers")
         s.file(<span class="w">"~/.zshrc"</span>).line_re(<span class="w">r#"^ZSH_THEME=".*""#</span>, <span class="w">r#"ZSH_THEME="powerlevel10k/powerlevel10k""#</span>);
         s.file(<span class="w">"~/.zshrc"</span>).line_re(<span class="w">r#"^export POWERLEVEL9K_DISABLE_CONFIGURATION_WIZARD="#</span>, <span class="w">"export POWERLEVEL9K_DISABLE_CONFIGURATION_WIZARD=true"</span>);
     }
-    Ok(())
 }</code></pre>
 <p>Twelve lines and no shell. Everything is a plain method call, so rust-analyzer completes it, errors point at the right line, and a role can call any crate. Oh My Zsh's installer script is a <code>git</code> clone with extra steps, so the clone is the op. The cost is the <code>h.</code> and <code>s.</code> prefixes and the quoting, which is Rust's, not shell's. <code>~</code> expands on the host because the op runs in the user's login shell.</p>
 
@@ -1592,7 +1591,7 @@ sh!(h, <span class="w">"sed -i 's/^Types: deb$/Types: deb deb-src/' {sources}"</
 
 <p>For scale, the repo's <code>rust_build</code> role is 183 lines of YAML across five files. In A, with no shell:</p>
 <pre><code><span class="c">#[role]</span>
-<span class="k">async fn</span> rust_build&lt;V&gt;(h: &amp;Host&lt;V&gt;, v: &amp;RustBuildVars) -&gt; Result&lt;(), TraceError&gt; {
+<span class="k">fn</span> rust_build(h: &amp;Host, v: &amp;RustBuildVars) -&gt; Result&lt;(), TraceError&gt; {
     <span class="k">match</span> h.os.family {
         Debian =&gt; h.pkg([<span class="w">"build-essential"</span>, <span class="w">"libclang-dev"</span>, <span class="w">"musl-tools"</span>]),
         RedHat =&gt; h.pkg([<span class="w">"gcc"</span>, <span class="w">"clang-devel"</span>]),

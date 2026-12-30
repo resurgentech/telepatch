@@ -6,13 +6,13 @@ expression: "format!(\"{}\\n=====\\n{}\", out.file(\"demo.rs\").unwrap(), out.re
 //! Regenerate with `just import-regen`, then resolve the `TODO(port)` lines.
 
 use telepatch::facts::os::Distro;
-use telepatch::{Host, TraceError, role, sh};
+use telepatch::{Host, role, sh};
 
 use crate::flags::*;
 use crate::vars::DemoVars;
 
 #[role]
-pub async fn demo<V>(h: &Host<V>, vars: &DemoVars) -> Result<(), TraceError> {
+pub fn demo(h: &Host, vars: &DemoVars) {
     // roles/demo/tasks/main.yml:2 Package with a notify
     // TODO(port): roles/demo/tasks/main.yml:2 guard: notify: restart thing
     h.pkg(["git", "curl"]);
@@ -157,7 +157,6 @@ pub async fn demo<V>(h: &Host<V>, vars: &DemoVars) -> Result<(), TraceError> {
     // roles/demo/handlers/main.yml:2 restart thing
     // TODO(port): roles/demo/handlers/main.yml:2 handler: handlers are not built; notify guards come later
     // service: {"name":"thing","state":"restarted"}
-    Ok(())
 }
 
 =====

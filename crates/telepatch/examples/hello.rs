@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 use std::process::ExitCode;
-use telepatch::{Host, Playbook, PlaybookFuture, TraceError, role, sh};
+use telepatch::{Host, Playbook, playbook, role, sh};
 
 #[derive(Deserialize, Default)]
 struct Vars {
@@ -14,17 +14,17 @@ struct Vars {
 }
 
 #[role]
-async fn hello(h: &Host<Vars>) -> Result<(), TraceError> {
+fn hello(h: &Host<Vars>) {
     sh!(h, "echo hello from telepatch");
     h.file("/tmp/telepatch-hello")
         .content(format!("{}\n", h.vars.greeting));
-    Ok(())
 }
 
-fn entry(h: Host<Vars>) -> PlaybookFuture {
-    Box::pin(async move { hello(&h).await })
+#[playbook]
+fn site(h: &Host<Vars>) {
+    hello(h).await;
 }
 
 fn main() -> ExitCode {
-    telepatch::cli::main(&[Playbook::new("hello", entry)]).run()
+    telepatch::cli::main(&[Playbook::new("hello", site)]).run()
 }

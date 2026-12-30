@@ -5,7 +5,7 @@
 //! same package with Ansible. The proofs are for Ubuntu 24.04.
 
 use serde::Deserialize;
-use telepatch::{Host, Playbook, PlaybookFuture, TraceError, role};
+use telepatch::{Host, Playbook, playbook, role};
 
 /// The playbook's name.
 pub const NAME: &str = "proof";
@@ -21,16 +21,16 @@ pub const PACKAGE: &str = "hello";
 pub struct Vars {}
 
 #[role]
-async fn one_package(h: &Host<Vars>) -> Result<(), TraceError> {
+fn one_package(h: &Host) {
     h.pkg([PACKAGE]);
-    Ok(())
 }
 
-fn entry(h: Host<Vars>) -> PlaybookFuture {
-    Box::pin(async move { one_package(&h).await })
+#[playbook]
+fn proof(h: &Host<Vars>) {
+    one_package(h).await;
 }
 
 /// The playbook, `proof`.
 pub fn playbook() -> Playbook<Vars> {
-    Playbook::new(NAME, entry)
+    Playbook::new(NAME, proof)
 }

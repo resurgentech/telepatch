@@ -9,7 +9,7 @@ will not guess. The porter's job is the TODOs, the structure, and the
 proof. The mapping table stays: it is how you read what the emitter wrote
 and how you write what it did not.
 
-What is built: `#[role]`, `Host` and its facts, `h.pkg` with the source chained (`.yum()`, `.pip()`,
+What is built: `#[role]`, `#[playbook]`, `Host` and its facts, `h.pkg` with the source chained (`.yum()`, `.pip()`,
 `.cargo()`, `.rustup()`, `.installer_script(..)`, `.mise()`; the `pkg` sources:
 Distro, Pip, Cargo, Rustup, Script, Mise), `h.file`, `sh!`, `as_user`, `barrier`,
 `.reads/.writes/.allow_fail`, the `plan` command, and the equivalence
@@ -86,8 +86,9 @@ playbook repo.
   `--out`) prints only the report.
 - The output is `lib.rs`, `flags.rs` (the `group_vars` distro flags as
   fns, each with its `file:line`), and one `<role>.rs` per role. Each is
-  `pub async fn <role><V>(h: &Host<V>[, vars: &<Role>Vars])`, with the
-  vars argument only when the role reads vars. `<Role>Vars` is a struct
+  the short form, `#[role] pub fn <role>(h: &Host[, vars: &<Role>Vars])`:
+  a plain `fn` with no `async`, no result type and no closing `Ok(())`,
+  and the vars argument only when the role reads vars. `<Role>Vars` is a struct
   it does not write: you define it beside the role (`src/vars.rs` or the
   role's module), and the playbook passes `&h.vars.<section>`.
 - Read the report first: per role, tasks, mapped, TODO, and each TODO
@@ -194,25 +195,43 @@ conventions the hand ports settled:
   understanding doc says `creates` has no tilde expansion (an earlier doc
   did), check the plan's script (`--shell`): `[ -e ~/… ]` runs in `u`'s login shell,
   so the plan wins; record the correction in the doc's Review.
-- **Playbook entry.** A playbook is `Playbook::new(name, run)` where `run`
-  is a plain fn returning a boxed future:
+- **The role.** Write the short form: `#[role] pub fn name(h: &Host[, vars:
+  &NameVars])`, a plain `fn` with no `async`, no return type and no closing
+  `Ok(())`. The body may end in an expression of any type, and `return;`
+  leaves it early. Only a role whose own code can fail (a helper it calls
+  with `?`, an `Err` it returns) writes `-> Result<(), TraceError>` and ends
+  in `Ok(())`. The long form, `pub async fn name<V>(h: &Host<V>) ->
+  Result<(), TraceError>`, still compiles; do not write it in a new port.
+- **The playbook.** A playbook is a plain `fn` marked `#[playbook]` that
+  borrows the site's host and calls the roles in order, and
+  `Playbook::new(name, run)` takes it by name:
 
   ```rust
-  fn entry(h: Host<Vars>) -> PlaybookFuture {
-      Box::pin(async move {
-          dev_common(&h).await?;
-          my_role(&h, &h.vars.my_role).await
-      })
+  #[playbook]
+  fn my_playbook(h: &Host<Vars>) -> Result<(), TraceError> {
+      dev_common(h).await;
+      my_role(h, &h.vars.my_role).await?;
+      Ok(())
   }
-  // in playbooks(): Playbook::new("container/<playbook>", entry)
+  // in playbooks(): Playbook::new("container/<playbook>", my_playbook)
   ```
 
-  A role is generic over the vars type (`<V>`), so it needs no path to
+  `#[playbook]` writes the entry function the engine calls: do not write
+  an entry function or a `Box::pin` by hand. A role that returns nothing
+  is called `role(h).await;`, and one that returns a `Result` is called
+  `role(h, &h.vars.role).await?;`. A playbook that uses `?` writes
+  `-> Result<(), TraceError>` and ends in `Ok(())`; one whose roles all
+  return nothing writes no return type. A forgotten `.await` is a warning,
+  which `just lint` refuses.
+
+  A role's `&Host` names no vars type, so it needs no path to
   the playbook's `Vars`. Outside `src/` (a test or trial module) the
   playbook's vars type is `tp_basic::vars::Vars`, not `crate::vars::Vars` (in `../tp_roles`'s test
   companion, `tp_roles_base_test::vars::Vars`).
 - **Facts.** `s.bin_exists("cargo").await`, `s.bin_version("rustc").await`
-  and `h.exists(p).await` are a round trip to the host. A fact read
+  and `h.exists(p).await` are a round trip to the host. A fact is awaited
+  inside a plain `fn`: `#[role]` and `#[playbook]` make the function async,
+  so write `.await` on the fact and no `async` on the function. A fact read
   forces the ops it depends on to complete first (an implicit barrier),
   and `tp plan --shell` counts it as a blocking read. Prefer a literal `unless =
   "command -v x"` on the op when the check and the action are one
@@ -358,8 +377,8 @@ equivalence" changes, each in its own change with its own oracle diff.
 | `become: yes` (root, no user) | the host handle itself (the run is root) |
 | `include_tasks`/`when:` on distro flags (`debian_based`, `redhat_based`, ...) | a flag fn per flag, then `if/else if`; or `match h.os.family { Family::Debian => .., .. }` when the YAML tests the family; `h.os.distro` for a single distro |
 | `when: ansible_distribution_major_version == ..` | a `h.os.version.major()` test |
-| `when:` on a command's output | `h.bin_version("cargo").await`, `h.exists(p).await`, `h.bin_exists(c).await`: facts are awaited, ops are not |
-| `roles:` / `import_role` | one `#[role] async fn name<V>(h: &Host<V>[, vars: &NameVars])` per role, called in order from the playbook fn as `name(h, &h.vars.name).await?` |
+| `when:` on a command's output | `h.bin_version("cargo").await`, `h.exists(p).await`, `h.bin_exists(c).await`: facts are awaited, inside the role's plain `fn`; ops are not |
+| `roles:` / `import_role` | one `#[role] fn name(h: &Host[, vars: &NameVars])` per role, called in order from the `#[playbook]` fn as `name(h, &h.vars.name).await;` (`.await?;` when the role returns a `Result`) |
 | ordering that must hold across roles | `h.barrier()` |
 | `vars`/`defaults` | fields of the role's own `<Role>Vars` struct, read as `vars.field`; the playbook's `Vars` has one section per role |
 | `notify` / `handlers` | not built: `// TODO(guard)` where the restart goes, order kept |
@@ -369,7 +388,7 @@ equivalence" changes, each in its own change with its own oracle diff.
 
 ```rust
 #[role]
-pub async fn dev_common<V>(h: &Host<V>) -> Result<(), TraceError> {
+pub fn dev_common(h: &Host) {
     if debian_based(&h.os) {
         h.pkg(["build-essential", "cmake"]);
     } else if redhat_based(&h.os) {
@@ -387,7 +406,6 @@ pub async fn dev_common<V>(h: &Host<V>) -> Result<(), TraceError> {
             )
             .update("uv self update"),
     );
-    Ok(())
 }
 ```
 

@@ -2,12 +2,12 @@
 //! Regenerate with `just import-regen`, then resolve the `TODO(port)` lines.
 
 use telepatch::facts::os::Distro;
-use telepatch::{Host, TraceError, role, sh};
+use telepatch::{Host, role, sh};
 
 use crate::flags::*;
 
 #[role]
-pub async fn kernel_build<V>(h: &Host<V>) -> Result<(), TraceError> {
+pub fn kernel_build(h: &Host) {
     // roles/kernel_build/tasks/main.yml:4 include ubuntu.yml
     if ubuntu_based(&h.os) {
         // roles/kernel_build/tasks/ubuntu.yml:2 Ubuntu Kernel Build Dependencies
@@ -204,5 +204,4 @@ pub async fn kernel_build<V>(h: &Host<V>) -> Result<(), TraceError> {
             "rust-src",
         ]);
     }
-    Ok(())
 }

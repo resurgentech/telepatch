@@ -347,6 +347,15 @@ fn a_role_takes_its_vars_as_an_argument() {
     );
     assert!(t.contains("&h.vars.rust_build"), "{t}");
     assert!(!t.contains("No role reads another role"), "{t}");
+    // The role is written with a bare host, and a role that reads no vars
+    // takes none.
+    assert!(
+        t.contains("rust_build(h: &Host, vars: &RustBuildVars)"),
+        "{t}"
+    );
+    assert!(!t.contains("rust_build<V>"), "{t}");
+    assert!(t.contains("A role that reads no vars takes none"), "{t}");
+    assert!(t.contains("fn tmux(h: &Host)"), "{t}");
     // No role body reads the site's aggregate vars: only a playbook passes `&h.vars.<section>`.
     for line in text(&html).lines() {
         if line.contains("h.vars.") {
@@ -355,6 +364,82 @@ fn a_role_takes_its_vars_as_an_argument() {
                 "{line}"
             );
         }
+    }
+}
+
+/// Every role the note shows is the short form: a plain `fn` under
+/// `#[role]` whose host is a bare `&Host`. The playbook it shows is a plain
+/// `fn` under `#[playbook]`.
+#[test]
+fn the_role_and_playbook_samples_are_the_short_form() {
+    let html = note_html();
+    let t = text(&html);
+    let lines: Vec<&str> = t.lines().collect();
+    let mut roles = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if line.trim() == "#[role]" {
+            let sig = lines[i + 1];
+            assert!(
+                sig.starts_with("fn ") && sig.contains("(h: &Host") && !sig.contains("&Host<"),
+                "the role under text line {}: {sig}",
+                i + 1
+            );
+            roles.push(sig);
+        }
+    }
+    assert_eq!(roles.len(), 4, "{roles:?}");
+    // A role that cannot fail shows no result type; the one that returns an
+    // error keeps it.
+    for sig in &roles {
+        assert_eq!(
+            sig.contains("-> Result<(), TraceError>"),
+            sig.starts_with("fn rust_build("),
+            "{sig}"
+        );
+    }
+    // No sample is a long-form role or playbook, and none boxes a future.
+    for line in &lines {
+        assert!(
+            !(line.trim_start().starts_with("async fn") && line.contains("&Host")),
+            "{line}"
+        );
+        assert!(!line.contains("Box::pin"), "{line}");
+    }
+    let r = element_with_id(&html, "d-reboot").expect("the Reboot entry");
+    let reboot = text(&html[r]);
+    let playbook = "#[playbook]\n\
+                    fn gpu_host(h: &Host<Vars>) {\n    \
+                    gpu_driver(h, &h.vars.gpu_driver).await;\n    \
+                    kernel_update(h).await;\n    \
+                    h.reboot().if_pending();\n    \
+                    cuda_workloads(h, &h.vars.cuda).await;\n\
+                    }";
+    assert!(reboot.contains(playbook), "{reboot}");
+}
+
+/// The note says what the short form means where it first shows a role: both
+/// forms compile, a missing return type is a role that returns nothing, and
+/// `#[playbook]` marks the playbook.
+#[test]
+fn the_note_says_what_the_short_role_form_means() {
+    let html = note_html();
+    let r = element_with_id(&html, "role-form").expect("a paragraph with id=\"role-form\"");
+    let t = text(&html[r]);
+    for needle in [
+        "It is written as a plain fn",
+        "#[role] makes the function async",
+        "With no return type a role returns nothing",
+        "its body may end in an expression of any type",
+        "return; leaves it early",
+        "A role whose own code can fail writes -> Result<(), TraceError>",
+        "No other return type is a role",
+        "async fn web<V>(h: &Host<V>, vars: &WebVars) -> Result<(), TraceError>",
+        "Both forms compile",
+        "A role takes its vars as an argument, and takes none when it reads none",
+        "A playbook is a function marked #[playbook]",
+        "Playbook::new(\"site\", site)",
+    ] {
+        assert!(t.contains(needle), "the note does not say {needle:?}:\n{t}");
     }
 }
 
