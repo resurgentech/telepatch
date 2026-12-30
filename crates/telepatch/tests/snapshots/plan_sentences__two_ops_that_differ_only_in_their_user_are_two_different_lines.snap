@@ -1,0 +1,9 @@
+---
+source: crates/telepatch/tests/plan_sentences.rs
+expression: t
+---
+ubuntu 24.04
+  toolchain   pkg[rustup] stable as alice   install
+  toolchain   pkg[rustup] stable as bob     install
+
+2 package installs. No host contacted.

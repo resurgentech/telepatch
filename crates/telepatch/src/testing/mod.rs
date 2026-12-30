@@ -89,6 +89,37 @@ pub fn plan_with<V>(playbook: &Playbook<V>, host: &FixtureHost<V>, fake: FakeExe
     crate::plan::render_windows_with(&host.name, &host.os, blocking_reads, &windows, &reboots)
 }
 
+/// The plan of [`plan`] as its sentences ([`crate::plan::Sentences::render`]):
+/// the system, one line for each op after the merges with its role, its
+/// subject and a verb, the reboot barriers in their places, the `sh!`
+/// warnings and a count line. No window, op id, key or script is in it;
+/// [`plan`] is the text that has them. The same input gives the same bytes.
+pub fn plan_sentences<V>(playbook: &Playbook<V>, host: &FixtureHost<V>) -> String {
+    plan_sentences_with(playbook, host, FakeExecutor::new())
+}
+
+/// Like [`plan_sentences`] with fixture answers for facts.
+pub fn plan_sentences_with<V>(
+    playbook: &Playbook<V>,
+    host: &FixtureHost<V>,
+    fake: FakeExecutor,
+) -> String {
+    sentences_with(playbook, host, fake).render()
+}
+
+/// The parts [`plan_sentences_with`] renders (see
+/// [`crate::plan::sentences`]): the system line's words, the lines in
+/// order with the barriers in place, and the warnings; the count terms are
+/// [`crate::plan::Sentences::counts`].
+pub fn sentences_with<V>(
+    playbook: &Playbook<V>,
+    host: &FixtureHost<V>,
+    fake: FakeExecutor,
+) -> crate::plan::Sentences {
+    let (_, windows, reboots) = optimized(playbook, host, fake);
+    crate::plan::sentences(&host.os, &windows, &reboots)
+}
+
 /// The plan of [`plan`] as the events `plan --json` prints (see
 /// [`crate::plan::plan_events`]): one `plan_op` per op, the `plan`
 /// object last. The same input gives the same events.
@@ -102,8 +133,8 @@ pub fn plan_events_with<V>(
     host: &FixtureHost<V>,
     fake: FakeExecutor,
 ) -> Vec<crate::event::Event> {
-    let (blocking_reads, windows, _) = optimized(playbook, host, fake);
-    crate::plan::plan_events(&host.name, &host.os, blocking_reads, &windows)
+    let (blocking_reads, windows, reboots) = optimized(playbook, host, fake);
+    crate::plan::plan_events(&host.name, &host.os, blocking_reads, &windows, &reboots)
 }
 
 /// Run `playbook` on one host through the engine with `fake`: the blocking

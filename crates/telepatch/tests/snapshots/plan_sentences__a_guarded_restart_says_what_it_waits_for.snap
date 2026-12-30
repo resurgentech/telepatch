@@ -1,0 +1,10 @@
+---
+source: crates/telepatch/tests/plan_sentences.rs
+expression: t
+---
+ubuntu 24.04
+  docker   file /etc/docker/daemon.json   write
+  docker   svc docker.service             enable, start
+  docker   svc docker.service             restart if file /etc/docker/daemon.json changes
+
+1 file, 2 services. No host contacted.

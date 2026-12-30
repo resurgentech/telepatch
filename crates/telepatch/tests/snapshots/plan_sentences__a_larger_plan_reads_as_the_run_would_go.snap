@@ -1,0 +1,19 @@
+---
+source: crates/telepatch/tests/plan_sentences.rs
+expression: text(site)
+---
+ubuntu 24.04
+  base, web, monitoring   pkg curl, git, nginx, prometheus-node-exporter   install
+  base                    file /etc/motd                                   write
+  web                     file /etc/nginx/conf.d/site.conf                 write
+  web                     svc nginx.service                                enable, start
+  web                     svc nginx.service                                restart if file /etc/nginx/conf.d/site.conf changes
+  reboot if pending
+  tools                   pkg bpftrace                                     install
+  toolchain               pkg[rustup] stable as alice                      install
+  toolchain               pkg[rustup] stable as bob                        install
+  build                   sh make -C /srv/build                            run
+
+warning: sh! in a role body at crates/telepatch/tests/plan_sentences.rs:232
+
+4 package installs, 2 files, 2 services, 1 command. No host contacted.

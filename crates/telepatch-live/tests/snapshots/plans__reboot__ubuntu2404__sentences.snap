@@ -1,0 +1,10 @@
+---
+source: crates/telepatch-live/tests/plans.rs
+expression: text
+---
+ubuntu 24.04
+  (no role)   file /etc/tp-reboot-marked   write, needs reboot
+  reboot if pending
+  (no role)   file /etc/tp-reboot-after    write
+
+2 files. No host contacted.

@@ -1,0 +1,16 @@
+---
+source: crates/telepatch-live/tests/plans.rs
+expression: text
+---
+ubuntu 24.04
+  (no role)   file /srv/tpfs/tp-undo-file        write
+  (no role)   file /srv/tpfs/tp-undo-gone        remove
+  (no role)   file /var/tmp/tp-undo-fs/gone      remove
+  (no role)   file /srv/tpfs/tp-fetch-blob.txt   fetch
+  (no role)   file /srv/tpfs/tp-fetch-tree       unpack
+  (no role)   file /opt/tp-undo-fs/main.bin      fetch
+  (no role)   sh ( for d in /srv/tpfs/.telepatch/tmp/$__tp_run/undo/root/*/; do [ -d...   run
+
+warning: sh! in a role body at telepatch-live/src/site/undo_fs.rs:87
+
+6 files, 1 command. No host contacted.

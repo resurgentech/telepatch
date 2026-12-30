@@ -1,5 +1,7 @@
-//! A tiny playbook binary: `hello plan hello --distro ubuntu2404`,
-//! `hello run hello --local`. Built static by `just musl-example`.
+//! A tiny playbook binary: `hello plan hello --distro ubuntu2404` prints
+//! what the playbook asks for in sentences (`--shell` prints the windows, the
+//! op ids and the shell instead), and `hello run hello --local` applies it.
+//! Built static by `just musl-example`.
 
 use serde::Deserialize;
 use std::process::ExitCode;

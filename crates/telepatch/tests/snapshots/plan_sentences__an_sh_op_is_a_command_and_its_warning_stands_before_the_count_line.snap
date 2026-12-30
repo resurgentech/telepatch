@@ -1,0 +1,10 @@
+---
+source: crates/telepatch/tests/plan_sentences.rs
+expression: t
+---
+ubuntu 24.04
+  build   sh make -C /srv/build   run
+
+warning: sh! in a role body at crates/telepatch/tests/plan_sentences.rs:232
+
+1 command. No host contacted.

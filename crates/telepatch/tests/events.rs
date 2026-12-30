@@ -528,9 +528,9 @@ fn every_line_of_every_fixture_parses_and_writes_back_the_same_json() {
 }
 
 /// The names the engine emits, as scripts in other repos read them, the
-/// two closing objects, the usage error of `run --json`, and the two
+/// two closing objects, the usage error of `run --json`, and the three
 /// objects of `plan --json`.
-const NAMES: [&str; 29] = [
+const NAMES: [&str; 30] = [
     "host_open",
     "host_status",
     "shell_close_killed",
@@ -559,6 +559,7 @@ const NAMES: [&str; 29] = [
     "check",
     "error",
     "plan_op",
+    "plan_reboot",
     "plan",
 ];
 
@@ -610,11 +611,56 @@ fn an_unknown_ev_or_an_unknown_field_fails_to_parse() {
         r#"{"ev":"check","exit":0,"will_change":0,"ok":0,"blocked":0,"hosts":[{"name":"h1","status":"ok","will_change":0,"ok":0,"blocked":0,"detail":"","rc":0}]}"#,
         r#"{"ev":"check","host":"h1","pending":0,"ops":0,"unchecked":0,"will_ops":0,"ok_ops":0,"coverage":[],"stopped":null,"may_mark":null,"host_marked":null}"#,
         r#"{"ev":"error","exit":2,"message":"m","host":"h1"}"#,
-        r#"{"ev":"plan_op","host":"h1","window":1,"id":1,"role":"r","desc":"d","script":"s"}"#,
-        r#"{"ev":"plan","exit":0,"host":"h1","os":"o","blocking_reads":0,"local":false,"warnings":[],"at":1}"#,
+        r#"{"ev":"plan_op","host":"h1","window":1,"id":1,"role":"r","desc":"d","op":"o","verb":"v","script":"s"}"#,
+        // A line of the plan without its subject and its verb.
+        r#"{"ev":"plan_op","host":"h1","window":1,"id":1,"role":"r","desc":"d"}"#,
+        r#"{"ev":"plan_reboot","host":"h1","window":1,"at":1}"#,
+        r#"{"ev":"plan","exit":0,"host":"h1","os":"o","blocking_reads":0,"local":false,"counts":[],"warnings":[],"at":1}"#,
+        // A closing object without the count line's terms.
+        r#"{"ev":"plan","exit":0,"host":"h1","os":"o","blocking_reads":0,"local":false,"warnings":[]}"#,
+        r#"{"ev":"plan","exit":0,"host":"h1","os":"o","blocking_reads":0,"local":false,"counts":[{"what":"file","n":1,"plural":"files"}],"warnings":[]}"#,
     ] {
         assert!(serde_json::from_str::<Event>(bad).is_err(), "{bad} parsed");
     }
+}
+
+/// The three objects of `plan --json`: each line reads back as an event
+/// and writes the same bytes, so its keys are these, in this order.
+#[test]
+fn the_objects_of_a_plan_read_back_and_write_the_same_line() {
+    for line in [
+        r#"{"ev":"plan_op","host":"h1","window":1,"id":3,"role":"base, web","desc":"pkg apt install curl nginx","op":"pkg curl, nginx","verb":"install, needs reboot"}"#,
+        r#"{"ev":"plan_reboot","host":"h1","window":0}"#,
+        r#"{"ev":"plan","exit":0,"host":"h1","os":"ubuntu 24.04","blocking_reads":0,"local":true,"counts":[{"what":"package install","n":1},{"what":"file","n":2}],"warnings":["warning: sh! in a role body at src/roles/a.rs:3"]}"#,
+        r#"{"ev":"plan","exit":0,"host":"h1","os":"arch rolling","blocking_reads":2,"local":false,"counts":[],"warnings":[]}"#,
+    ] {
+        let e: Event = serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}"));
+        assert_eq!(e.line(), line);
+    }
+    let fields = |name: &str| -> Vec<&str> {
+        Event::SHAPES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, f)| f.to_vec())
+            .unwrap_or_else(|| panic!("no event {name}"))
+    };
+    assert_eq!(
+        fields("plan_op"),
+        ["host", "window", "id", "role", "desc", "op", "verb"]
+    );
+    assert_eq!(fields("plan_reboot"), ["host", "window"]);
+    assert_eq!(
+        fields("plan"),
+        [
+            "exit",
+            "host",
+            "os",
+            "blocking_reads",
+            "local",
+            "counts",
+            "warnings"
+        ]
+    );
 }
 
 #[test]

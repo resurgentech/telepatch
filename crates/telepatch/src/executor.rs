@@ -1720,18 +1720,33 @@ fn gate(
 /// merged `pkg` op; `file /etc/docker/daemon.json`; `svc docker.service`).
 fn subject(w: &WindowOp, m: &crate::engine::Member) -> String {
     match &w.node.spec {
-        OpSpec::Pkg(p) => {
-            // A rustup member also lists its targets and components after
-            // the toolchain: the subject is the toolchain.
-            let names = if m.pkg_names.is_empty()
-                || matches!(p.source, crate::ops::pkg::Source::Rustup(_))
-            {
-                &p.names
-            } else {
-                &m.pkg_names
-            };
-            format!("{} {}", p.kind(), names.join(" "))
-        }
+        OpSpec::Pkg(p) => format!("{} {}", p.kind(), subject_names(p, m).join(" ")),
+        _ => named(&w.node),
+    }
+}
+
+/// The package names member `m` of the `pkg` op `p` is named by in a
+/// subject: its own, or the op's when it carries none. The plan's
+/// sentences name a member the same way ([`crate::plan::sentences`]).
+pub(crate) fn subject_names<'a>(
+    p: &'a crate::ops::pkg::PkgSpec,
+    m: &'a crate::engine::Member,
+) -> &'a [String] {
+    // A rustup member also lists its targets and components after
+    // the toolchain: the subject is the toolchain.
+    if m.pkg_names.is_empty() || matches!(p.source, crate::ops::pkg::Source::Rustup(_)) {
+        &p.names
+    } else {
+        &m.pkg_names
+    }
+}
+
+/// An op by its kind and its name, as a subject has it: a file, a service
+/// and a unit file by what they are and not by what is wanted of them
+/// (`file /etc/docker/daemon.json`, `svc docker.service`), any other op as
+/// [`describe`] says it. A subject of the run and of the plan's sentences.
+pub(crate) fn named(op: &OpNode) -> String {
+    match &op.spec {
         OpSpec::File(f) if f.is_secret() => format!("file {} (secret)", f.path),
         OpSpec::File(f) => format!("file {}", f.path),
         OpSpec::Svc(s) => format!("svc {}", s.key_name()),
@@ -1739,15 +1754,15 @@ fn subject(w: &WindowOp, m: &crate::engine::Member) -> String {
             format!("unit {} (secret)", u.rel())
         }
         OpSpec::Unit(u) => format!("unit {}", u.rel()),
-        _ => describe(&w.node),
+        _ => describe(op),
     }
 }
 
 /// `g` in words, each op named by its subject: `pkg x changes`, `file /y
 /// succeeds`, `... does not change`, `... fails`, joined with `or` and
 /// `and`, parenthesised where binding needs it, `not (..)` around a
-/// compound.
-fn guard_phrase(g: &Guard, subjects: &HashMap<NodeId, String>) -> String {
+/// compound. The plan's sentences say a guard with it too.
+pub(crate) fn guard_phrase(g: &Guard, subjects: &HashMap<NodeId, String>) -> String {
     let name = |n: &NodeId| subjects.get(n).cloned().unwrap_or_else(|| n.to_string());
     let rank = |g: &Guard| match g {
         Guard::Or(..) => 0,

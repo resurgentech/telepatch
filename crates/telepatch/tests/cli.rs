@@ -64,13 +64,98 @@ fn list_prints_names() {
     assert_eq!((out.as_str(), code), ("greet\n", 0));
 }
 
+/// `plan --shell` prints the working view: the windows, the op ids, the
+/// keys and the shell.
 #[test]
 fn plan_distro_snapshot() {
     let d = tempfile::tempdir().unwrap();
     let v = vars_file(d.path(), "dir = \"/srv\"\ngreeting = \"hello\"\n");
-    let (out, code) = go(&["plan", "greet", "--distro", "ubuntu2404", "--vars", &v]);
+    let (out, code) = go(&[
+        "plan",
+        "greet",
+        "--distro",
+        "ubuntu2404",
+        "--vars",
+        &v,
+        "--shell",
+    ]);
     assert_eq!(code, 0, "{out}");
     insta::assert_snapshot!("cli_plan_ubuntu2404", out);
+}
+
+/// Without `--shell` the command prints the plan's sentences: the text
+/// `testing::plan_sentences` renders for the same playbook, vars and distro.
+#[test]
+fn plan_prints_the_sentences_and_no_window_op_id_or_script() {
+    let d = tempfile::tempdir().unwrap();
+    let v = vars_file(d.path(), "dir = \"/srv\"\ngreeting = \"hello\"\n");
+    let (out, code) = go(&["plan", "greet", "--distro", "ubuntu2404", "--vars", &v]);
+    assert_eq!(code, 0, "{out}");
+    let host = telepatch::testing::FixtureHost::new(
+        "ubuntu2404",
+        telepatch::facts::os::Os::fixture("ubuntu2404").unwrap(),
+        std::rc::Rc::new(Vars {
+            dir: "/srv".into(),
+            greeting: "hello".into(),
+        }),
+    );
+    assert_eq!(out, telepatch::testing::plan_sentences(&pbs()[0], &host));
+    assert!(out.starts_with("ubuntu 24.04\n"), "{out}");
+    assert!(
+        out.ends_with("\n1 file, 1 command. No host contacted.\n"),
+        "{out}"
+    );
+    assert!(!out.contains("note:"), "{out}");
+    for l in out.lines() {
+        assert!(!l.starts_with("window "), "a window: {l:?}\n{out}");
+        assert!(!l.starts_with("  #"), "an op id: {l:?}\n{out}");
+        assert!(!l.starts_with("      | "), "a line of script: {l:?}\n{out}");
+    }
+    insta::assert_snapshot!("cli_plan_ubuntu2404_sentences", out);
+}
+
+/// `plan --help` says what the command prints, what `--shell` prints
+/// instead and what `--json` does.
+#[test]
+fn plan_help_says_what_each_face_prints() {
+    let (out, code) = go(&["plan", "--help"]);
+    assert_eq!(code, 0, "{out}");
+    // The help is wrapped: read it as one line.
+    let help = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for want in [
+        "one line for each op",
+        "No host is contacted",
+        "--shell",
+        "the windows, each op with its id",
+        "the shell that would be sent",
+        "--json",
+        "one JSON object per op",
+        "--distro",
+        "--vars",
+    ] {
+        assert!(help.contains(want), "the help lacks {want:?}:\n{out}");
+    }
+}
+
+/// `--shell` with `--json` is a usage error: the JSON holds no script.
+#[test]
+fn plan_shell_with_json_is_a_usage_error() {
+    for flags in [["--shell", "--json"], ["--json", "--shell"]] {
+        let mut a = vec!["plan", "greet", "--distro", "ubuntu2404"];
+        a.extend(flags);
+        let (out, code) = go(&a);
+        assert_eq!(code, 2, "{out}");
+        assert_eq!(out.lines().count(), 1, "{out}");
+        let v: serde_json::Value = serde_json::from_str(out.trim_end())
+            .unwrap_or_else(|e| panic!("not one JSON object: {e}\n{out}"));
+        assert_eq!(v["ev"], "error", "{out}");
+        assert_eq!(v["exit"], 2, "{out}");
+        let message = v["message"].as_str().unwrap();
+        assert!(
+            message.contains("--shell") && message.contains("--json"),
+            "{out}"
+        );
+    }
 }
 
 #[test]
@@ -159,7 +244,30 @@ fn bad_toml_is_a_clear_error() {
 fn plan_without_distro_reads_local_os() {
     let d = tempfile::tempdir().unwrap();
     let v = vars_file(d.path(), "dir = \"/srv\"\ngreeting = \"hello\"\n");
+    // The plan's sentences: the system line is this machine's and says so,
+    // and no `note:` line is printed.
     let (out, code) = go(&["plan", "greet", "--vars", &v]);
+    assert_eq!(code, 0, "{out}");
+    let os_release = std::fs::read_to_string("/etc/os-release")
+        .or_else(|_| std::fs::read_to_string("/usr/lib/os-release"))
+        .unwrap();
+    let os = telepatch::facts::os::Os::parse(&os_release).unwrap();
+    assert_eq!(
+        out.lines().next().unwrap(),
+        format!("{} (this machine)", telepatch::plan::system_line(&os)),
+        "{out}"
+    );
+    assert!(!out.contains("note:"), "{out}");
+    assert!(
+        out.ends_with("\n1 file, 1 command. No host contacted.\n"),
+        "{out}"
+    );
+    // With a distro named, the line is the distro's alone.
+    let (named, code) = go(&["plan", "greet", "--vars", &v, "--distro", "ubuntu2404"]);
+    assert_eq!(code, 0, "{named}");
+    assert_eq!(named.lines().next().unwrap(), "ubuntu 24.04", "{named}");
+    // The working view keeps its note.
+    let (out, code) = go(&["plan", "greet", "--vars", &v, "--shell"]);
     assert_eq!(code, 0, "{out}");
     assert!(
         out.starts_with("note: local plan; facts assumed absent (no probes)\nhost local "),
@@ -515,13 +623,16 @@ mod sectioned {
         let v = vars_file(d.path(), "who = [\"a\"]\n[hello]\ngreeting = \"yo\"\n");
         let (out, code) = go(
             Some(def_x),
-            &["plan", "hello", "--distro", "arch", "--vars", &v],
+            &["plan", "hello", "--distro", "arch", "--vars", &v, "--shell"],
         );
         assert_eq!(code, 0, "{out}");
-        // the plan carries the file body base64: "yo a\n"
+        // the plan's script carries the file body base64: "yo a\n"
         assert!(out.contains("eW8gYQo="), "{out}");
         // no file: the playbook defaults, then the role's own
-        let (out, code) = go(Some(def_x), &["plan", "hello", "--distro", "arch"]);
+        let (out, code) = go(
+            Some(def_x),
+            &["plan", "hello", "--distro", "arch", "--shell"],
+        );
         assert_eq!(code, 0, "{out}");
         // "def x\n": the playbook's greeting and who
         assert!(out.contains("ZGVmIHgK"), "{out}");
@@ -554,7 +665,7 @@ mod sectioned {
             Playbook::new("hello", entry).defaults(def_x),
             Playbook::new("hello2", entry).defaults(def_y),
         ];
-        let plan = |name: &str| go_with(&pbs, &["plan", name, "--distro", "arch"]);
+        let plan = |name: &str| go_with(&pbs, &["plan", name, "--distro", "arch", "--shell"]);
         let (a, ca) = plan("hello");
         let (b, cb) = plan("hello2");
         assert_eq!((ca, cb), (0, 0), "{a}{b}");
@@ -2063,10 +2174,24 @@ fn secret_user(h: Host<Vars>) -> PlaybookFuture {
     })
 }
 
+/// A reboot barrier before the first op, a marked op, and a barrier
+/// between it and the next.
+fn barriers(h: Host<Vars>) -> PlaybookFuture {
+    Box::pin(async move {
+        let f = |n: &str| h.vars.dir.join(n).to_str().unwrap().to_string();
+        h.reboot().if_pending();
+        h.file(&f("before")).content("before\n").needs_reboot();
+        h.reboot().if_pending();
+        h.file(&f("after")).content("after\n");
+        Ok(())
+    })
+}
+
 fn plan_pbs() -> Vec<Playbook<Vars>> {
     vec![
         Playbook::new("two_windows", two_windows),
         Playbook::new("secret_user", secret_user),
+        Playbook::new("barriers", barriers),
         Playbook::new("panics", panics),
     ]
 }
@@ -2132,12 +2257,18 @@ fn plan_json_prints_one_plan_op_per_op_and_the_plan_object_last() {
     let d = tempfile::tempdir().unwrap();
     let v = host_vars(d.path());
     let base = ["plan", "two_windows", "--distro", "debian12", "--vars", &v];
-    let (text, code) = go_plan(&base);
+    // The working view: it holds the windows, the ids and the header.
+    let mut t = base.to_vec();
+    t.push("--shell");
+    let (text, code) = go_plan(&t);
     assert_eq!(code, 0, "{text}");
     let mut j = base.to_vec();
     j.push("--json");
     let (out, code) = go_plan(&j);
     assert_eq!(code, 0, "{out}");
+    // The plan's sentences: the system line and the count line.
+    let (said, code) = go_plan(&base);
+    assert_eq!(code, 0, "{said}");
     let evs = events_of(&out);
     let (last, ops) = evs.split_last().unwrap();
     let mut seen = Vec::new();
@@ -2148,6 +2279,7 @@ fn plan_json_prints_one_plan_op_per_op_and_the_plan_object_last() {
             id,
             role,
             desc,
+            ..
         } = e
         else {
             panic!("not a plan_op: {e:?}\n{out}");
@@ -2183,12 +2315,16 @@ fn plan_json_prints_one_plan_op_per_op_and_the_plan_object_last() {
         blocking_reads,
         local,
         warnings: got,
+        ..
     } = last
     else {
         panic!("the last line is not the plan object: {last:?}\n{out}");
     };
     assert_eq!(*exit, 0);
-    assert_eq!(header, format!("host {host} (os: {os})"), "{out}");
+    assert!(header.starts_with(&format!("host {host} (os: ")), "{out}");
+    // `os` is the system line of the sentences, not the working view's.
+    assert_eq!(os, "debian 12", "{out}");
+    assert_eq!(said.lines().next(), Some(os.as_str()), "{said}");
     assert_eq!(*blocking_reads, blocking);
     assert!(!local);
     assert_eq!(*got, warnings);
@@ -2221,6 +2357,7 @@ fn plan_json_ops_are_the_windows_and_op_starts_of_a_run() {
                 id,
                 role,
                 desc,
+                ..
             } => Some((host.clone(), *window, *id, role.clone(), desc.clone())),
             _ => None,
         })
@@ -2263,7 +2400,10 @@ fn plan_json_is_the_same_bytes_twice_and_holds_no_script() {
         "--vars",
         &v,
     ];
-    let (text, _) = go_plan(&base);
+    // The working view, for the scripts no object may hold.
+    let mut t = base.to_vec();
+    t.push("--shell");
+    let (text, _) = go_plan(&t);
     let mut j = base.to_vec();
     j.push("--json");
     let (a, code) = go_plan(&j);
@@ -2292,8 +2432,231 @@ fn plan_json_a_secret_is_secret() {
     let (out, code) = go_plan(&["plan", "secret_user", "--distro", "debian12", "--json"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains(r#""desc":"user tpdev <secret>""#), "{out}");
+    assert!(out.contains(r#""op":"user tpdev <secret>""#), "{out}");
     assert!(!out.contains(PLAN_HASH), "{out}");
     assert!(!out.contains("plan-json-marker"), "{out}");
+}
+
+/// The text of a plan made again from the lines `plan --json` printed:
+/// the system line from the closing object's `os`, with ` (this machine)`
+/// when its `local` is true; a line for each `plan_op` from its `role`,
+/// `op` and `verb`; a barrier for each `plan_reboot`; the warnings; and
+/// the count line from `counts`. A line's count noun is not in its
+/// object, so it is empty here.
+fn text_of_plan_objects(out: &str) -> String {
+    use telepatch::plan::{Count, Line, Sentences, count_line};
+    let string_of = |o: &serde_json::Value, key: &str| -> String {
+        o[key]
+            .as_str()
+            .unwrap_or_else(|| panic!("no string {key:?} in {o}\n{out}"))
+            .to_string()
+    };
+    let number_of = |o: &serde_json::Value, key: &str| -> usize {
+        o[key]
+            .as_u64()
+            .unwrap_or_else(|| panic!("no number {key:?} in {o}\n{out}")) as usize
+    };
+    let objects: Vec<serde_json::Value> = out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{l:?}: {e}")))
+        .collect();
+    let (last, lines) = objects.split_last().expect("a closing object");
+    assert_eq!(last["ev"], "plan", "{out}");
+    let lines: Vec<Line> = lines
+        .iter()
+        .map(|o| match o["ev"].as_str() {
+            Some("plan_op") => Line::Op {
+                window: number_of(o, "window"),
+                id: number_of(o, "id"),
+                role: string_of(o, "role"),
+                subject: string_of(o, "op"),
+                verb: string_of(o, "verb"),
+                noun: String::new(),
+            },
+            Some("plan_reboot") => Line::Reboot {
+                window: number_of(o, "window"),
+            },
+            _ => panic!("neither a plan_op nor a plan_reboot: {o}\n{out}"),
+        })
+        .collect();
+    let mut system = string_of(last, "os");
+    if last["local"]
+        .as_bool()
+        .unwrap_or_else(|| panic!("no `local`: {out}"))
+    {
+        system.push_str(" (this machine)");
+    }
+    let warnings: Vec<String> = last["warnings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no `warnings`: {out}"))
+        .iter()
+        .map(|w| w.as_str().expect("a warning is a string").to_string())
+        .collect();
+    let counts: Vec<Count> = last["counts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no `counts`: {out}"))
+        .iter()
+        .map(|c| Count {
+            what: string_of(c, "what"),
+            n: number_of(c, "n"),
+        })
+        .collect();
+    let said = Sentences {
+        system,
+        lines,
+        warnings,
+    };
+    let mut text = vec![said.system.clone()];
+    text.extend(said.text_lines());
+    text.push(String::new());
+    if !said.warnings.is_empty() {
+        text.extend(said.warnings.iter().cloned());
+        text.push(String::new());
+    }
+    text.push(count_line(&counts));
+    text.join("\n") + "\n"
+}
+
+/// `plan --json` gives the sentences `plan` prints, as objects: the text
+/// is made again from them, for a plan of a distro and of this machine.
+#[test]
+fn plan_json_objects_make_the_text_of_the_plan_again() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    for name in ["two_windows", "barriers", "secret_user"] {
+        for distro in [Some("debian12"), None] {
+            let mut a = vec!["plan", name, "--vars", &v];
+            if let Some(distro) = distro {
+                a.extend(["--distro", distro]);
+            }
+            let (text, code) = go_plan(&a);
+            assert_eq!(code, 0, "{text}");
+            a.push("--json");
+            let (out, code) = go_plan(&a);
+            assert_eq!(code, 0, "{out}");
+            assert_eq!(
+                text_of_plan_objects(&out),
+                text,
+                "{name} {distro:?}:\n{out}"
+            );
+            // A plan of this machine says so in `local`, not in `os`.
+            let last: serde_json::Value =
+                serde_json::from_str(out.lines().last().unwrap()).unwrap();
+            assert_eq!(last["local"], distro.is_none(), "{out}");
+            let os = last["os"].as_str().unwrap();
+            let system = text.lines().next().unwrap();
+            match distro {
+                Some(_) => assert_eq!(system, os, "{out}"),
+                None => assert_eq!(system, format!("{os} (this machine)"), "{out}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn plan_json_a_reboot_barrier_is_one_plan_reboot_in_its_place() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let base = ["plan", "barriers", "--distro", "debian12", "--vars", &v];
+    let mut j = base.to_vec();
+    j.push("--json");
+    let (out, code) = go_plan(&j);
+    assert_eq!(code, 0, "{out}");
+    let objects: Vec<serde_json::Value> = out
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{l:?}: {e}")))
+        .collect();
+    let places: Vec<String> = objects
+        .iter()
+        .map(|o| match o.get("window") {
+            Some(w) => format!("{} {w}", o["ev"].as_str().unwrap()),
+            None => o["ev"].as_str().unwrap().to_string(),
+        })
+        .collect();
+    assert_eq!(
+        places,
+        [
+            "plan_reboot 0",
+            "plan_op 1",
+            "plan_reboot 1",
+            "plan_op 2",
+            "plan"
+        ],
+        "{out}"
+    );
+    // A barrier is the host and the last window before it, and no more.
+    assert_eq!(
+        out.lines().next(),
+        Some(r#"{"ev":"plan_reboot","host":"debian12","window":0}"#)
+    );
+    assert_eq!(
+        out.lines().nth(2),
+        Some(r#"{"ev":"plan_reboot","host":"debian12","window":1}"#)
+    );
+    // The marked op says so after its verb, and a barrier is not counted.
+    assert_eq!(objects[1]["verb"], "write, needs reboot", "{out}");
+    assert_eq!(
+        objects[4]["counts"],
+        serde_json::json!([{"what": "file", "n": 2}]),
+        "{out}"
+    );
+    // The working view has the two barriers in the same places.
+    let mut t = base.to_vec();
+    t.push("--shell");
+    let (shell, code) = go_plan(&t);
+    assert_eq!(code, 0, "{shell}");
+    let places: Vec<String> = shell
+        .lines()
+        .filter_map(|l| {
+            if l == "-- reboot if pending --" {
+                Some("reboot".to_string())
+            } else {
+                l.strip_prefix("window ")
+                    .map(|rest| format!("window {}", rest.split(' ').next().unwrap()))
+            }
+        })
+        .collect();
+    assert_eq!(
+        places,
+        ["reboot", "window 1", "reboot", "window 2"],
+        "{shell}"
+    );
+}
+
+/// The command prints the events `telepatch::testing::plan_events` gives
+/// for the same playbook, vars and distro, one per line.
+#[test]
+fn plan_json_prints_the_events_the_library_gives() {
+    let d = tempfile::tempdir().unwrap();
+    let v = host_vars(d.path());
+    let host = telepatch::testing::FixtureHost::new(
+        "ubuntu2404",
+        telepatch::facts::os::Os::fixture("ubuntu2404").unwrap(),
+        std::rc::Rc::new(Vars {
+            dir: d.path().join("out"),
+            greeting: "hello".into(),
+        }),
+    );
+    for (i, name) in ["two_windows", "secret_user", "barriers"]
+        .into_iter()
+        .enumerate()
+    {
+        let (out, code) = go_plan(&[
+            "plan",
+            name,
+            "--distro",
+            "ubuntu2404",
+            "--vars",
+            &v,
+            "--json",
+        ]);
+        assert_eq!(code, 0, "{out}");
+        let want: String = telepatch::testing::plan_events(&plan_pbs()[i], &host)
+            .iter()
+            .map(|e| format!("{}\n", e.line()))
+            .collect();
+        assert_eq!(out, want, "{name}");
+    }
 }
 
 #[test]
@@ -2337,7 +2700,18 @@ fn plan_json_an_error_is_one_error_object_with_the_text_faces_message() {
 fn plan_without_json_prints_no_object() {
     let d = tempfile::tempdir().unwrap();
     let v = host_vars(d.path());
+    // The plan's sentences.
     let (out, code) = go_plan(&["plan", "two_windows", "--vars", &v]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.lines().next().unwrap().ends_with(" (this machine)"),
+        "{out}"
+    );
+    assert!(out.ends_with("No host contacted.\n"), "{out}");
+    assert!(!out.contains("\n      | "), "{out}");
+    assert!(!out.lines().any(|l| l.starts_with('{')), "{out}");
+    // The working view.
+    let (out, code) = go_plan(&["plan", "two_windows", "--vars", &v, "--shell"]);
     assert_eq!(code, 0, "{out}");
     assert!(
         out.starts_with("note: local plan; facts assumed absent (no probes)\nhost local "),

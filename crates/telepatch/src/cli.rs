@@ -1,5 +1,6 @@
 //! The playbook runner: a playbook repo's own binary calls [`main`] with its
-//! playbooks. Subcommands: `list`, `plan <name> [--distro D] [--vars f] [--json]`,
+//! playbooks. Subcommands: `list`,
+//! `plan <name> [--distro D] [--vars f] [--shell | --json]`,
 //! `run <name> (--local | --host <dest>... | --inventory <file> [--limit n,..])
 //! [--ssh-key <path>] [--ssh-option K=V]... [--vars f] [--log f]
 //! [--serial n] [--max-fail n] [--only a,b] [--reboot auto|never]
@@ -52,14 +53,32 @@
 //! an error of the argument parser itself is printed as without `--json`.
 //! Without `--json` the output is the same to a terminal, a pipe or a file.
 //!
-//! `plan --json` prints the plan as objects instead of text: one
-//! `plan_op` per op (host, window, id, role and the `desc` its
-//! `op_start` would carry) in the order the run sends them, then one
-//! `{"ev":"plan","exit":0,..}` with the host, its OS, the blocking reads
-//! and the closing warnings; without `--distro` its `local` is true
-//! instead of the `note:` line. No object holds a script, a time or a
-//! nonce, so the same input prints the same bytes. A usage error, or a
-//! playbook that panics while it is planned, is one `error` object.
+//! `plan` prints the plan's sentences ([`crate::plan::Sentences`]): the
+//! system, one line for each op after the merges with its role, its
+//! subject and a verb, the reboot barriers in their places, the `sh!`
+//! warnings and a count line that ends `No host contacted.` With
+//! `--distro` the system is that distro's embedded os-release fixture;
+//! without it the plan is of this machine and the system line ends
+//! ` (this machine)`. `plan --shell` prints the working view instead
+//! ([`crate::plan::render_windows_with`]): the windows, each op with its
+//! id, its read and write keys and the shell that would be sent, after a
+//! `note: local plan; ..` line when there is no `--distro`. `--shell`
+//! with `--json` is a usage error: no object holds a script.
+//!
+//! `plan --json` prints the plan's sentences as objects instead of text
+//! ([`crate::plan::plan_events`]), so the text can be made again from
+//! them. One `plan_op` per op in the order the run sends them: the host,
+//! the line's `role`, its subject as `op` and its `verb`, and the
+//! `window`, the `id` and the `desc` its `op_start` would carry, which
+//! join the line to a run. One `plan_reboot` per reboot barrier in its
+//! place: the host and the last window before it. Then one
+//! `{"ev":"plan","exit":0,..}` with the host, `os` (the system line's
+//! words), the blocking reads, `local`, `counts` (the count line's
+//! terms) and the warnings; without `--distro` its `local` is true and
+//! its `os` is still the words alone, with no ` (this machine)`. No
+//! object holds a script, a time or a nonce, so the same input prints the
+//! same bytes. A usage error, or a playbook that panics while it is
+//! planned, is one `error` object.
 //!
 //! `cache usage` and `cache purge` take the same targets as `run` (`--local`,
 //! `--host`, `--inventory [--limit]`, `--ssh-key`/`-i`, `--ssh-option`,
@@ -90,7 +109,7 @@ use crate::facts::os::Os;
 use crate::inventory::{InvHost, Inventory};
 use crate::role::Playbook;
 use crate::secret::SecretBackend;
-use crate::testing::{self, FixtureHost};
+use crate::testing::{self, FakeExecutor, FixtureHost};
 use crate::transport::local::LocalTransport;
 use crate::transport::ssh::SshTransport;
 use crate::vars::VarLayer;
@@ -106,17 +125,29 @@ struct Cli {
 enum Cmd {
     /// Print the playbook names.
     List,
-    /// Render the optimized plan without applying anything.
+    /// Print what the playbook asks for, applying nothing.
+    ///
+    /// The text is the plan's sentences: the system, one line for each op
+    /// after the merges with its role, its subject and a verb, and a count.
+    /// No host is contacted. `--shell` and `--json` print the same plan
+    /// another way.
     Plan {
+        /// The playbook to plan (`list` prints the names).
         name: String,
         /// TOML file deserialized into the playbook's vars.
         #[arg(long)]
         vars: Option<PathBuf>,
-        /// Plan against an embedded os-release fixture instead of this host.
+        /// Plan for an embedded os-release fixture instead of this machine.
         #[arg(long)]
         distro: Option<String>,
-        /// Print one JSON object per op and a closing `plan` object
-        /// instead of the text; an error is one `error` object.
+        /// Print the working view instead: the windows, each op with its id,
+        /// its read and write keys and the shell that would be sent. Not
+        /// with `--json`.
+        #[arg(long)]
+        shell: bool,
+        /// Print the same sentences as JSON instead of the text: one JSON
+        /// object per op, one per reboot barrier and a closing `plan`
+        /// object; an error is one `error` object.
         #[arg(long)]
         json: bool,
     },
@@ -395,8 +426,14 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
             name,
             vars,
             distro,
+            shell,
             json,
         } => {
+            if shell && json {
+                return err(
+                    "--shell and --json cannot be used together: the JSON holds no script".into(),
+                );
+            }
             let pb = match find(&name) {
                 Ok(p) => p,
                 Err(m) => return err(m),
@@ -405,6 +442,8 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
                 Ok(v) => v,
                 Err(m) => return err(m),
             };
+            // Without a distro the plan is of this machine.
+            let this_machine = distro.is_none();
             let (host, note) = match distro {
                 Some(d) => match Os::fixture(&d) {
                     Some(os) => (FixtureHost::new(d, os, Rc::new(vars)), ""),
@@ -433,15 +472,36 @@ fn dispatch<V: DeserializeOwned + Default + 'static>(
                 let Ok(mut evs) = evs else {
                     return failed();
                 };
+                // `os` stays the system line's words: `local` is what
+                // the text says with ` (this machine)`.
                 if let Some(Event::Plan { local, .. }) = evs.last_mut() {
-                    *local = !note.is_empty();
+                    *local = this_machine;
                 }
                 return (evs.iter().map(|e| format!("{}\n", e.line())).collect(), 0);
             }
-            let plan =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| testing::plan(pb, &host)));
-            match plan {
-                Ok(p) => (format!("{note}{p}"), 0),
+            if shell {
+                // The working view: the windows, the op ids, the keys and
+                // the shell, after the note when the plan is of this machine.
+                let plan = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    testing::plan(pb, &host)
+                }));
+                return match plan {
+                    Ok(p) => (format!("{note}{p}"), 0),
+                    Err(_) => failed(),
+                };
+            }
+            // The plan's sentences. A plan of this machine says so in its
+            // system line; its last line already says no host was contacted.
+            let said = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                testing::sentences_with(pb, &host, FakeExecutor::new())
+            }));
+            match said {
+                Ok(mut s) => {
+                    if this_machine {
+                        s.system.push_str(" (this machine)");
+                    }
+                    (s.render(), 0)
+                }
                 Err(_) => failed(),
             }
         }

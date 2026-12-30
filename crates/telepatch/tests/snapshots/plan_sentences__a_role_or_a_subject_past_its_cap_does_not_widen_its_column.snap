@@ -1,0 +1,10 @@
+---
+source: crates/telepatch/tests/plan_sentences.rs
+expression: t
+---
+ubuntu 24.04
+  a_role_with_a_name_past_the_cap   group builders   create
+  short   file /etc/a/path/that/is/longer/than/the/cap/of/the/subject/column.conf   write
+  short   group ops        create
+
+2 groups, 1 file. No host contacted.

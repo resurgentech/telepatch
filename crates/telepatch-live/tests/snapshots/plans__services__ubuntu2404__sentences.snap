@@ -1,0 +1,16 @@
+---
+source: crates/telepatch-live/tests/plans.rs
+expression: text
+---
+ubuntu 24.04
+  (no role)   unit tp-probe.service                   write
+  (no role)   unit tp-probe.service.d/override.conf   write drop-in
+  (no role)   file /etc/tp-probe.conf                 write
+  (no role)   unit tp-probe-off.service               write
+  (no role)   svc tp-probe.service                    enable, start
+  (no role)   svc tp-probe.service                    restart if unit tp-probe.service changes
+  (no role)   svc tp-probe.service                    reload if file /etc/tp-probe.conf changes
+  (no role)   svc tp-probe-off.service                stop, disable
+  (no role)   svc tp-probe-masked.service             stop, mask
+
+3 unit files, 1 file, 5 services. No host contacted.

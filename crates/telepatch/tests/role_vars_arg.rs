@@ -1,7 +1,7 @@
 //! A role takes its vars as an argument: `r<V>(h: &Host<V>, vars: &RVars)`
 //! is generic over the site's vars type, so a library role is called from
 //! playbooks whose `V` differ, with `&h.vars.<section>`. Plans are traced
-//! through `cli plan` under `testing::sandbox()`.
+//! through `cli plan --shell` under `testing::sandbox()`.
 
 use serde::Deserialize;
 use telepatch::cli::run_with_args;
@@ -112,6 +112,8 @@ fn plan(
         name,
         "--distro".into(),
         "ubuntu2404".into(),
+        // the working view: its role headings and script lines are read here
+        "--shell".into(),
     ];
     a.extend(extra.iter().map(|s| s.to_string()));
     run_with_args(

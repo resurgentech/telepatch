@@ -1,0 +1,7 @@
+---
+source: crates/telepatch/tests/plan_sentences.rs
+expression: t
+---
+ubuntu 24.04
+
+Nothing to do. No host contacted.

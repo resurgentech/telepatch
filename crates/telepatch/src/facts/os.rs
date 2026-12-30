@@ -48,6 +48,25 @@ impl std::error::Error for OsParseError {}
 /// Shell command the transport runs to read the os-release file.
 pub const READ_COMMAND: &str = "cat /etc/os-release 2>/dev/null || cat /usr/lib/os-release";
 
+impl Distro {
+    /// The distro's name in lower case, as the first line of a plan says
+    /// it: `ubuntu`, `pop-os`, `rocky`, `alma`, `amazon`; for a distro
+    /// the engine has no name for, its os-release `ID`.
+    pub fn name(&self) -> &str {
+        match self {
+            Distro::Debian => "debian",
+            Distro::Ubuntu => "ubuntu",
+            Distro::PopOs => "pop-os",
+            Distro::Fedora => "fedora",
+            Distro::Rocky => "rocky",
+            Distro::Alma => "alma",
+            Distro::Amazon => "amazon",
+            Distro::Arch => "arch",
+            Distro::Other(id) => id,
+        }
+    }
+}
+
 impl Version {
     /// The `VERSION_ID` as the host reports it ("" if absent).
     pub fn as_str(&self) -> &str {
@@ -281,6 +300,27 @@ mod tests {
             assert_eq!(os.version.as_str(), version, "{name} version");
             assert_eq!(os.version.major(), major, "{name} major");
         }
+    }
+
+    #[test]
+    fn a_distro_has_a_lower_case_name() {
+        let table = [
+            ("debian12", "debian"),
+            ("ubuntu2404", "ubuntu"),
+            ("pop-os", "pop-os"),
+            ("fedora43", "fedora"),
+            ("rockylinux9", "rocky"),
+            ("almalinux10", "alma"),
+            ("amazonlinux2023", "amazon"),
+            ("arch", "arch"),
+            ("omarchy-host", "omarchy"),
+        ];
+        for (fx, name) in table {
+            assert_eq!(fixture(fx).distro.name(), name, "{fx}");
+        }
+        // A distro the engine has no name for is its os-release ID.
+        let os = Os::parse("ID=nixos\nVERSION_ID=25.11\n").unwrap();
+        assert_eq!(os.distro.name(), "nixos");
     }
 
     #[test]

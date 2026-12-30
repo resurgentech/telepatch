@@ -1,0 +1,11 @@
+---
+source: crates/telepatch-live/tests/plans.rs
+expression: text
+---
+ubuntu 24.04
+  (no role)   file ~/file-marker as tpnologin           write
+  (no role)   sh id -un > "$HOME/marker" as tpnologin   run
+
+warning: sh! in a role body at telepatch-live/src/site/local_user.rs:48
+
+1 file, 1 command. No host contacted.

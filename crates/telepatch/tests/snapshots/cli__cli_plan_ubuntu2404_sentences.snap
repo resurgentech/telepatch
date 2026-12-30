@@ -1,0 +1,11 @@
+---
+source: crates/telepatch/tests/cli.rs
+expression: out
+---
+ubuntu 24.04
+  greet   file /srv/greeting   write
+  greet   sh echo hi           run
+
+warning: sh! in a role body at crates/telepatch/tests/cli.rs:22
+
+1 file, 1 command. No host contacted.

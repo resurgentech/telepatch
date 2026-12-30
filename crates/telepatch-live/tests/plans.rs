@@ -1,15 +1,18 @@
-//! The fixture site's plans, pinned. `live-site plan <playbook> --distro
-//! ubuntu2404` of each of the site's five playbooks is a snapshot under
-//! `tests/snapshots/`: what the built binary prints, which is also what the
-//! crate's library plans in this process. The two files under `vars/` hold
-//! the playbooks' own defaults, so a plan with one is the plan without.
-//! Planning starts no shell, no ssh and no machine.
+//! The fixture site's plans, pinned. Each of the site's five playbooks has
+//! two snapshots under `tests/snapshots/`, both what the built binary
+//! prints: `live-site plan <playbook> --distro ubuntu2404` is the plan's
+//! sentences, and the same command with `--shell` is the working view, with
+//! the windows, the op ids and the shell. Each is also what the crate's
+//! library plans in this process. The two files under `vars/` hold the
+//! playbooks' own defaults, so a plan with one is the plan without. Planning
+//! starts no shell, no ssh and no machine.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use telepatch::Playbook;
-use telepatch::testing::{plan_for, plan_for_playbook};
+use telepatch::facts::os::Os;
+use telepatch::testing::{FixtureHost, plan_for, plan_for_playbook, plan_sentences};
 use telepatch::vars::{load_file_for, load_for};
 use telepatch_live::site::{self, Vars};
 
@@ -42,15 +45,21 @@ fn site_prints(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-/// `live-site plan <name> --distro ubuntu2404`.
+/// `live-site plan <name> --distro ubuntu2404 --shell`: the working view,
+/// with the windows, the op lines and each op's script.
 fn plan(name: &str) -> String {
-    site_prints(&["plan", name, "--distro", DISTRO])
+    site_prints(&["plan", name, "--distro", DISTRO, "--shell"])
 }
 
-/// `live-site plan <name> --vars <file> --distro ubuntu2404`.
+/// `live-site plan <name> --vars <file> --distro ubuntu2404 --shell`.
 fn plan_with(name: &str, file: &Path) -> String {
     let file = file.to_str().unwrap();
-    site_prints(&["plan", name, "--vars", file, "--distro", DISTRO])
+    site_prints(&["plan", name, "--vars", file, "--distro", DISTRO, "--shell"])
+}
+
+/// `live-site plan <name> --distro ubuntu2404`: the plan's sentences.
+fn sentences(name: &str) -> String {
+    site_prints(&["plan", name, "--distro", DISTRO])
 }
 
 /// The library's playbook `name`.
@@ -101,11 +110,18 @@ fn changed_ops(a: &str, b: &str) -> Vec<String> {
         .collect()
 }
 
-/// Holds `live-site plan <name> --distro ubuntu2404` to
+/// Holds `live-site plan <name> --distro ubuntu2404 --shell` to
 /// `tests/snapshots/plans__<name>__ubuntu2404.snap`.
 fn pinned(name: &str) {
     let text = plan(name);
     insta::assert_snapshot!(format!("{name}__{DISTRO}"), text);
+}
+
+/// Holds `live-site plan <name> --distro ubuntu2404` to
+/// `tests/snapshots/plans__<name>__ubuntu2404__sentences.snap`.
+fn pinned_sentences(name: &str) {
+    let text = sentences(name);
+    insta::assert_snapshot!(format!("{name}__{DISTRO}__sentences"), text);
 }
 
 #[test]
@@ -142,6 +158,31 @@ fn the_plan_of_local_user_nologin_is_pinned() {
 }
 
 #[test]
+fn the_sentences_of_services_are_pinned() {
+    pinned_sentences("services");
+}
+
+#[test]
+fn the_sentences_of_reboot_are_pinned() {
+    pinned_sentences("reboot");
+}
+
+#[test]
+fn the_sentences_of_undo_fs_are_pinned() {
+    pinned_sentences("undo_fs");
+}
+
+#[test]
+fn the_sentences_of_local_user_are_pinned() {
+    pinned_sentences("local_user");
+}
+
+#[test]
+fn the_sentences_of_local_user_nologin_are_pinned() {
+    pinned_sentences("local_user_nologin");
+}
+
+#[test]
 fn the_binary_prints_the_plan_the_library_makes() {
     for name in PLAYBOOKS {
         assert_eq!(
@@ -149,6 +190,26 @@ fn the_binary_prints_the_plan_the_library_makes() {
             plan_for_playbook(DISTRO, &playbook(name), None),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn the_binary_prints_the_sentences_the_library_makes() {
+    for name in PLAYBOOKS {
+        let pb = playbook(name);
+        let vars: Vars = load_file_for(&pb, None).unwrap();
+        let os = Os::fixture(DISTRO).unwrap();
+        let host = FixtureHost::new(DISTRO, os, std::rc::Rc::new(vars));
+        let text = sentences(name);
+        assert_eq!(text, plan_sentences(&pb, &host), "{name}");
+        // The sentences hold no window, no op line and no line of script.
+        assert!(text.starts_with("ubuntu 24.04\n"), "{name}:\n{text}");
+        assert!(text.ends_with("No host contacted.\n"), "{name}:\n{text}");
+        assert!(op_lines(&text).is_empty(), "{name}:\n{text}");
+        for line in text.lines() {
+            assert!(!line.starts_with("window "), "{name}: {line:?}");
+            assert!(!line.starts_with("      | "), "{name}: {line:?}");
+        }
     }
 }
 

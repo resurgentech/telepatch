@@ -1,0 +1,12 @@
+---
+source: crates/telepatch/tests/plan_sentences.rs
+expression: t
+---
+ubuntu 24.04
+  base, web, monitoring   pkg curl, git, nginx, prometheus-node-exporter   install
+  base                    file /etc/motd                                   write
+  web                     file /etc/nginx/conf.d/site.conf                 write
+  web                     svc nginx.service                                enable, start
+  web                     svc nginx.service                                restart if file /etc/nginx/conf.d/site.conf changes
+
+1 package install, 2 files, 2 services. No host contacted.

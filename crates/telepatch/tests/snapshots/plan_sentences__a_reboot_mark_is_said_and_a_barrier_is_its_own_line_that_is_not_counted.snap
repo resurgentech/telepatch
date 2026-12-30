@@ -1,0 +1,10 @@
+---
+source: crates/telepatch/tests/plan_sentences.rs
+expression: t
+---
+ubuntu 24.04
+  kernel   pkg linux-generic   install, needs reboot
+  reboot if pending
+  tools    pkg bpftrace        install
+
+2 package installs. No host contacted.

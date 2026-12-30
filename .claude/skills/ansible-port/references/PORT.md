@@ -75,10 +75,9 @@ facts (`bin_exists`, `bin_version`) and an if/else, not to translate it.
 tp import <roles-dir>/<role> --roles-path <roles-dir> --out <scratch> --report
 ```
 
-`tp` is not installed; from the playbook repo run it from the sibling
-telepatch checkout: `cargo run -q --manifest-path ../telepatch/Cargo.toml
--p tp -- import …` (the same form `scripts/check-conversion.sh` uses for
-`check-understanding`).
+`tp` is the installed command (`cargo install --locked --path crates/tp`
+in a telepatch checkout leaves it in cargo's bin directory); run it from the
+playbook repo.
 
 - The input is a role directory, a directory of roles, or a playbook.
   `--roles-path` says where roles live when it cannot be derived.
@@ -193,7 +192,7 @@ conventions the hand ports settled:
   tilde is left unquoted so `u`'s shell expands it. Do not rewrite to
   `/home/{u}`: the home comes from the passwd entry, not a guess. If the
   understanding doc says `creates` has no tilde expansion (an earlier doc
-  did), check the rendered plan: `[ -e ~/… ]` runs in `u`'s login shell,
+  did), check the plan's script (`--shell`): `[ -e ~/… ]` runs in `u`'s login shell,
   so the plan wins; record the correction in the doc's Review.
 - **Playbook entry.** A playbook is `Playbook::new(name, run)` where `run`
   is a plain fn returning a boxed future:
@@ -215,7 +214,7 @@ conventions the hand ports settled:
 - **Facts.** `s.bin_exists("cargo").await`, `s.bin_version("rustc").await`
   and `h.exists(p).await` are a round trip to the host. A fact read
   forces the ops it depends on to complete first (an implicit barrier),
-  and the plan shows it as a blocking read. Prefer a literal `unless =
+  and `tp plan --shell` counts it as a blocking read. Prefer a literal `unless =
   "command -v x"` on the op when the check and the action are one
   decision; use a fact only when the branch picks between different
   ops (absent, broken, working).
@@ -245,14 +244,17 @@ conventions the hand ports settled:
 ### 4. Build and plan
 
 ```
-cargo build
-tp-basic plan <playbook> --distro <d>          # e.g. container/rust_build
+tp plan <playbook> --distro <d>                # what the port asks for, in sentences
+tp plan <playbook> --distro <d> --shell        # the windows, the op ids and the shell
 ```
 
-`<playbook>` is the registered name (`container/<name>`). Read the plan:
-role order, package sets and shell lines per window. Compare with
-Outcomes. Then add the snapshot test: `tests/plans.rs` has one
-`<name>_plans` test calling `plan_for` for each of the 13 distros
+`tp plan` builds the site when anything changed, so there is no separate
+build step. `<playbook>` is the registered name (`container/<name>`, e.g.
+`container/rust_build`). The first command is the short answer: one line
+for each op after the merges, with its role, its subject and a verb. Read
+the plan with `--shell`: role order, package sets and shell lines per
+window. Compare with Outcomes. Then add the snapshot test:
+`tests/plans.rs` has one `<name>_plans` test calling `plan_for` for each of the 13 distros
 (`debian12 debian13 ubuntu2404 ubuntu2604 fedora43 fedora44 rockylinux9
 rockylinux10 almalinux9 almalinux10 amazonlinux2023 arch omarchy`) and
 `insta::assert_snapshot!`, with the snapshot path
@@ -273,8 +275,8 @@ snapshot to accept.
 - A renamed snapshot leaves the old file behind; remove stale ones with
   `cargo insta test --unreferenced=delete` (or by name), never by glob
   from memory.
-- Reading a plan against Outcomes, check at least: the package op comes
-  first in its role and holds exactly the Outcomes' names for that
+- Reading a plan (`--shell`) against Outcomes, check at least: the
+  package op comes first in its role and holds exactly the Outcomes' names for that
   family; one group of per-user ops per user (root once); families the
   doc gives no branch have no op; each `sh!` shows the `unless`/
   `creates`/`changed_if` the doc decided.

@@ -10,7 +10,8 @@
 //! one [`Event::Run`] and a check with one [`Event::Check`], the whole
 //! result, with no `host`. `run --json` prints the same lines on stdout,
 //! and a usage error there as one [`Event::Error`], also with no `host`.
-//! `plan --json` prints one [`Event::PlanOp`] per op and ends with one
+//! `plan --json` prints one [`Event::PlanOp`] per op, one
+//! [`Event::PlanReboot`] per reboot barrier in its place, and ends with one
 //! [`Event::Plan`], which has its `exit` first and then its `host`.
 //! [`read_log`] reads a log back; a line that is
 //! not an event, or that has a key its event does not, fails with its file
@@ -329,20 +330,42 @@ events! {
         items: Vec<String>,
     }
 
-    /// `plan --json`: one op of the plan, in the order the run sends them,
-    /// with the window and id the run's `window` and `op_start` give it,
-    /// and the `role` and `desc` its `op_start` carries.
-    "plan_op" => PlanOp { host: String, window: usize, id: usize, role: String, desc: String }
+    /// `plan --json`: one op of the plan, in the order the run sends them.
+    /// `role`, `op` and `verb` are the op's line of the plan's sentences
+    /// ([`crate::plan::Line`]): its role, its subject and its verb as the
+    /// text prints them, a guard and a reboot mark after the verb. `window`,
+    /// `id` and `desc` join the line to a run: the window and id the run's
+    /// `window` and `op_start` give the op, and `role` and `desc` are the
+    /// ones its `op_start` carries.
+    "plan_op" => PlanOp {
+        host: String,
+        window: usize,
+        id: usize,
+        role: String,
+        desc: String,
+        op: String,
+        verb: String,
+    }
 
-    /// `plan --json`: the last line. `os` and `blocking_reads` are the text
-    /// plan's header, `warnings` the lines it ends with; `local` is true
-    /// when the plan is of this machine, its facts assumed absent.
+    /// `plan --json`: a reboot barrier, in its place among the `plan_op`
+    /// lines. `window` is the number of the last window before it, 0
+    /// before the first.
+    "plan_reboot" => PlanReboot { host: String, window: usize }
+
+    /// `plan --json`: the last line. `os` is the words of the text's system
+    /// line (`ubuntu 24.04`). `local` is true when the plan is of this
+    /// machine, its facts assumed absent: the text's system line then ends
+    /// ` (this machine)`, which `os` does not hold. `blocking_reads` is
+    /// the working view's. `counts` is the terms of the text's count line in
+    /// order, empty for a plan with no op, and `warnings` its `warning:`
+    /// lines.
     "plan" => Plan {
         exit: i32,
         host: String,
         os: String,
         blocking_reads: usize,
         local: bool,
+        counts: Vec<crate::plan::Count>,
         warnings: Vec<String>,
     }
 
@@ -363,7 +386,9 @@ events! {
 
     /// `run --json` and `plan --json`: a usage error found after the
     /// arguments parse, or a plan that panicked, the only line printed.
-    /// `exit` is 2.
+    /// `exit` is 2 from a site, and 2 or 1 from `tp`, which prints the
+    /// object for a failure of its own: 2 when there is no one site to
+    /// start or to build, 1 when the failure is cargo's.
     "error" => Error { exit: i32, message: String }
 }
 

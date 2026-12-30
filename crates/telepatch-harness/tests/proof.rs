@@ -647,24 +647,48 @@ fn the_example_site_plans_one_package_op_for_ubuntu_2404() {
         "no example site at {}: cargo test builds it, and so does cargo build -p telepatch-harness --example proof-site",
         site.display()
     );
-    let o = Command::new(&site)
-        .args(["plan", playbook::NAME, "--distro", "ubuntu2404"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&o.stdout).into_owned();
-    assert!(
-        o.status.success(),
-        "{text}{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
+    // What `proof-site plan proof --distro ubuntu2404 <more>..` prints.
+    let plan = |more: &[&str]| {
+        let o = Command::new(&site)
+            .args(["plan", playbook::NAME, "--distro", "ubuntu2404"])
+            .args(more)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&o.stdout).into_owned();
+        assert!(
+            o.status.success(),
+            "{text}{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        text
+    };
+    let pkg = playbook::PACKAGE;
+
+    // The plan's sentences: the system, the one op and the count.
+    let text = plan(&[]);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert_eq!(lines[0], "ubuntu 24.04", "{text}");
+    let words: Vec<&str> = lines[1].split("   ").collect();
+    assert!(lines[1].starts_with("  "), "{text}");
+    assert_eq!(words.len(), 3, "role, subject and verb: {text}");
+    assert_eq!(words[1], format!("pkg {pkg}"), "{text}");
+    assert_eq!(words[2], "install", "{text}");
+    assert_eq!(lines[2], "", "{text}");
+    assert_eq!(lines[3], "1 package install. No host contacted.", "{text}");
+    assert!(text.ends_with('\n'), "{text}");
+    assert!(!text.contains("warning:"), "{text}");
+
+    // The working view, `--shell`: the window's one op, its keys and its
+    // script.
+    let text = plan(&["--shell"]);
     assert!(
         text.starts_with("host ubuntu2404 (os: Debian/Ubuntu 24.04)\n"),
         "{text}"
     );
     let ops: Vec<&str> = text.lines().filter(|l| l.starts_with("  #")).collect();
     assert_eq!(ops.len(), 1, "{text}");
-    let pkg = playbook::PACKAGE;
     assert!(
         ops[0].contains(" pkg as shell:root ") && ops[0].contains(&format!("writes [pkg:{pkg}]")),
         "{text}"

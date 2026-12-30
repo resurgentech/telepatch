@@ -106,7 +106,7 @@ reviewed by the user. Or: decided by NAME on YYYY-MM-DD.>
 ## Port notes
 
 (Phase 2. Filled while porting: mapping choices, every `sh!` with its
-justification or its HACK marker, what `plan` showed, equivalence
+justification or its HACK marker, what `tp plan --shell` showed, equivalence
 results.)
 
 ## Review

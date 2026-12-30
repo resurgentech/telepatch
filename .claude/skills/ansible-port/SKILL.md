@@ -18,7 +18,7 @@ agent (agent-alone mode).
    `references/UNDERSTAND.md`. Template: `templates/understanding.md`.
 2. **Port.** Run `tp import` for a first draft, resolve each `TODO(port)`
    against the YAML and the doc, rewrite into idiomatic Rust, dry-run with
-   `plan`, prove it equivalent on the images and present the diff. Method,
+   `tp plan`, prove it equivalent on the images and present the diff. Method,
    the TODO table and the Ansible-to-telepatch mapping: `references/PORT.md`.
 
 ## How to think
@@ -202,9 +202,9 @@ the reviewer's.
 5. Review (interactive) or record the decision (agent-alone).
 6. If the decision is "build a primitive first", stop here and hand the
    shape to the telepatch repo. Otherwise follow `references/PORT.md`:
-   `tp import`, resolve the TODOs, rewrite, `cargo build`, `tp-basic
-   plan`, plan snapshots on all 13 distros, `ANSIBLE_SHA=<SOURCE commit>
-   just test-container`, present the diff.
+   `tp import`, resolve the TODOs, rewrite, `tp plan <playbook> --distro
+   <d> --shell`, plan snapshots on all 13 distros,
+   `ANSIBLE_SHA=<SOURCE commit> just test-container`, present the diff.
 7. When equivalence passes, move the understanding into code comments and
    remove the role from `conversion/`.
 

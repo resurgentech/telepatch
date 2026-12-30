@@ -161,7 +161,8 @@ name passed on as typed:
 
 ```
 tp list                                     # playbook names
-tp plan rust_build --distro rockylinux10    # the optimized plan, nothing applied
+tp plan rust_build --distro rockylinux10    # what the playbook asks for, nothing applied
+tp plan rust_build --distro rockylinux10 --shell   # the same plan with its windows and the shell
 tp run  rust_build --local --vars v.toml    # apply to this machine
 tp run  rust_build --host bot@10.0.0.7 --host bot@10.0.0.8 --vars v.toml --log run.jsonl
 tp -C ../other-site plan site --distro debian13   # the same, for the site in another directory
@@ -191,10 +192,28 @@ scp "$(tp build)" bot@10.0.0.7:    # the site's static binary, onto a machine
 tp build --json                    # {"path":"…/rust_build","target":"x86_64-unknown-linux-musl","size":…}
 ```
 
+`plan` prints what the playbook asks for in sentences: the system, one line
+for each op after the merges with its role, its subject and a verb, and a
+count. No host is contacted:
+
+```
+$ tp plan dev_desktop --distro ubuntu2404
+ubuntu 24.04
+  tmux   pkg tmux, tmuxp   install
+
+1 package install. No host contacted.
+```
+
+`plan --shell` adds the shell: it prints the engine's working view of the
+same plan instead, with the windows, each op's id and its read and write
+keys, and under each op the script that would be sent. `plan --json` prints
+the plan as one JSON object per line.
+
 `plan --distro` renders against an embedded os-release fixture for any of
 the fifteen supported distro releases, so you can see what a host would get
-without having one. `run --local` applies to the machine the binary is on, as
-root or through `sudo -n -H`. `run --host` applies over SSH to each destination
+without having one; without `--distro` the plan is of the machine you are
+on, and its first line says so. `run --local` applies to the machine the
+binary is on, as root or through `sudo -n -H`. `run --host` applies over SSH to each destination
 in parallel, with your ssh config, agent and keys, or `--ssh-key` and
 `--ssh-option K=V` when you want to be explicit.
 
