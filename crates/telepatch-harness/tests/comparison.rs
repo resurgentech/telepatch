@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use support::{
-    CHILD_DIR, ChildTest, ansible_stub, calls, capture_ssh, machine_provider, site_run_log,
-    site_stub, stub, write_log,
+    CHILD_DIR, ChildTest, ansible_stub, calls, capture_ssh, machine_provider, seeding_ssh,
+    site_run_log, site_stub, write_log,
 };
 use telepatch_harness::{Ansible, Case, Comparison, Providers, Site, run_with};
 use tp::matching::{MatchReport, MatchRequest, answer};
@@ -51,6 +51,7 @@ fn comparison(d: &Path, differences: Option<PathBuf>) -> Comparison {
         memory_gib: 2,
         disk_gib: Some(10),
         users: vec!["bot".to_string()],
+        pre_seed: None,
         differences,
         distro: None,
     }
@@ -58,29 +59,9 @@ fn comparison(d: &Path, differences: Option<PathBuf>) -> Comparison {
 
 /// Runs the case through the runner in `d`; its output and exit code.
 fn run_case(d: &Path, c: Comparison) -> (u8, String) {
-    run_case_with(d, c, Seed::Never)
-}
-
-/// How a test's case starts its comparison.
-enum Seed {
-    /// `Comparison::run`, which takes no pre-seed.
-    Never,
-    /// `Comparison::run_with_pre_seed`, given none.
-    None,
-    /// `Comparison::run_with_pre_seed`, given the script at this path.
-    Script(PathBuf),
-}
-
-/// Runs the case through the runner in `d`, started as `seed` says; its
-/// output and exit code.
-fn run_case_with(d: &Path, c: Comparison, seed: Seed) -> (u8, String) {
     let verdict = d.join("verdict");
     let cases = [Case::new(CASE, move |cx| {
-        let r = match &seed {
-            Seed::Never => c.run(cx)?,
-            Seed::None => c.run_with_pre_seed(cx, None)?,
-            Seed::Script(p) => c.run_with_pre_seed(cx, Some(p))?,
-        };
+        let r = c.run(cx)?;
         let line = format!(
             "{:?} {} {}",
             r.report.verdict, r.ansible_changed, r.site_changed
@@ -114,16 +95,12 @@ fn child_runs_a_comparison() {
     };
     let differences = d.join("differences.json");
     let differences = differences.is_file().then_some(differences);
-    // a test asks for a pre-seed by leaving the script in the directory, and
-    // for the entry point that takes one, given none, by leaving `no-pre-seed`
-    let seed = if d.join(PRE_SEED_FILE).is_file() {
-        Seed::Script(d.join(PRE_SEED_FILE))
-    } else if d.join("no-pre-seed").is_file() {
-        Seed::None
-    } else {
-        Seed::Never
-    };
-    let (code, out) = run_case_with(&d, comparison(&d, differences), seed);
+    // a test asks for a pre-seed by leaving the script in the directory
+    let mut c = comparison(&d, differences);
+    if d.join(PRE_SEED_FILE).is_file() {
+        c.pre_seed = Some(d.join(PRE_SEED_FILE));
+    }
+    let (code, out) = run_case(&d, c);
     std::fs::write(d.join("runner.out"), out).unwrap();
     std::fs::write(d.join("runner.code"), code.to_string()).unwrap();
 }
@@ -503,35 +480,6 @@ const PRE_SEED_CALL: &str = "[-T][-o][IdentitiesOnly=yes][bot@192.0.2.10][sudo -
 /// What the stub `ssh` prints for a pre-seed, stdout and then stderr.
 const PRE_SEED_PRINTED: &str = "seeded out\nseeded err\n";
 
-/// The `ssh` of a comparison with a pre-seed, at `<dir>/ssh` in place of
-/// [`capture_ssh`]'s. It answers the two capture calls as that one does. A
-/// call whose remote command is `sudo -n sh -s --` and nothing more is the
-/// pre-seed: it appends `pre-seed` to `<dir>/order`, keeps its stdin as
-/// `<dir>/pre-seed.got<N>` on the Nth machine the stub provider brought up,
-/// prints one line on stdout and one on stderr, and exits 3 when
-/// `<dir>/pre-seed.fails<N>` is there.
-fn seeding_ssh(dir: &Path, provider: &Path) -> PathBuf {
-    let d = dir.display();
-    let p = provider.display();
-    let body = format!(
-        r#"d='{d}'
-k=$(grep -c '^\[up\]' '{p}.calls')
-last=
-for a in "$@"; do last=$a; done
-case $last in
-"sudo -n sh -s --")
-    echo "pre-seed" >> "$d/order"
-    cat > "$d/pre-seed.got$k"
-    printf 'seeded out\n'
-    printf 'seeded err\n' >&2
-    if [ -f "$d/pre-seed.fails$k" ]; then exit 3; fi ;;
-*--versions*) cat > /dev/null; echo "ssh versions" >> "$d/order"; cat "$d/versions" ;;
-*) cat > /dev/null; echo "ssh state" >> "$d/order"; cat "$d/state$k" ;;
-esac"#
-    );
-    stub(dir, "ssh", &body)
-}
-
 /// A [`bed`] whose `ssh` answers a pre-seed too, with the script in place
 /// when `script`.
 fn seeding_bed(script: bool) -> tempfile::TempDir {
@@ -697,7 +645,9 @@ fn a_pre_seed_script_that_is_not_there_is_refused_before_any_machine() {
     std::fs::create_dir_all(p.join("src")).unwrap();
     site_stub(p);
     let missing = p.join("no-such-pre-seed.sh");
-    let (code, out) = run_case_with(p, comparison(p, None), Seed::Script(missing.clone()));
+    let mut c = comparison(p, None);
+    c.pre_seed = Some(missing.clone());
+    let (code, out) = run_case(p, c);
     assert_eq!(code, 1, "{out}");
     assert!(
         out.contains(&format!(
@@ -707,7 +657,9 @@ fn a_pre_seed_script_that_is_not_there_is_refused_before_any_machine() {
         "{out}"
     );
     // a directory is not a script either
-    let (code, out) = run_case_with(p, comparison(p, None), Seed::Script(p.join("src")));
+    let mut c = comparison(p, None);
+    c.pre_seed = Some(p.join("src"));
+    let (code, out) = run_case(p, c);
     assert_eq!(code, 1, "{out}");
     assert!(
         out.contains(&format!(
@@ -721,10 +673,10 @@ fn a_pre_seed_script_that_is_not_there_is_refused_before_any_machine() {
 }
 
 #[test]
-fn a_comparison_given_no_pre_seed_makes_the_calls_of_one_that_takes_none() {
+fn a_comparison_with_no_pre_seed_makes_no_pre_seed_call_and_keeps_no_file() {
+    // the `ssh` would answer a pre-seed, and the comparison has none
     let d = seeding_bed(false);
     let p = d.path();
-    std::fs::write(p.join("no-pre-seed"), "").unwrap();
     let r = compare_in_child(p);
     assert_eq!(r.code, 0, "{}", r.out);
     assert_eq!(r.order, strings(WHOLE), "{}", r.out);

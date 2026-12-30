@@ -182,7 +182,7 @@ fn the_note_says_live_bin_copies_the_fixture_site_beside_the_live_runner() {
     let para = &para[..para.find("</p>").unwrap()];
     for want in [
         "<code>live</code> and <code>live-site</code>",
-        "all four are static",
+        "all five are static",
     ] {
         assert!(para.contains(want), "the paragraph lacks {want:?}: {para}");
     }
@@ -242,7 +242,7 @@ fn the_justfile_has_one_recipe_for_the_runner_and_both_recipes_put_the_static_si
             "    target/debug/live \"$@\"\n",
         ),
         "-p telepatch-live --bin live --bin live-site\n",
-        "for f in harness-proof examples/proof-site live live-site; do",
+        "for f in harness-proof harness-compare examples/proof-site live live-site; do",
     ] {
         assert!(justfile.contains(want), "the justfile lacks {want:?}");
     }

@@ -461,7 +461,7 @@ fn check_cases(cases: &[Case]) -> Result<(), String> {
 }
 
 /// `[a-z0-9][a-z0-9-]*`, with `_` too when `underscore`.
-fn name_ok(name: &str, underscore: bool) -> bool {
+pub(crate) fn name_ok(name: &str, underscore: bool) -> bool {
     let first = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     name.bytes().next().is_some_and(first)
         && name
@@ -473,6 +473,13 @@ fn name_ok(name: &str, underscore: bool) -> bool {
 fn say(out: &mut dyn Write, line: &str) {
     let _ = writeln!(out, "{line}");
     let _ = out.flush();
+}
+
+/// The label of a run that starts now, as [`main`] makes it: the UTC time.
+/// For a binary that reads its own arguments and then hands its cases to
+/// [`run_with`].
+pub fn label_now() -> String {
+    run_label(SystemTime::now())
 }
 
 /// The UTC time `t` as `YYYYMMDDtHHMMSSz`.

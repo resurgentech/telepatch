@@ -395,9 +395,10 @@ chmod +x tests/docker-provider
 With a provider in place, run a test:
 
 ```
-just prove-machine      # the example site installs one package twice; the second run changes nothing
-just prove-comparison   # Ansible on one machine, the site on a second; they match only with the one written-down difference
-just prove-docker       # the same playbook in an ubuntu:24.04 container, through docker exec
+just prove-machine         # the example site installs one package twice; the second run changes nothing
+just prove-comparison      # Ansible on one machine, the site on a second; they match only with the one written-down difference
+just prove-compare-cases   # that comparison as a case of a case file, run by harness-compare (below)
+just prove-docker          # the same playbook in an ubuntu:24.04 container, through docker exec
 ```
 
 `prove-comparison` prints `tp match`'s answer on two real machines. Its
@@ -409,7 +410,12 @@ on the same captures without the file is not the same and names that one line.
 It prints both answers. It also needs `ansible-playbook`, and a provider that
 hands out a fresh machine at each call. The one-machine example hands out the
 same one, so both sides land on it. `just prove-comparison` works with the
-libvirt example, because each `up` is a fresh VM. `prove-docker` needs a `docker`
+libvirt example, because each `up` is a fresh VM. `prove-compare-cases` shows
+the case-file runner, `harness-compare`, on real machines: the proof lays out
+a small Ansible repository of one role, a one-line pre-seed, the differences
+file and a case file of one case under `target/`, starts `harness-compare` on
+them, and passes only when its answer is the same except that one difference.
+It needs what `prove-comparison` needs, and `git` and `tar`. `prove-docker` needs a `docker`
 client and a `tests/docker-provider`, the example above or another Docker
 provider. Docker comes from that provider only, never from your own `DOCKER_HOST` or
 `DOCKER_CONTEXT`; whether the provider's daemon is local is the provider's
@@ -418,7 +424,7 @@ business. With none, a Docker test fails with one line,
 `docker` command is run. Likewise with no `tests/machine-provider`, a
 machine test fails with one line,
 `FAIL machine: no machine provider at …/tests/machine-provider`. These are
-proofs, not gates: `just test` runs the same three against stubs.
+proofs, not gates: `just test` runs the same four against stubs.
 
 What each example needs, on the machine that runs it:
 
@@ -433,6 +439,80 @@ What each example needs, on the machine that runs it:
   of these that is missing.
 - The Docker example: a `docker` client and a Docker daemon you reach without a
   password.
+
+### Comparing a site with its Ansible source
+
+`harness-compare` runs the comparisons that a site's case file names. Each
+case runs an Ansible playbook, or a list of roles, on one fresh machine and
+the site's playbook on a second, and asks whether the two machines hold the
+same. It is a binary of `crates/telepatch-harness`. To get it, run
+`cargo install --locked --path crates/telepatch-harness --bin harness-compare`
+in a checkout of this repo, which leaves `harness-compare` in cargo's bin
+directory.
+
+```
+harness-compare --cases <file> --site <binary> --ansible <checkout> [<name>...]   # the named cases, or all of them
+harness-compare --cases <file> --list                                            # the names
+```
+
+It needs, on the machine that runs it:
+
+- a machine provider at `tests/machine-provider` in the directory you start
+  it in, one that hands out a fresh machine at each call, as the libvirt
+  example does;
+- `ansible-playbook`, `git`, `tar` and `ssh` on PATH;
+- the site's built binary, for `--site`;
+- a git checkout of the Ansible source that has the commit the case file
+  names, for `--ansible`. Nothing is fetched, and the checkout is only read.
+
+The case file is JSON:
+
+```json
+{
+  "ansible_commit": "<commit>",
+  "cases": [
+    {
+      "name": "web",
+      "playbook": "web",
+      "ansible": {"roles": ["web"], "play": "web"},
+      "inventory_dir": "inventories",
+      "vars": "vars/web.toml",
+      "extra_vars": {"key": "value"},
+      "users": ["bot"],
+      "pre_seed": "pre-seed/web.sh",
+      "differences": "differences/web.json",
+      "distro": "ubuntu2404"
+    }
+  ]
+}
+```
+
+`ansible_commit` and `cases` are required, and so are four keys of a case:
+its `name`, the site's `playbook`, the `ansible` side, and `inventory_dir`,
+the directory of the Ansible source whose group vars the run reads. `ansible`
+is roles with a play name, as above, or `{"playbook": "<path in the source>"}`.
+The rest can be left out: the site's vars file, extra vars for Ansible, the
+users whose accounts are captured, a pre-seed script, the file of written-down
+differences, and the distro that its scoped entries are read for. A key the
+file does not know is refused. There is no key for memory: every machine is
+asked for with 1 GiB. The paths in the file, and the three on the command
+line, are from the directory the runner was started in.
+
+A case gets two machines, one at a time. The pre-seed runs on both as root,
+before anything else. Ansible runs twice on the first, from an export of the
+commit, and the site runs twice on the second. Then the case prints the
+answer in the words of `tp match`, and `PASS <name>` or `FAIL <name>: <why>`.
+A case that fails does not stop the next. With names, the cases of those
+whole names run in the order named.
+
+Before any machine is up, the runner looks for everything the picked cases
+need and prints one line for each thing that is not there: the case file, the
+site's binary, the checkout, the commit in it, and each case's vars file,
+pre-seed and differences file. It exits 0 when every case passed, 1 when a
+case failed, and 2 when nothing was started: something was missing, the case
+file was refused, a name is not in the file, or the command line was wrong. A
+run's files are under `target/harness/`. The keys, the lines and the order of
+the checks are in the design note, under "The case-file runner".
 
 ### The live tests
 
@@ -474,7 +554,7 @@ libvirt example does. A run's files are under `target/harness/`.
 crates/telepatch           the engine: trace, resolver, optimizer, executor, prepare, shell pool, transports, ops, facts, cli
 crates/telepatch/examples  hello: the smallest playbook binary
 crates/telepatch-macros    sh!, cmd!, #[role] and #[playbook]
-crates/telepatch-harness   the test harness: tests that get a machine or Docker from a provider
+crates/telepatch-harness   the test harness: tests that get a machine or Docker from a provider; harness-compare
 crates/telepatch-live      the live runner: the engine's tests that need a real Docker daemon or a machine
 crates/tp                  tp: plan, run, list, cache and build for the site you are in; classify, import, check-understanding, capture, compare, match
 .claude/skills/            the ansible-port skill

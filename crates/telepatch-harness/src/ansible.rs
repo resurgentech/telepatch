@@ -320,6 +320,25 @@ impl Ansible {
         })
     }
 
+    /// Looks for the commit, and makes nothing: what [`Ansible::prepare`]
+    /// looks for before it exports. For a directory a person gave there is
+    /// nothing to look for. For a commit, the checkout must be a directory
+    /// and a git checkout, and `git rev-parse` in it must resolve the commit;
+    /// one the checkout does not have is refused, and nothing is fetched. A
+    /// caller with several cases of one checkout and commit can so refuse a
+    /// missing one before any case starts.
+    pub fn check_commit(&self) -> Result<(), AnsibleError> {
+        let Some(c) = &self.commit else {
+            return Ok(());
+        };
+        if !self.dir.is_dir() {
+            return Err(AnsibleError::NoDir {
+                dir: self.dir.clone(),
+            });
+        }
+        self.resolve(c).map(drop)
+    }
+
     /// `git` in the checkout, with no stdin. The checkout is the one that
     /// was named, whatever repository the environment points at.
     fn git(&self) -> Command {

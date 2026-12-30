@@ -627,6 +627,7 @@ fn comparison(d: &Path, ansible: Ansible) -> Comparison {
         memory_gib: 1,
         disk_gib: None,
         users: Vec::new(),
+        pre_seed: None,
         differences: None,
         distro: None,
     }

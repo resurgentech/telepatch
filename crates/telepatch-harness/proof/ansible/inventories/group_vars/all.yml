@@ -1,0 +1,5 @@
+# The inventory directory of the harness's case-file proof (just
+# prove-compare-cases). The harness writes the inventory of the case's machine
+# into this directory of its export, beside group_vars, so Ansible reads this
+# file. The role takes no variable: the one below says only that it was read.
+proof_group_vars_read: true

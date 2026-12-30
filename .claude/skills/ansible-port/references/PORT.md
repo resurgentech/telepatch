@@ -251,11 +251,39 @@ conventions the hand ports settled:
   the port fixes it (`creates`, `unless`, or the right primitive) and
   says so in the comment. A fix that alters what the oracle compares (a
   dropped duplicate line, a kept distro default, a different package) is
-  made too and declared as an intended difference in the oracle's
-  intended file, one line per capture line, with the bug named in a `#`
-  comment; the doc's "Intended differences" list is the source. Only a
-  change that is not a fix of the task's intent (a pinned version where
-  the YAML took latest, a tool swap) waits for the reviewer's decision.
+  made too and written down as an intended difference: one entry of the
+  comparison's differences file, a JSON array, with its reason. The
+  doc's "Intended differences" list is the source. Only a change that
+  is not a fix of the task's intent (a pinned version where the YAML
+  took latest, a tool swap) waits for the reviewer's decision.
+
+  ```json
+  [
+    {
+      "why": "<the bug in the YAML, and what the port does instead>",
+      "distros": ["<distro id>"],
+      "lacks": [{"section": "<section>", "line": "<capture line>"}],
+      "adds": [{"section": "<section>", "line": "<capture line>"}]
+    }
+  ]
+  ```
+
+  `why` is required and not empty: it names the bug and the fix, and the
+  answer prints it beside the lines it excuses. `lacks` lists the lines
+  Ansible's machine has and the port's does not; `adds`, the lines the
+  port's machine has and Ansible's does not. An entry has at least one
+  of the two. `section` is the name in the capture section's header,
+  between `== ` and ` ==`, and `line` is the capture line, whole.
+  `distros` scopes an entry to those distro ids when the difference
+  holds on some only; leave it out for a difference on every distro. A
+  key the file does not know is refused. The file is named where the
+  comparison is started: `tp match <dir> --differences <file> --distro
+  <id>`, or the `differences` key of a case in the case file
+  `harness-compare` reads. `tp match <dir> --json` without the entry
+  lists each line nobody wrote down under `not_written_down`, as
+  `lacks` and `adds` in the entry's own shape. An entry whose
+  difference did not happen fails the comparison, so take it out when
+  the fix that needed it is gone.
 - **Comments are the understanding.** Each kept fact becomes one comment
   naming the reason, with the YAML `file:line` range (`debian.yml:1-50`),
   next to what implements it. Do not paste YAML.
@@ -343,8 +371,9 @@ In `## Port notes` write: the code files; what each YAML task became (by
 row; the plan snapshot files;
 per distro run, the gating diff verbatim or "empty", and a one-line read
 of the versions diff; each decision that was the agent's (agent-alone);
-each intended difference and the oracle line that declares it. A port with TODOs left
-unresolved is not done: list them under Open.
+each intended difference and the entry of the differences file that
+writes it down. A port with TODOs left unresolved is not done: list them
+under Open.
 
 ### 7. After green
 

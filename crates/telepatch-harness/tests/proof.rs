@@ -1,10 +1,16 @@
-//! The proof runner's three cases, each run as the built binary in a start
-//! directory of stubs, as `just prove-machine`, `just prove-comparison` and
-//! `just prove-docker` run it for real: a machine provider at
+//! The proof runner's four cases, each run as the built binary in a start
+//! directory of stubs, as `just prove-machine`, `just prove-comparison`,
+//! `just prove-docker` and `just prove-compare-cases` run it for real: a
+//! machine provider at
 //! `tests/machine-provider`, a Docker provider at `tests/docker-provider`, and
 //! first on PATH a stub `ssh`, `ansible-playbook` and `docker`. The site binary
 //! is a stub that writes a recorded log (`TP_PROOF_SITE`), since a real engine
 //! run through a stub `ssh` would act on this machine.
+//!
+//! The fourth case starts the built case-file runner, `harness-compare`,
+//! which is beside the proof runner here as it is where a recipe builds
+//! both. That runner's own case then goes through the same stubs, with an
+//! `ssh` that also answers the pre-seed.
 //!
 //! The Docker case runs the real engine, in the runner's own process, through
 //! the stub `docker`. The runner is started with a `DOCKER_HOST` and a
@@ -24,7 +30,7 @@ use std::process::{Command, Stdio};
 
 use support::{
     WAIT_SECS, ansible_stub, calls, capture_ssh, docker_provider, docker_stub, machine_provider,
-    site_run_log, site_stub, stub, wait_until, write_exe, write_log,
+    seeding_ssh, site_run_log, site_stub, stub, wait_until, write_exe, write_log,
 };
 
 #[allow(dead_code)]
@@ -33,6 +39,8 @@ mod playbook;
 
 /// The built proof runner.
 const RUNNER: &str = env!("CARGO_BIN_EXE_harness-proof");
+/// The built case-file runner, which cargo puts beside the proof runner.
+const COMPARE: &str = env!("CARGO_BIN_EXE_harness-compare");
 const IMAGE: &str = "ubuntu:24.04";
 const PROVIDER_ENV: &str = "DOCKER_HOST=unix:///run/tp/docker.sock DOCKER_CONTEXT=unset";
 /// What the engine's `docker exec` gets from the transport: the provider's
@@ -92,6 +100,11 @@ impl Ran {
 /// the stub site at `<dir>/site` and a `DOCKER_HOST` and `DOCKER_CONTEXT` of its
 /// own, and waits for it.
 fn run(dir: &Path, args: &[&str]) -> Ran {
+    run_with(dir, args, &[])
+}
+
+/// [`run`] with `vars` set too.
+fn run_with(dir: &Path, args: &[&str], vars: &[(&str, &Path)]) -> Ran {
     let out = dir.join("runner.out");
     let f = std::fs::File::create(&out).unwrap();
     let mut paths = vec![dir.to_path_buf()];
@@ -107,6 +120,8 @@ fn run(dir: &Path, args: &[&str]) -> Ran {
         .env_remove("TP_DOCKER_PROVIDER")
         .env("DOCKER_HOST", THEIR_HOST)
         .env("DOCKER_CONTEXT", THEIR_CONTEXT)
+        .env_remove("TP_PROOF_COMPARE")
+        .envs(vars.iter().copied())
         .stdin(Stdio::null())
         .stdout(f.try_clone().unwrap())
         .stderr(f)
@@ -164,11 +179,21 @@ fn site_call(case: &Path, n: usize) -> String {
 }
 
 #[test]
-fn list_names_the_three_cases() {
+fn list_names_the_four_cases() {
     let (_d, p) = start();
     let r = run(&p, &["--list"]);
     assert_eq!(r.code, 0, "{}", r.out);
-    assert_eq!(r.out, "machine\ncomparison\ndocker\n");
+    assert_eq!(r.out, "machine\ncomparison\ndocker\ncompare-cases\n");
+    // a recipe's name picks its own case and no other
+    for (name, picked) in [
+        ("machine", "machine\n"),
+        ("comparison", "comparison\n"),
+        ("docker", "docker\n"),
+        ("compare-cases", "compare-cases\n"),
+    ] {
+        let r = run(&p, &["--list", name]);
+        assert_eq!((r.code, r.out.as_str()), (0, picked));
+    }
 }
 
 #[test]
@@ -428,6 +453,394 @@ fn one_more_line_on_the_sites_machine_fails_the_comparison_case_with_not_the_sam
     assert!(!r.out.contains("the answer "), "{}", r.out);
     assert_eq!(r.read_lines("order"), strings(WHOLE));
     assert!(r.out.ends_with("0 passed, 1 failed\n"), "{}", r.out);
+}
+
+/// The proof runner's case that starts the case-file runner, and the one case
+/// of the case file it writes.
+const CASES_CASE: &str = "compare-cases";
+const FILE_CASE: &str = "hello";
+
+/// The stubs of the case-file case: the comparison case's, with an `ssh` that
+/// answers a pre-seed too.
+fn compare_cases_bed(p: &Path, ansible_state: &str, site_state: &str) {
+    comparison_bed(p, ansible_state, site_state);
+    seeding_ssh(p, &p.join("tests/machine-provider"));
+}
+
+/// The calls of a whole comparison whose case has a pre-seed, in order.
+const WHOLE_SEEDED: &[&str] = &[
+    "check",
+    "up",
+    "pre-seed",
+    "ansible",
+    "ansible",
+    "ssh state",
+    "ssh versions",
+    "down",
+    "up",
+    "pre-seed",
+    "site",
+    "site",
+    "ssh state",
+    "ssh versions",
+    "down",
+];
+
+/// A file of the proof's tracked Ansible tree.
+fn tracked_ansible(file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("proof/ansible")
+        .join(file);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// What `git` prints for `args` in `repo`, with no configuration but the
+/// repository's own.
+fn git(repo: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?} in {}: {}",
+        repo.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .trim_end()
+        .to_string()
+}
+
+#[test]
+fn the_compare_cases_case_lays_out_a_repository_and_a_case_file_and_starts_harness_compare_on_them()
+{
+    let (_d, p) = start();
+    // Ansible's machine holds the wrapper and the site's does not
+    compare_cases_bed(&p, &state(&[WRAPPER]), &state(&[]));
+    let r = run(&p, &[CASES_CASE]);
+    assert_eq!(r.code, 0, "{}", r.out);
+    let case = r.case_dir(CASES_CASE);
+    // what it laid out is under the start directory, and the case file names
+    // it from there, as a site's does
+    let rel = format!("target/harness/{}/{CASES_CASE}", r.label());
+    assert_eq!(case, p.join(&rel));
+
+    // the repository: one commit of a fixed identity, the proof's tracked
+    // role and inventory directory, and nothing else
+    let repo = case.join("ansible");
+    assert_eq!(git(&repo, &["rev-list", "--count", "HEAD"]), "1");
+    assert_eq!(
+        git(&repo, &["log", "-1", "--format=%an <%ae>, %cn <%ce>"]),
+        "The proof runner <proof@example.invalid>, The proof runner <proof@example.invalid>"
+    );
+    assert_eq!(git(&repo, &["status", "--porcelain=v1"]), "");
+    let role = "roles/hello/tasks/main.yml";
+    let group_vars = "inventories/group_vars/all.yml";
+    assert_eq!(git(&repo, &["ls-files"]), format!("{group_vars}\n{role}"));
+    for file in [role, group_vars] {
+        assert_eq!(
+            std::fs::read_to_string(repo.join(file)).unwrap(),
+            tracked_ansible(file),
+            "{file}"
+        );
+    }
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    // the pre-seed is one line, and the differences file is the tracked one
+    let pre_seed = std::fs::read_to_string(case.join("pre-seed.sh")).unwrap();
+    assert_eq!(pre_seed.matches('\n').count(), 1, "{pre_seed:?}");
+    assert!(
+        pre_seed.ends_with('\n') && pre_seed.len() > 1,
+        "{pre_seed:?}"
+    );
+    assert_eq!(
+        std::fs::read(case.join("differences.json")).unwrap(),
+        std::fs::read(tracked_differences()).unwrap()
+    );
+    // the case file: one case, with the role, a play name, the pre-seed and
+    // the differences file
+    let text = std::fs::read_to_string(case.join("cases.json")).unwrap();
+    let file: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"));
+    assert_eq!(
+        file,
+        serde_json::json!({
+            "ansible_commit": commit,
+            "cases": [{
+                "name": FILE_CASE,
+                "playbook": playbook::NAME,
+                "ansible": {
+                    "roles": ["hello"],
+                    "play": "Install one package and leave one wrapper script"
+                },
+                "inventory_dir": "inventories",
+                "pre_seed": format!("{rel}/pre-seed.sh"),
+                "differences": format!("{rel}/differences.json")
+            }]
+        }),
+        "{text}"
+    );
+
+    // harness-compare, the one beside the proof runner, was started on them,
+    // and what it printed was passed on, indented
+    let lines = r.lines();
+    assert_eq!(lines[0], format!("start {CASES_CASE}"), "{}", r.out);
+    let (started, with) = lines[1]
+        .split_once(' ')
+        .unwrap_or_else(|| panic!("{}", r.out));
+    assert_eq!(
+        Path::new(started).canonicalize().unwrap(),
+        Path::new(COMPARE).canonicalize().unwrap(),
+        "{}",
+        r.out
+    );
+    assert_eq!(
+        with,
+        format!(
+            "--cases {rel}/cases.json --site {} --ansible {rel}/ansible",
+            p.join("site").display()
+        )
+    );
+    // its run has a label and a case directory of its own
+    let inner = lines[2]
+        .strip_prefix("  run ")
+        .and_then(|l| l.split(':').next())
+        .unwrap_or_else(|| panic!("{}", r.out))
+        .to_string();
+    let inner_case = p.join("target/harness").join(&inner).join(FILE_CASE);
+    assert_eq!(
+        lines[2],
+        format!(
+            "  run {inner}: 1 case, files under {}",
+            p.join("target/harness").join(&inner).display()
+        )
+    );
+    let why = format!("      {}", written_down_why());
+    assert_eq!(
+        lines[3..],
+        [
+            "  start hello",
+            "  the second Ansible run changed 0",
+            "  the second site run changed 0",
+            "    Same, except 1 difference already written down.",
+            why.as_str(),
+            "        ansible     /usr/local/bin: say-hello",
+            "",
+            "    Nothing else differs.",
+            "",
+            "    Versions (never change the verdict): identical.",
+            "  PASS hello",
+            "  1 passed, 0 failed",
+            "PASS compare-cases",
+            "1 passed, 0 failed",
+        ],
+        "{}",
+        r.out
+    );
+
+    // the calls are a whole comparison's, with the pre-seed on both machines,
+    // each machine of the file's case, 1 GiB, one at a time
+    assert_eq!(r.read_lines("order"), strings(WHOLE_SEEDED));
+    let name = format!("{FILE_CASE}-{inner}");
+    let up = format!(
+        "[up][--name][{name}][--memory-gib][1][--out][{}]",
+        inner_case.display()
+    );
+    let down = format!("[down][--name][{name}]");
+    assert_eq!(
+        calls(&p.join("tests/machine-provider")),
+        vec!["[check]".to_string(), up.clone(), down.clone(), up, down]
+    );
+    for n in 1..=2 {
+        assert_eq!(
+            std::fs::read_to_string(p.join(format!("pre-seed.got{n}"))).unwrap(),
+            pre_seed,
+            "what machine {n} was sent"
+        );
+    }
+    for side in ["ansible", "telepatch"] {
+        assert!(
+            inner_case.join(format!("{side}.pre-seed.log")).is_file(),
+            "{side}"
+        );
+    }
+    // Ansible ran in the export of the repository's commit, with the playbook
+    // the harness wrote for the role and the inventory beside the group vars
+    let export = inner_case.join("ansible-src");
+    let inventory = export.join("inventories/harness-inventory.yml");
+    let ansible = format!(
+        "[--inventory][{}][harness-playbook.yml][--extra-vars][{{}}]",
+        inventory.display()
+    );
+    assert_eq!(
+        calls(&p.join("ansible-playbook")),
+        vec![ansible.clone(), ansible]
+    );
+    for pwd in r.read_lines("ansible.pwd") {
+        assert_eq!(
+            Path::new(&pwd).canonicalize().unwrap(),
+            export.canonicalize().unwrap()
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(export.join(role)).unwrap(),
+        tracked_ansible(role)
+    );
+    assert!(export.join(group_vars).is_file());
+    let written = std::fs::read_to_string(export.join("harness-playbook.yml")).unwrap();
+    assert!(
+        written.contains("- name: \"Install one package and leave one wrapper script\"\n")
+            && written.ends_with("  roles:\n    - \"hello\"\n"),
+        "{written}"
+    );
+    assert_eq!(
+        calls(&p.join("site")),
+        vec![site_call(&inner_case, 1), site_call(&inner_case, 2)]
+    );
+}
+
+#[test]
+fn a_wrapper_on_both_machines_fails_the_compare_cases_case_with_harness_compares_exit() {
+    let (_d, p) = start();
+    compare_cases_bed(&p, &state(&[WRAPPER]), &state(&[WRAPPER]));
+    let r = run(&p, &[CASES_CASE]);
+    assert_eq!(r.code, 1, "{}", r.out);
+    // the file's case failed in harness-compare's run, with the answer
+    assert!(
+        r.out
+            .contains("\n    A written-down difference did not happen.\n"),
+        "{}",
+        r.out
+    );
+    assert!(r.out.contains("\n  0 passed, 1 failed\n"), "{}", r.out);
+    let fail = r
+        .lines()
+        .into_iter()
+        .find(|l| l.starts_with("FAIL "))
+        .unwrap_or_else(|| panic!("{}", r.out));
+    let (started, ended) = fail
+        .strip_prefix("FAIL compare-cases: ")
+        .and_then(|l| l.split_once(' '))
+        .unwrap_or_else(|| panic!("{}", r.out));
+    assert_eq!(
+        Path::new(started).canonicalize().unwrap(),
+        Path::new(COMPARE).canonicalize().unwrap()
+    );
+    assert_eq!(ended, "ended with exit status: 1; what it printed is above");
+    assert_eq!(r.read_lines("order"), strings(WHOLE_SEEDED));
+    assert!(r.out.ends_with("0 passed, 1 failed\n"), "{}", r.out);
+}
+
+/// A stand-in for the case-file runner at `<dir>/compare-stub`: it logs its
+/// arguments to `<dir>/compare-stub.calls` and the machine provider it was
+/// given to `<dir>/compare-stub.provider`, prints a run of one case that
+/// passed with the answer `answer` (lines, already indented), and exits 0.
+fn compare_stub(dir: &Path, answer: &str) -> PathBuf {
+    let path = dir.join("compare-stub");
+    let d = dir.display();
+    telepatch::testing::write_exe(
+        &path,
+        &format!(
+            r#"#!/bin/sh
+d='{d}'
+for a in "$@"; do printf '[%s]' "$a"; done >> "$d/compare-stub.calls"
+printf '\n' >> "$d/compare-stub.calls"
+printf '%s\n' "$TP_MACHINE_PROVIDER" > "$d/compare-stub.provider"
+cat <<'EOF'
+run 20261223t150946z: 1 case, files under /nowhere
+start hello
+the second Ansible run changed 0
+the second site run changed 0
+{answer}
+PASS hello
+1 passed, 0 failed
+EOF
+exit 0
+"#
+        ),
+    );
+    path
+}
+
+#[test]
+fn a_harness_compare_that_passes_with_another_answer_fails_the_compare_cases_case() {
+    let why = written_down_why();
+    for answer in [
+        // the plain answer: no difference was found
+        "  Same.".to_string(),
+        // the sentence with another count, and with another reason
+        format!("  Same, except 2 differences already written down.\n    {why}"),
+        "  Same, except 1 difference already written down.\n    another reason".to_string(),
+    ] {
+        let (_d, p) = start();
+        site_stub(&p);
+        let stub = compare_stub(&p, &answer);
+        let r = run_with(&p, &[CASES_CASE], &[("TP_PROOF_COMPARE", stub.as_path())]);
+        assert_eq!(r.code, 1, "{answer}: {}", r.out);
+        let case = r.case_dir(CASES_CASE);
+        let rel = format!("target/harness/{}/{CASES_CASE}", r.label());
+        // the stand-in was started on what the case laid out, with the run's
+        // provider, and what it printed was passed on
+        assert_eq!(
+            calls(&stub),
+            vec![format!(
+                "[--cases][{rel}/cases.json][--site][{}][--ansible][{rel}/ansible]",
+                p.join("site").display()
+            )]
+        );
+        assert_eq!(
+            r.read_lines("compare-stub.provider"),
+            vec![p.join("tests/machine-provider").display().to_string()]
+        );
+        assert!(case.join("cases.json").is_file());
+        assert!(r.out.contains("\n  PASS hello\n"), "{}", r.out);
+        let want = format!(
+            "FAIL compare-cases: {} exited 0 and did not say that the answer is the same except what {} holds: the line \"Same, except 1 difference already written down.\" and, under it, each reason of the file",
+            stub.display(),
+            case.join("differences.json").display()
+        );
+        assert!(r.lines().contains(&want.as_str()), "{answer}: {}", r.out);
+        assert!(r.out.ends_with("0 passed, 1 failed\n"), "{}", r.out);
+    }
+    // the same stand-in with the answer of the proof passes
+    let (_d, p) = start();
+    site_stub(&p);
+    let answer = format!("  Same, except 1 difference already written down.\n    {why}");
+    let stub = compare_stub(&p, &answer);
+    let r = run_with(&p, &[CASES_CASE], &[("TP_PROOF_COMPARE", stub.as_path())]);
+    assert_eq!(r.code, 0, "{}", r.out);
+}
+
+#[test]
+fn with_no_case_file_runner_the_compare_cases_case_fails_naming_the_path_and_lays_nothing_out() {
+    let (_d, p) = start();
+    site_stub(&p);
+    let missing = p.join("no-such-harness-compare");
+    let r = run_with(
+        &p,
+        &[CASES_CASE],
+        &[("TP_PROOF_COMPARE", missing.as_path())],
+    );
+    assert_eq!(r.code, 1, "{}", r.out);
+    let want = format!(
+        "FAIL compare-cases: no case-file runner at {}: build it with cargo build -p telepatch-harness --bin harness-compare, or name one in TP_PROOF_COMPARE",
+        missing.display()
+    );
+    assert!(r.lines().contains(&want.as_str()), "{}", r.out);
+    let left: Vec<_> = std::fs::read_dir(r.case_dir(CASES_CASE))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 /// The first `name` on this test's PATH.
@@ -697,12 +1110,13 @@ fn the_example_site_plans_one_package_op_for_ubuntu_2404() {
     assert!(!text.contains("warning:"), "{text}");
 }
 
-/// The runner names no path of the machine that built it. Its two tracked
-/// files, the Ansible playbook and the differences file, are compiled in as
-/// text, each from a path relative to the source file, and the comparison
-/// case writes both to its own directory (the test of the passing case holds
-/// each to its tracked file, byte for byte, in a start directory that holds no
-/// checkout).
+/// Neither runner names a path of the machine that built it. The proof
+/// runner's four tracked files, the Ansible playbook, the differences file,
+/// and the role and the group vars of the case-file proof, are compiled in as
+/// text, each from a path relative to the source file, and its cases write
+/// them to their own directories (the tests of the passing cases hold each to
+/// its tracked file, byte for byte, in a start directory that holds no
+/// checkout). The case-file runner compiles in no file.
 #[test]
 fn no_path_of_the_build_machine_is_compiled_into_the_runner() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin");
@@ -726,7 +1140,9 @@ fn no_path_of_the_build_machine_is_compiled_into_the_runner() {
         included,
         strings(&[
             "../../proof/ansible/site.yml",
-            "../../proof/differences.json"
+            "../../proof/differences.json",
+            "../../proof/ansible/roles/hello/tasks/main.yml",
+            "../../proof/ansible/inventories/group_vars/all.yml"
         ])
     );
 }
@@ -787,4 +1203,30 @@ fn the_differences_file_holds_the_wrapper_as_one_lacks_line_with_its_reason() {
     )
     .unwrap();
     assert!(!port.contains(WRAPPER) && !port.contains(BIN), "{port}");
+}
+
+#[test]
+fn the_role_of_the_case_file_proof_has_the_two_tasks_of_the_ansible_playbook() {
+    // the playbook's tasks, as a role's file has them: not indented
+    let playbook = tracked_ansible("site.yml");
+    let (_, tasks) = playbook
+        .split_once("\n  tasks:\n")
+        .unwrap_or_else(|| panic!("{playbook}"));
+    let tasks: Vec<&str> = tasks
+        .lines()
+        .map(|l| l.strip_prefix("    ").unwrap_or_else(|| panic!("{l:?}")))
+        .collect();
+    let role = tracked_ansible("roles/hello/tasks/main.yml");
+    let in_role: Vec<&str> = role.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(in_role, tasks, "{role}");
+    assert_eq!(role.matches("ansible.builtin.").count(), 2, "{role}");
+    // the inventory directory holds group vars, which is what makes it one
+    // that git keeps and that Ansible reads beside the inventory
+    let group_vars = tracked_ansible("inventories/group_vars/all.yml");
+    assert!(
+        group_vars
+            .lines()
+            .any(|l| !l.starts_with('#') && l.contains(": ")),
+        "{group_vars}"
+    );
 }

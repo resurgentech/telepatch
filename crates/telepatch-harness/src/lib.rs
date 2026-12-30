@@ -12,9 +12,11 @@
 //! runs them one at a time (`runner`). A case starts a site binary and reads
 //! its run log back into the engine's event type (`site`). A comparison runs
 //! Ansible on one machine and the site on the next, and compares what the two
-//! hold (`ansible`, `comparison`).
+//! hold (`ansible`, `comparison`). The binary `harness-compare` runs the
+//! comparisons that a site's case file names (`cases`).
 
 pub mod ansible;
+pub mod cases;
 pub mod cleanup;
 pub mod comparison;
 pub mod docker;
@@ -24,6 +26,7 @@ pub mod runner;
 pub mod site;
 
 pub use ansible::{Ansible, AnsibleError, AnsibleRun};
+pub use cases::{CaseEntry, CaseFile, CaseFileError};
 pub use cleanup::{Cleanup, DownError, DownErrors};
 pub use comparison::{Compared, Comparison};
 pub use docker::{Container, ContainerRequest, Docker, DockerError};

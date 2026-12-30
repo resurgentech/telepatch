@@ -167,9 +167,11 @@ the reviewer's.
   option offered to the reviewer. Branches no image reaches are dropped
   and recorded. Every bug the doc finds is fixed in the port: the ones
   the oracle cannot see are listed as such; the ones that change what
-  the oracle sees are listed under "Intended differences" and declared
-  to the oracle (`tests/oracle/intended/<container>.txt` in the playbook
-  repo), one line per capture line, with the bug named. A primitive gap
+  the oracle sees are listed under "Intended differences" and written
+  down for the oracle, each as one entry of the comparison's JSON
+  differences file with the bug named in its `why`. That file is named
+  where the comparison is started: on `tp match --differences <file>`,
+  or in the case file `harness-compare` reads. A primitive gap
   is none of these: it is its own list, with a recommendation to build
   first or port with a marked hack.
 

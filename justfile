@@ -176,6 +176,22 @@ prove-comparison:
     cargo build -q -p telepatch-harness --bin harness-proof --example proof-site
     target/debug/harness-proof comparison
 
+# prove-compare-cases needs what prove-comparison needs, and git on PATH. A
+# proof, not a gate: the case-file runner, harness-compare, on a case file of
+# one case. The proof runner lays out, in its case's directory under
+# target/harness/, what a site keeps: a git repository of one commit made from
+# crates/telepatch-harness/proof/ansible (one role with the playbook's two
+# tasks, and an inventory directory), a one-line pre-seed, the differences
+# file and the case file. Then it starts target/debug/harness-compare on them
+# from this directory, so the provider is the same one, and passes on what it
+# prints. That case brings up its own two machines, 1 GiB each, one at a time:
+# the pre-seed and Ansible twice on the first, the pre-seed and the site twice
+# on the second. It passes only when harness-compare exits 0 and said that
+# the answer is the same except the one written-down difference.
+prove-compare-cases:
+    cargo build -q -p telepatch-harness --bin harness-proof --bin harness-compare --example proof-site
+    target/debug/harness-proof compare-cases
+
 # prove-docker needs a docker client and a Docker provider: copy
 # crates/telepatch-harness/docker-provider.example to tests/docker-provider, or
 # use another. With none in place the case fails with one line that names the
@@ -280,21 +296,23 @@ prove-tp-build:
     echo "prove-tp-build: ok: $path, $(stat -c %s "$path") bytes, answers list with $(wc -l <"$out/list.stdout") names"
 
 # Not a gate, and it starts nothing. Builds the live runner, its fixture
-# site, the proof runner and the proof's site for x86_64-unknown-linux-musl,
-# fails unless all four are static, and copies them to tmp/live/ (ignored by
-# git) as live, live-site beside it, where the live runner looks for its
-# site, harness-proof and examples/proof-site, where the proof runner looks
-# for its own: binaries that start on a machine that did not build them. A
-# run is then tmp/live/live <name> or tmp/live/harness-proof <case>, from the
-# directory that holds the providers.
+# site, the proof runner, the case-file runner and the proof's site for
+# x86_64-unknown-linux-musl, fails unless all five are static, and copies them
+# to tmp/live/ (ignored by git) as live, live-site beside it, where the live
+# runner looks for its site, harness-proof, examples/proof-site, where the
+# proof runner looks for its site, and harness-compare beside the proof
+# runner, where its compare-cases case looks for it: binaries that start on a
+# machine that did not build them. A run is then tmp/live/live <name>,
+# tmp/live/harness-proof <case> or tmp/live/harness-compare with its
+# arguments, from the directory that holds the providers.
 live-bin:
     #!/usr/bin/env bash
     set -euo pipefail
     target=x86_64-unknown-linux-musl
-    cargo build --release --target "$target" -p telepatch-harness --bin harness-proof --example proof-site
+    cargo build --release --target "$target" -p telepatch-harness --bin harness-proof --bin harness-compare --example proof-site
     cargo build --release --target "$target" -p telepatch-live --bin live --bin live-site
     mkdir -p tmp/live/examples
-    for f in harness-proof examples/proof-site live live-site; do
+    for f in harness-proof harness-compare examples/proof-site live live-site; do
         install -m 755 "target/$target/release/$f" "tmp/live/$f"
         desc=$(file -b "tmp/live/$f")
         ldd_out=$(ldd "tmp/live/$f" 2>&1 || true)

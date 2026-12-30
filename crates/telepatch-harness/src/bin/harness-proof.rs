@@ -1,9 +1,10 @@
-//! The proof runner: one machine test, one comparison and one Docker test,
-//! run through the harness against the example site's playbook. It is a test
-//! binary like any other: its `main` gives its cases to
-//! [`telepatch_harness::main`]. `just prove-machine`, `just prove-comparison`
-//! and `just prove-docker` build it and start it with one case's name. They
-//! are proofs, not gates: each needs its provider in place. With no Docker
+//! The proof runner: one machine test, one comparison, one Docker test and
+//! one start of the case-file runner, run through the harness against the
+//! example site's playbook. It is a test binary like any other: its `main`
+//! gives its cases to [`telepatch_harness::main`]. `just prove-machine`,
+//! `just prove-comparison`, `just prove-docker` and `just
+//! prove-compare-cases` build it and start it with one case's name. They are
+//! proofs, not gates: each needs its provider in place. With no Docker
 //! provider the `docker` case fails with one line that names the path.
 //!
 //! - `machine` runs the site twice on one machine. The first run exits 0, and
@@ -21,9 +22,24 @@
 //! - `docker` starts one `ubuntu:24.04` container and applies the playbook to
 //!   it twice through the engine's Docker transport. The second apply changes
 //!   nothing. The runner removes the container when the case ends.
+//! - `compare-cases` lays out, in its own directory, what a site keeps for
+//!   the case-file runner, and starts that runner, `harness-compare`, on it:
+//!   a git repository of one commit made from the proof's Ansible tree (the
+//!   one role `proof/ansible/roles/hello`, which has the two tasks of the
+//!   playbook, and the inventory directory `proof/ansible/inventories`), a
+//!   one-line pre-seed, the differences file, and a case file of one case,
+//!   `hello`, with that role, a play name, the pre-seed and the differences
+//!   file. `harness-compare` is started in the same directory this runner
+//!   was, with the same providers, so its case brings up its own two
+//!   machines, one at a time. What it prints is passed on, indented. The
+//!   case passes only when `harness-compare` exits 0 and said that the
+//!   answer is the same except the one written-down difference, with its
+//!   reason.
 //!
 //! The site binary is the example `proof-site`, in `examples/` beside this
-//! binary, or the file `TP_PROOF_SITE` names. A site binary has no flag that
+//! binary, or the file `TP_PROOF_SITE` names. The case-file runner is
+//! `harness-compare` beside this binary, or the file `TP_PROOF_COMPARE`
+//! names. A site binary has no flag that
 //! targets a container, so the Docker case applies the playbook in this
 //! process, through the transport the run's Docker gives
 //! ([`Docker::transport`]), and reads the log the engine writes as a site
@@ -33,8 +49,9 @@
 mod playbook;
 
 use std::cell::RefCell;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::rc::Rc;
 
 use serde_json::json;
@@ -61,12 +78,39 @@ const DIFFERENCES: &str = "differences.json";
 const DIFFERENCES_TEXT: &str = include_str!("../../proof/differences.json");
 /// The variable that names another site binary.
 const SITE_ENV: &str = "TP_PROOF_SITE";
+/// The Ansible tree of the case-file proof: the tasks of its one role and the
+/// group vars of its inventory directory, each by its path in the repository
+/// the proof makes, with the tracked file's text, compiled in.
+const ROLE: &str = "hello";
+const ROLE_TASKS: &str = "roles/hello/tasks/main.yml";
+const ROLE_TASKS_TEXT: &str = include_str!("../../proof/ansible/roles/hello/tasks/main.yml");
+const INVENTORY_DIR: &str = "inventories";
+const GROUP_VARS: &str = "inventories/group_vars/all.yml";
+const GROUP_VARS_TEXT: &str = include_str!("../../proof/ansible/inventories/group_vars/all.yml");
+/// The name of the play the harness writes for the role.
+const PLAY: &str = "Install one package and leave one wrapper script";
+/// The pre-seed of the case-file proof: its file name in the case's
+/// directory, and its one line. The directory is the one the role's wrapper
+/// script goes in, which an Ubuntu 24.04 machine has, so the line changes
+/// nothing there; what it prints is kept as each machine's pre-seed log.
+const PRE_SEED: &str = "pre-seed.sh";
+const PRE_SEED_TEXT: &str =
+    "install -d -m 0755 /usr/local/bin && echo 'the pre-seed ran: /usr/local/bin is there'\n";
+/// The case file the proof writes, and the name of its one case, which is
+/// also the start of the name of that case's machines.
+const CASE_FILE: &str = "cases.json";
+const FILE_CASE: &str = "hello";
+/// The case-file runner's file name beside this binary, and the variable
+/// that names another.
+const COMPARE: &str = "harness-compare";
+const COMPARE_ENV: &str = "TP_PROOF_COMPARE";
 
 fn main() -> ExitCode {
     telepatch_harness::main(&[
         Case::new("machine", machine),
         Case::new("comparison", comparison),
         Case::new("docker", docker),
+        Case::new("compare-cases", compare_cases),
     ])
 }
 
@@ -109,6 +153,7 @@ fn comparison(cx: &mut Context) -> CaseResult {
         memory_gib: MEMORY_GIB,
         disk_gib: None,
         users: Vec::new(),
+        pre_seed: None,
         differences: Some(file.clone()),
         distro: None,
     };
@@ -190,18 +235,210 @@ fn docker(cx: &mut Context) -> CaseResult {
     Ok(())
 }
 
+/// The case-file runner on a case file of one case, with everything it names
+/// laid out in this case's directory: the Ansible repository `ansible`, the
+/// pre-seed, the differences file and the case file. `harness-compare` is
+/// started where this runner was, with this run's providers; what it prints
+/// is passed on, indented. It must exit 0 and must have said that the answer
+/// is the same except the file's one difference, with its reason.
+fn compare_cases(cx: &mut Context) -> CaseResult {
+    let site = site()?;
+    let compare = compare_binary()?;
+    let written_down = parse_differences(DIFFERENCES_TEXT).map_err(|problems| {
+        format!(
+            "{DIFFERENCES} is refused:\n{}",
+            indent(&problems.join("\n"))
+        )
+    })?;
+    let dir = cx.dir().to_path_buf();
+    let repo = dir.join("ansible");
+    let commit = ansible_repo(&repo)?;
+    let (pre_seed, differences) = (dir.join(PRE_SEED), dir.join(DIFFERENCES));
+    write(&pre_seed, PRE_SEED_TEXT)?;
+    write(&differences, DIFFERENCES_TEXT)?;
+    // The paths are written as a site writes them: from the directory the
+    // runner is started in.
+    let start =
+        std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?;
+    let from_start = |p: &Path| p.strip_prefix(&start).unwrap_or(p).display().to_string();
+    let case_file = dir.join(CASE_FILE);
+    let cases = json!({
+        "ansible_commit": commit,
+        "cases": [{
+            "name": FILE_CASE,
+            "playbook": playbook::NAME,
+            "ansible": {"roles": [ROLE], "play": PLAY},
+            "inventory_dir": INVENTORY_DIR,
+            "pre_seed": from_start(&pre_seed),
+            "differences": from_start(&differences),
+        }]
+    });
+    let text = serde_json::to_string_pretty(&cases)
+        .map_err(|e| format!("cannot write the case file as JSON: {e}"))?;
+    write(&case_file, &format!("{text}\n"))?;
+
+    let args = [
+        "--cases".to_string(),
+        from_start(&case_file),
+        "--site".to_string(),
+        site.binary().display().to_string(),
+        "--ansible".to_string(),
+        from_start(&repo),
+    ];
+    cx.say(&format!("{} {}", compare.display(), args.join(" ")));
+    let mut cmd = Command::new(&compare);
+    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped());
+    cx.providers().set_env(&mut cmd);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("cannot start {}: {e}", compare.display()))?;
+    // the parent's copy of the pipe's other end closes here
+    drop(cmd);
+    let mut printed = Vec::new();
+    let lines = BufReader::new(child.stdout.take().expect("its stdout is piped")).lines();
+    for line in lines.map_while(Result::ok) {
+        cx.say(&indent(&line));
+        printed.push(line);
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("waiting for {}: {e}", compare.display()))?;
+    if !status.success() {
+        return Err(format!(
+            "{} ended with {status}; what it printed is above",
+            compare.display()
+        )
+        .into());
+    }
+    // A run that passed with another answer is not the proof: the one
+    // difference must have been found, and taken as written down.
+    let sentence = format!(
+        "  Same, except {} difference{} already written down.",
+        written_down.len(),
+        if written_down.len() == 1 { "" } else { "s" }
+    );
+    let said = printed.contains(&sentence)
+        && written_down
+            .iter()
+            .all(|d| printed.contains(&format!("    {}", d.why)));
+    if !said {
+        return Err(format!(
+            "{} exited 0 and did not say that the answer is the same except what {} holds: the line {:?} and, under it, each reason of the file",
+            compare.display(),
+            differences.display(),
+            sentence.trim_start()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// The file beside this binary that is called `name`.
+fn beside(name: &str) -> Result<PathBuf, CaseError> {
+    let exe =
+        std::env::current_exe().map_err(|e| format!("cannot find this binary's path: {e}"))?;
+    Ok(exe.parent().unwrap_or(Path::new("/")).join(name))
+}
+
+/// The case-file runner: the file `TP_PROOF_COMPARE` names, or else
+/// `harness-compare` beside this binary.
+fn compare_binary() -> Result<PathBuf, CaseError> {
+    let path = match std::env::var_os(COMPARE_ENV).filter(|v| !v.is_empty()) {
+        Some(p) => PathBuf::from(p),
+        None => beside(COMPARE)?,
+    };
+    if !path.is_file() {
+        return Err(format!(
+            "no case-file runner at {}: build it with cargo build -p telepatch-harness --bin {COMPARE}, or name one in {COMPARE_ENV}",
+            path.display()
+        )
+        .into());
+    }
+    Ok(path)
+}
+
+/// Writes `text` to `path`, making the directory it is in.
+fn write(path: &Path, text: &str) -> CaseResult {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(())
+}
+
+/// A git repository at `repo` made from the proof's Ansible tree, the one
+/// role and the inventory directory, in one commit; the commit's hash.
+fn ansible_repo(repo: &Path) -> Result<String, CaseError> {
+    // One that a run of the same label left is made again, not added to.
+    match std::fs::remove_dir_all(repo) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("cannot remove {}: {e}", repo.display()).into());
+        }
+        _ => {}
+    }
+    for (file, text) in [(ROLE_TASKS, ROLE_TASKS_TEXT), (GROUP_VARS, GROUP_VARS_TEXT)] {
+        write(&repo.join(file), text)?;
+    }
+    git(repo, &["init", "--quiet"])?;
+    git(repo, &["add", "--all"])?;
+    let message = "The Ansible tree of the proof";
+    git(repo, &["commit", "--quiet", "--message", message])?;
+    git(repo, &["rev-parse", "HEAD"])
+}
+
+/// `git` (from PATH) in `repo`; its stdout. The identity and the dates of a
+/// commit are fixed here, and no configuration but the repository's own is
+/// read, so the same tree makes the same commit on any machine.
+fn git(repo: &Path, args: &[&str]) -> Result<String, CaseError> {
+    const WHO: &str = "The proof runner";
+    const MAIL: &str = "proof@example.invalid";
+    const WHEN: &str = "2026-01-01T00:00:00Z";
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(repo)
+        .args(["-c", "init.defaultBranch=main"])
+        .args(args)
+        .stdin(Stdio::null())
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    for (var, value) in [
+        ("GIT_AUTHOR_NAME", WHO),
+        ("GIT_AUTHOR_EMAIL", MAIL),
+        ("GIT_AUTHOR_DATE", WHEN),
+        ("GIT_COMMITTER_NAME", WHO),
+        ("GIT_COMMITTER_EMAIL", MAIL),
+        ("GIT_COMMITTER_DATE", WHEN),
+    ] {
+        cmd.env(var, value);
+    }
+    for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+        cmd.env_remove(var);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("cannot start git (from PATH) for {}: {e}", repo.display()))?;
+    if !out.status.success() {
+        let said = String::from_utf8_lossy(&out.stderr);
+        let said = said.lines().rfind(|l| !l.trim().is_empty());
+        return Err(format!(
+            "git {} in {} ended with {}: {}",
+            args.join(" "),
+            repo.display(),
+            out.status,
+            said.unwrap_or("it said nothing").trim()
+        )
+        .into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 /// The site binary: the file `TP_PROOF_SITE` names, or else the example
 /// `proof-site` beside this binary.
 fn site() -> Result<Site, CaseError> {
     let path = match std::env::var_os(SITE_ENV).filter(|v| !v.is_empty()) {
         Some(p) => PathBuf::from(p),
-        None => {
-            let exe = std::env::current_exe()
-                .map_err(|e| format!("cannot find this binary's path: {e}"))?;
-            exe.parent()
-                .unwrap_or(Path::new("/"))
-                .join("examples/proof-site")
-        }
+        None => beside("examples/proof-site")?,
     };
     if !path.is_file() {
         return Err(format!(

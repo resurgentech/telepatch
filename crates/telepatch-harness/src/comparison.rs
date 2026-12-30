@@ -13,12 +13,12 @@
 //! its text face, the one `tp match` prints. The second run's changed count
 //! of each side is printed; it does not decide the case.
 //!
-//! A comparison can be given a pre-seed ([`Comparison::run_with_pre_seed`]):
-//! a script of the case's that leaves on a fresh machine what the roles
-//! expect to find there. It runs as root on each machine, through
-//! [`Machine::run_script`], after the machine is up and before that side's
-//! first run. What it printed on each is kept in the case's directory as
-//! `<side>.pre-seed.log`, and one that exits non-zero fails the case.
+//! A comparison can have a pre-seed ([`Comparison::pre_seed`]): a script of
+//! the case's that leaves on a fresh machine what the roles expect to find
+//! there. It runs as root on each machine, through [`Machine::run_script`],
+//! after the machine is up and before that side's first run. What it printed
+//! on each is kept in the case's directory as `<side>.pre-seed.log`, and one
+//! that exits non-zero fails the case.
 //!
 //! The Ansible side can be a commit of a checkout ([`Ansible::at_commit`]).
 //! Its export into the case's directory is made once, by
@@ -55,6 +55,9 @@ pub struct Comparison {
     pub disk_gib: Option<u32>,
     /// The users whose account sections the state capture adds.
     pub users: Vec<String>,
+    /// The pre-seed: a script run as root on each machine, after it is up
+    /// and before that side's first run. None: no such call is made.
+    pub pre_seed: Option<PathBuf>,
     /// The written-down differences, a JSON file.
     pub differences: Option<PathBuf>,
     /// The distro id of the machines, for differences scoped to distros.
@@ -74,19 +77,15 @@ pub struct Compared {
 }
 
 impl Comparison {
-    /// Runs the comparison in a case, with no pre-seed. The Ansible directory,
-    /// the site binary and the differences file must be there before any
+    /// Runs the comparison in a case. The Ansible directory, the site binary,
+    /// the differences file and the pre-seed script must be there before any
     /// machine is brought up. A failure at any point fails the case, and the
     /// case's context takes down what is up.
-    pub fn run(&self, cx: &mut Context<'_>) -> Result<Compared, CaseError> {
-        self.run_with_pre_seed(cx, None)
-    }
-
-    /// Runs the comparison in a case as [`Comparison::run`] does, with the
-    /// script at `pre_seed`, when there is one, run first on each machine: as
-    /// root, through [`Machine::run_script`] with no argument, after the
-    /// machine is up and before that side's first run. With none, the calls
-    /// are those of [`Comparison::run`].
+    ///
+    /// The pre-seed, when the comparison has one, is run first on each
+    /// machine: as root, through [`Machine::run_script`] with no argument,
+    /// after the machine is up and before that side's first run. With none,
+    /// no such call is made and no file is kept.
     ///
     /// The script is read once, before any machine is brought up, so both
     /// machines get the same bytes, and a path with no file is refused then.
@@ -95,13 +94,9 @@ impl Comparison {
     /// passed or not. A script that exits non-zero fails the case with an
     /// error that names the script, the side and that file; nothing more is
     /// run on the machine, and the case's context takes it down.
-    pub fn run_with_pre_seed(
-        &self,
-        cx: &mut Context<'_>,
-        pre_seed: Option<&Path>,
-    ) -> Result<Compared, CaseError> {
+    pub fn run(&self, cx: &mut Context<'_>) -> Result<Compared, CaseError> {
         self.preflight()?;
-        let pre_seed = pre_seed.map(PreSeed::read).transpose()?;
+        let pre_seed = self.pre_seed.as_deref().map(PreSeed::read).transpose()?;
         // An Ansible side from a commit is exported now: every other input is
         // there, and no machine is up yet.
         self.ansible.prepare(cx.dir())?;

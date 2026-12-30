@@ -312,6 +312,46 @@ esac"#
     stub(dir, "ssh", &body)
 }
 
+/// The `ssh` of a comparison with a pre-seed, at `<dir>/ssh` in place of
+/// [`capture_ssh`]'s. It answers the two capture calls as that one does: the
+/// versions call by its argument, and the state call by what it is sent, the
+/// capture script, which this keeps a copy of as `<dir>/capture-script`. Any
+/// other script it is sent is the pre-seed, whose remote command,
+/// `sudo -n sh -s --`, is also that of a state capture that names no user.
+/// For a pre-seed it appends `pre-seed` to `<dir>/order`, keeps its stdin as
+/// `<dir>/pre-seed.got<N>` on the Nth machine the stub provider brought up,
+/// prints one line on stdout and one on stderr, and exits 3 when
+/// `<dir>/pre-seed.fails<N>` is there.
+pub fn seeding_ssh(dir: &Path, provider: &Path) -> PathBuf {
+    std::fs::write(dir.join("capture-script"), tp::capture::IMAGE_STATE_SH).unwrap();
+    let d = dir.display();
+    let p = provider.display();
+    let body = format!(
+        r#"d='{d}'
+k=$(grep -c '^\[up\]' '{p}.calls')
+last=
+for a in "$@"; do last=$a; done
+sent="$d/ssh.sent.$$"
+cat > "$sent"
+case $last in
+*--versions*) rm -f "$sent"; echo "ssh versions" >> "$d/order"; cat "$d/versions" ;;
+*)
+    if cmp -s "$sent" "$d/capture-script"; then
+        rm -f "$sent"
+        echo "ssh state" >> "$d/order"
+        cat "$d/state$k"
+    else
+        mv "$sent" "$d/pre-seed.got$k"
+        echo "pre-seed" >> "$d/order"
+        printf 'seeded out\n'
+        printf 'seeded err\n' >&2
+        if [ -f "$d/pre-seed.fails$k" ]; then exit 3; fi
+    fi ;;
+esac"#
+    );
+    stub(dir, "ssh", &body)
+}
+
 /// A site run's log: one host, `changed` ops changed, exit `exit`.
 pub fn site_run_log(exit: i32, changed: usize) -> Vec<telepatch::event::Event> {
     use telepatch::event::{Event, HostState, RunHost};
