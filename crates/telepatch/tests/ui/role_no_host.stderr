@@ -1,0 +1,5 @@
+error: a role takes the host as its first parameter: `fn name(h: &Host)`
+ --> tests/ui/role_no_host.rs:2:1
+  |
+2 | fn tmux() {}
+  | ^^^^^^^^^

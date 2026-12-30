@@ -1,0 +1,11 @@
+error: a playbook takes one parameter, the host: `fn name(h: &Host<Vars>)`
+ --> tests/ui/playbook_params.rs:2:1
+  |
+2 | fn none() {}
+  | ^^^^^^^^^
+
+error: a playbook takes one parameter, the host: `fn name(h: &Host<Vars>)`
+ --> tests/ui/playbook_params.rs:4:33
+  |
+4 | fn two(h: &telepatch::Host<()>, n: u8) {
+  |                                 ^^^^^

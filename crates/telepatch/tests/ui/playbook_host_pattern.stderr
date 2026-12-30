@@ -1,0 +1,5 @@
+error: the parameter of a playbook must be a plain identifier (the host)
+ --> tests/ui/playbook_host_pattern.rs:2:9
+  |
+2 | fn site(_: &telepatch::Host<()>) {}
+  |         ^

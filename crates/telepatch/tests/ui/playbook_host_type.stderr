@@ -1,0 +1,11 @@
+error: a playbook borrows the host of one site, whose vars it names: `h: &Host<Vars>`
+ --> tests/ui/playbook_host_type.rs:2:13
+  |
+2 | fn owned(h: telepatch::Host<()>) {
+  |             ^^^^^^^^^^^^^^^^^^^
+
+error: a playbook borrows the host of one site, whose vars it names: `h: &Host<Vars>`
+ --> tests/ui/playbook_host_type.rs:6:15
+  |
+6 | fn no_vars(h: &telepatch::Host) {
+  |               ^^^^^^^^^^^^^^^^

@@ -1,11 +1,15 @@
-//! Procedural macros for telepatch (`sh!`, `cmd!`, `#[role]`). Re-exported
-//! by the `telepatch` crate; depend on that instead of this one.
+//! Procedural macros for telepatch (`sh!`, `cmd!`, `#[role]`, `#[playbook]`).
+//! Re-exported by the `telepatch` crate; depend on that instead of this one.
 
 use proc_macro::TokenStream;
-use proc_macro2::{Span, TokenStream as TokenStream2};
-use quote::{format_ident, quote};
+use proc_macro2::{Span, TokenStream as TokenStream2, TokenTree};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
-use syn::{Expr, ExprLit, FnArg, Ident, ItemFn, Lit, LitStr, Pat, Token};
+use syn::spanned::Spanned;
+use syn::{
+    Block, Expr, ExprLit, FnArg, Ident, ItemFn, Lit, LitStr, Pat, PathArguments, PathSegment,
+    ReturnType, Signature, Stmt, Token, Type,
+};
 
 /// Expands to the string `"telepatch-macros"`. Used by smoke tests to prove the re-export path.
 #[doc(hidden)]
@@ -293,9 +297,26 @@ pub fn sh(input: TokenStream) -> TokenStream {
     go().unwrap_or_else(|e| e.to_compile_error()).into()
 }
 
-/// Mark an `async fn name(h: &Host<V>)` (unit or `Result<(), TraceError>`)
-/// as a role: its body is bracketed by `RoleBegin`/`RoleEnd` (also on early
-/// return), and a hidden `const __tp_role_name_<fn>: &str` carries the name.
+/// Mark a function as a role: its body is bracketed by `RoleBegin`/`RoleEnd`
+/// (also on an early return), `--only` skips the body, and the role is
+/// listed in the binary's roles. A hidden `const __tp_role_name_<fn>: &str`
+/// carries the name.
+///
+/// The short form is `fn name(h: &Host) { .. }`:
+///
+/// - `fn` or `async fn`: the role is async either way, so a body under a
+///   plain `fn` awaits a fact or another role.
+/// - No return type: the role returns nothing. Its body may end in an
+///   expression of any type, which is dropped as a statement is, and
+///   `return;` leaves it early. A role whose own code can fail writes
+///   `-> Result<(), TraceError>` and uses `?`. No other return type is a role.
+/// - A first parameter written `&Host`, with no vars type, makes the role
+///   generic over the site's vars: it gets one more type parameter, after
+///   its own, and any site's host is passed to it. A role that reads the
+///   site's vars from the host writes `&Host<Vars>`.
+///
+/// The long form, `async fn name<V>(h: &Host<V>) -> Result<(), TraceError>`,
+/// is the same role written out.
 #[proc_macro_attribute]
 pub fn role(args: TokenStream, item: TokenStream) -> TokenStream {
     if !args.is_empty() {
@@ -311,13 +332,87 @@ pub fn role(args: TokenStream, item: TokenStream) -> TokenStream {
     }
 }
 
-fn expand_role(f: &mut ItemFn) -> syn::Result<TokenStream2> {
-    if f.sig.asyncness.is_none() {
-        return Err(syn::Error::new_spanned(
-            f.sig.fn_token,
-            "a role must be an `async fn`",
-        ));
+/// What a role or a playbook is written to return.
+enum Returns {
+    /// No return type, or `-> ()`.
+    Nothing,
+    /// A type whose last path segment is `Result`.
+    Result,
+}
+
+/// Read the written return type of a role or a playbook (`what`). A macro
+/// sees tokens, not types: "a `Result`" is a path that ends in `Result`, so
+/// an alias under another name is refused.
+fn returns(sig: &Signature, what: &str) -> syn::Result<Returns> {
+    let ReturnType::Type(_, ty) = &sig.output else {
+        return Ok(Returns::Nothing);
+    };
+    match &**ty {
+        Type::Tuple(t) if t.elems.is_empty() => Ok(Returns::Nothing),
+        Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Result") => {
+            Ok(Returns::Result)
+        }
+        other => Err(syn::Error::new_spanned(
+            other,
+            format!(
+                "a {what} returns nothing or a `Result`: write no return type, or `-> Result<(), TraceError>`"
+            ),
+        )),
     }
+}
+
+/// The `Host` of a parameter type written with no vars type (`&Host`,
+/// `&telepatch::Host`, `Host`), else `None`.
+fn bare_host(ty: &mut Type) -> Option<&mut PathSegment> {
+    let ty = match ty {
+        Type::Reference(r) => &mut *r.elem,
+        other => other,
+    };
+    let Type::Path(p) = ty else {
+        return None;
+    };
+    if p.qself.is_some() {
+        return None;
+    }
+    let seg = p.path.segments.last_mut()?;
+    (seg.ident == "Host" && seg.arguments.is_none()).then_some(seg)
+}
+
+/// Does `name` appear as an identifier anywhere in `ts`?
+fn mentions(ts: TokenStream2, name: &str) -> bool {
+    ts.into_iter().any(|t| match t {
+        TokenTree::Ident(i) => i == name,
+        TokenTree::Group(g) => mentions(g.stream(), name),
+        _ => false,
+    })
+}
+
+/// Let a body that returns nothing end in an expression of any type: the
+/// last expression becomes a statement, as if `;` were written after it. A
+/// value that must be used (a fact or a role that was not awaited) is then
+/// warned about as it is anywhere else in the body.
+fn drop_tail(block: &mut Block) {
+    match block.stmts.last_mut() {
+        Some(Stmt::Expr(_, semi)) if semi.is_none() => *semi = Some(Default::default()),
+        Some(Stmt::Macro(m)) if m.semi_token.is_none() => {
+            m.semi_token = Some(Default::default());
+        }
+        _ => {}
+    }
+}
+
+/// Make `f` async when it is written as a plain `fn`. Whether it awaits is
+/// then not the author's choice of keyword, so the lint about an async
+/// function that awaits nothing is not theirs to answer.
+fn make_async(f: &mut ItemFn) {
+    if f.sig.asyncness.is_none() {
+        f.sig.asyncness = Some(Token![async](f.sig.fn_token.span));
+        f.attrs
+            .push(syn::parse_quote!(#[allow(clippy::unused_async)]));
+    }
+}
+
+fn expand_role(f: &mut ItemFn) -> syn::Result<TokenStream2> {
     let host = match f.sig.inputs.first() {
         Some(FnArg::Typed(t)) => match &*t.pat {
             Pat::Ident(p) => p.ident.clone(),
@@ -331,13 +426,32 @@ fn expand_role(f: &mut ItemFn) -> syn::Result<TokenStream2> {
         _ => {
             return Err(syn::Error::new_spanned(
                 &f.sig,
-                "a role takes the host as its first parameter: `async fn name(h: &Host<V>)`",
+                "a role takes the host as its first parameter: `fn name(h: &Host)`",
             ));
         }
     };
+    let returns = returns(&f.sig, "role")?;
+    // A bare `&Host`: one more type parameter, named as the long form names
+    // it by hand unless the role already says that name somewhere.
+    let vars = if mentions(f.to_token_stream(), "V") {
+        "__TpVars"
+    } else {
+        "V"
+    };
+    if let Some(FnArg::Typed(t)) = f.sig.inputs.first_mut()
+        && let Some(seg) = bare_host(&mut t.ty)
+    {
+        let vars = Ident::new(vars, seg.ident.span());
+        seg.arguments = PathArguments::AngleBracketed(syn::parse_quote!(<#vars>));
+        f.sig.generics.params.push(syn::parse_quote!(#vars));
+    }
+    make_async(f);
     let name = f.sig.ident.to_string();
+    if matches!(returns, Returns::Nothing) {
+        drop_tail(&mut f.block);
+    }
     let block = &f.block;
-    let new_block: syn::Block = syn::parse_quote_spanned! { Span::call_site() =>
+    let new_block: Block = syn::parse_quote_spanned! { Span::call_site() =>
         {
             let __tp_role = #host.role_enter(#name);
             if !__tp_role.selected() {
@@ -363,5 +477,92 @@ fn expand_role(f: &mut ItemFn) -> syn::Result<TokenStream2> {
         #[doc(hidden)]
         #[allow(non_upper_case_globals, dead_code)]
         #vis const #konst: &str = #name;
+    })
+}
+
+/// Write a playbook's entry function. On `fn name(h: &Host<Vars>) { .. }`,
+/// with or without `async`, returning nothing or `Result<(), TraceError>`,
+/// it makes `name` the function `Playbook::new("name", name)` takes: one
+/// that owns the host and returns the boxed future the engine polls.
+///
+/// The body becomes an async function inside `name`, so it awaits roles and
+/// facts and `?` returns an error to the engine. In a playbook that returns
+/// nothing the body may end in an expression of any type, and `return;`
+/// leaves it early. The visibility, the doc comment and the attributes
+/// written on the function stay on `name`.
+#[proc_macro_attribute]
+pub fn playbook(args: TokenStream, item: TokenStream) -> TokenStream {
+    if !args.is_empty() {
+        let a = TokenStream2::from(args);
+        return syn::Error::new_spanned(a, "#[playbook] takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    let f = syn::parse_macro_input!(item as ItemFn);
+    match expand_playbook(f) {
+        Ok(ts) => ts.into(),
+        Err(e) => e.to_compile_error().into(),
+    }
+}
+
+fn expand_playbook(mut f: ItemFn) -> syn::Result<TokenStream2> {
+    const SHAPE: &str = "a playbook takes one parameter, the host: `fn name(h: &Host<Vars>)`";
+    const HOST: &str =
+        "a playbook borrows the host of one site, whose vars it names: `h: &Host<Vars>`";
+    if f.sig.inputs.len() > 1 {
+        return Err(syn::Error::new_spanned(&f.sig.inputs[1], SHAPE));
+    }
+    let Some(FnArg::Typed(first)) = f.sig.inputs.first_mut() else {
+        return Err(syn::Error::new_spanned(&f.sig, SHAPE));
+    };
+    let host = match &*first.pat {
+        Pat::Ident(p) => p.ident.clone(),
+        other => {
+            return Err(syn::Error::new_spanned(
+                other,
+                "the parameter of a playbook must be a plain identifier (the host)",
+            ));
+        }
+    };
+    // The entry function owns what the playbook borrows.
+    let owned = match &*first.ty {
+        Type::Reference(r) => (*r.elem).clone(),
+        other => return Err(syn::Error::new_spanned(other, HOST)),
+    };
+    if bare_host(&mut first.ty).is_some() {
+        return Err(syn::Error::new_spanned(&first.ty, HOST));
+    }
+    let returns = returns(&f.sig, "playbook")?;
+    let attrs = std::mem::take(&mut f.attrs);
+    let vis = std::mem::replace(&mut f.vis, syn::Visibility::Inherited);
+    let name = std::mem::replace(&mut f.sig.ident, format_ident!("__tp_playbook"));
+    make_async(&mut f);
+    if matches!(returns, Returns::Nothing) {
+        drop_tail(&mut f.block);
+    }
+    let inner = &f.sig.ident;
+    let (generics, _, where_clause) = f.sig.generics.split_for_impl();
+    let run = match &f.sig.output {
+        // Spanned as the written type, so a `Result` that is not the
+        // engine's is reported there.
+        ReturnType::Type(_, ty) if matches!(returns, Returns::Result) => {
+            let inner = Ident::new(&inner.to_string(), ty.span());
+            quote_spanned! {ty.span()=>
+                ::std::convert::identity::<::std::result::Result<(), ::telepatch::TraceError>>(
+                    #inner(&#host).await
+                )
+            }
+        }
+        _ => quote! {
+            #inner(&#host).await;
+            ::std::result::Result::Ok(())
+        },
+    };
+    Ok(quote! {
+        #(#attrs)*
+        #vis fn #name #generics (#host: #owned) -> ::telepatch::PlaybookFuture #where_clause {
+            #f
+            ::std::boxed::Box::pin(async move { #run })
+        }
     })
 }

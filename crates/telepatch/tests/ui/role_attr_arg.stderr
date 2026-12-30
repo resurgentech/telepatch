@@ -1,0 +1,5 @@
+error: #[role] takes no arguments
+ --> tests/ui/role_attr_arg.rs:1:19
+  |
+1 | #[telepatch::role(name = "other")]
+  |                   ^^^^^^^^^^^^^^

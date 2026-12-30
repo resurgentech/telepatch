@@ -1,0 +1,5 @@
+error: the first parameter of a role must be a plain identifier (the host)
+ --> tests/ui/role_host_pattern.rs:2:9
+  |
+2 | fn tmux(_: &telepatch::Host) {}
+  |         ^

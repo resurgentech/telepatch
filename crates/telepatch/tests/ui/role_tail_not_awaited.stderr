@@ -1,0 +1,12 @@
+error: unused implementer of `Future` that must be used
+ --> tests/ui/role_tail_not_awaited.rs:9:5
+  |
+9 |     inner(h)
+  |     ^^^^^^^^
+  |
+  = note: futures do nothing unless you `.await` or poll them
+note: the lint level is defined here
+ --> tests/ui/role_tail_not_awaited.rs:1:9
+  |
+1 | #![deny(unused_must_use)]
+  |         ^^^^^^^^^^^^^^^

@@ -1,0 +1,5 @@
+error: a playbook returns nothing or a `Result`: write no return type, or `-> Result<(), TraceError>`
+ --> tests/ui/playbook_return_type.rs:2:37
+  |
+2 | fn site(h: &telepatch::Host<()>) -> bool {
+  |                                     ^^^^

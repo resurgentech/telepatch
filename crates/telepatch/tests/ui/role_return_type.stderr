@@ -1,0 +1,5 @@
+error: a role returns nothing or a `Result`: write no return type, or `-> Result<(), TraceError>`
+ --> tests/ui/role_return_type.rs:2:33
+  |
+2 | fn tmux(h: &telepatch::Host) -> bool {
+  |                                 ^^^^
